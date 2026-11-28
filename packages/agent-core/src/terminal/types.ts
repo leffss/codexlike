@@ -92,6 +92,9 @@ export interface TerminalReadResult {
   data: string;
   /** 读取时的会话状态（exited 时调用方不再等待） */
   status: TerminalSessionStatus;
+  /** 已退出时实际获得的退出码/信号；未知时不推断成功。 */
+  exitCode?: number;
+  signal?: number;
   /** 本次读取前有未读输出被 1MB 上限淘汰（data 起点之前的内容缺失） */
   truncated?: boolean;
 }

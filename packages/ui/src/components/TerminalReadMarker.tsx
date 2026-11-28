@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   COLLAPSE_BODY_CLASS,
   COLLAPSE_ROW_PADDING,
@@ -5,21 +6,23 @@ import {
 import { useCollapseState } from "../lib/collapse-memory";
 import { isNoOutputRead } from "../lib/terminal-read-view";
 import type { TerminalReadItem } from "../lib/turn-view";
+import type { ToolCallSegment } from "../lib/task-view";
 
 import { DisclosureArrow } from "./DisclosureArrow";
+import { ToolDetailsBody } from "./ToolDetailsBody";
 
 /**
  * terminal_read 轮内锚点行（ADR 0033「消息流 read 锚点」，先例
  * TerminalStreamMarker）：一轮内对同一会话的历次读取收敛为单行可展开
  * 锚点——收起态「读取终端『会话名』· N 次」+ 状态区（等待新输出… /
- * 最新 +N 字符 / 暂无新输出），展开态历次列表最新置顶（序号仍为时序
+ * 最新捕获量 / 暂无新输出），展开态历次列表最新置顶（序号仍为时序
  * 序号），空读极简行呈现不静默；「右栏查看」跳终端详情页。
  *
  * calls 是单一事实源（计数与摘要现场派生）；开合为渲染层内存态
  * （collapse-memory，默认收起——运行态在状态区表达，不占展开位）。
  */
 
-/** 增量字数文案：千以上缩写一位小数（30k 截断上限即「+30.0k 字符」） */
+/** 捕获字节或旧记录字符数量：千以上缩写一位小数。 */
 function formatCharCount(count: number): string {
   return count >= 1_000 ? `${(count / 1000).toFixed(1)}k` : String(count);
 }
@@ -30,6 +33,45 @@ function formatClock(at: number | undefined): string | null {
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function readAmount(call: ToolCallSegment): string {
+  return call.snapshot
+    ? `${formatCharCount(call.snapshot.outputBytes)} 字节已捕获${call.snapshot.completeness === "source-limited" ? " · 来源有丢失" : ""}`
+    : `+${formatCharCount(call.output.length)} 字符`;
+}
+
+function ReadEntryDetails({ call }: { call: ToolCallSegment }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      {call.snapshot && (
+        <button
+          type="button"
+          data-testid="terminal-read-details-toggle"
+          aria-expanded={open}
+          className="mt-1 text-xs text-fg-subtle hover:text-fg"
+          onClick={() => setOpen((previous) => !previous)}
+        >
+          {open ? "收起原次详情" : "查看原次详情"}
+        </button>
+      )}
+      {open ? (
+        <ToolDetailsBody
+          taskId={call.taskId}
+          toolCallId={call.id}
+          snapshot={call.snapshot}
+          arguments={call.arguments}
+          output={call.output}
+          testIdPrefix="terminal-read"
+        />
+      ) : (
+        <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-fg-muted">
+          {call.output}
+        </pre>
+      )}
+    </>
+  );
 }
 
 export function TerminalReadMarker(props: {
@@ -54,11 +96,14 @@ export function TerminalReadMarker(props: {
       (call) =>
         call.running !== true && call.output !== "" && !isNoOutputRead(call)
     );
+  const latest = item.calls.at(-1);
   const status = running
     ? "等待新输出…"
-    : lastWithOutput === undefined
-      ? "暂无新输出"
-      : `最新 +${formatCharCount(lastWithOutput.output.length)} 字符`;
+    : latest?.isError
+      ? `失败：${latest.output.split("\n")[0]?.slice(0, 100)}`
+      : lastWithOutput === undefined
+        ? "暂无新输出"
+        : `最新 ${readAmount(lastWithOutput)}`;
 
   return (
     <li
@@ -83,7 +128,7 @@ export function TerminalReadMarker(props: {
           </span>
           <span
             data-testid="terminal-read-status"
-            className={`shrink-0 text-xs ${running ? "text-warn-fg" : "text-fg-subtle"}`}
+            className={`max-w-64 shrink-0 truncate text-xs ${running ? "text-warn-fg" : latest?.isError ? "text-danger-fg" : "text-fg-subtle"}`}
           >
             {status}
           </span>
@@ -110,7 +155,7 @@ export function TerminalReadMarker(props: {
                 ? `第 ${seq} 次${clock === null ? "" : ` · ${clock}`} · 无新输出`
                 : call.running === true
                   ? `第 ${seq} 次${clock === null ? "" : ` · ${clock}`} · 等待新输出…`
-                  : `第 ${seq} 次${clock === null ? "" : ` · ${clock}`} · +${formatCharCount(call.output.length)} 字符${call.isError ? " · 失败" : ""}`;
+                  : `第 ${seq} 次${clock === null ? "" : ` · ${clock}`} · ${readAmount(call)}${call.isError ? " · 失败" : ""}`;
               return (
                 <li
                   key={call.id}
@@ -124,9 +169,7 @@ export function TerminalReadMarker(props: {
                     {head}
                   </div>
                   {call.output !== "" && call.running !== true && (
-                    <pre className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-all font-mono text-xs text-fg-muted">
-                      {call.output}
-                    </pre>
+                    <ReadEntryDetails call={call} />
                   )}
                 </li>
               );

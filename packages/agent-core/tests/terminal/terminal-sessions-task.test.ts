@@ -1,5 +1,8 @@
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { MockLanguageModelV4 } from "ai/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 
 import type { ProviderProfile } from "../../src/provider/provider-profile";
@@ -13,8 +16,10 @@ import type {
 } from "../../src/terminal/pty-port";
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createAgentTask } from "../../src/task/agent-task";
+import { createTaskManager } from "../../src/task/manager";
 import type { TaskEvent, TaskRecord } from "../../src/task/types";
 import { createBuiltinTools } from "../../src/tools/builtin";
+import type { ToolResultPage } from "../../src/tools/types";
 
 /**
  * 终端会话四工具 × 真实任务循环（票面「实跑通路」验收口径）：真管理器 +
@@ -252,6 +257,175 @@ function interactionRequests(events: TaskEvent[]) {
 }
 
 describe("终端会话四工具 × 真实任务循环（mock model）", () => {
+  it("缓冲覆盖以来源丢失标记并保留退出码，重启归档后仍可分页读取原次增量", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "terminal-result-restart-"));
+    const dbPath = join(dir, "missing-parent", "tasks.db");
+    const port = new FakePtyPort();
+    const manager = createTerminalSessionManager({
+      port,
+      maxBufferBytes: 90_000,
+      generateId: () => "session-agent-1",
+    });
+    manager.spawn({
+      taskId: "task-1",
+      shell: "git-bash",
+      origin: "agent",
+      cwd: "C:/work/demo",
+    });
+    port.spawned[0]!.emitData("LOST-FOREVER\n" + "z".repeat(20_000));
+    port.spawned[0]!.emitData("x".repeat(80_000));
+    port.spawned[0]!.emitData("\nERROR: terminal failed\n");
+    port.spawned[0]!.emitExit({ exitCode: 7 });
+    const persistence = createSqliteTaskStore(dbPath);
+    const record = taskRecord("C:/work/demo");
+    persistence.insertTask(record);
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "r",
+            toolName: "terminal_read",
+            input: { sessionId: "session-agent-1" },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["已读取"] },
+    ]);
+    const task = createAgentTask({
+      record,
+      persistence,
+      languageModelFor: () => model,
+      tools: createBuiltinTools({ terminalSessions: { manager } }),
+    });
+    const events = await collect(
+      task.sendMessage({ text: "读取失败命令", profile })
+    );
+    const read = toolResults(events, "terminal_read")[0]!.call;
+    expect(read.snapshot?.completeness).toBe("source-limited");
+    expect(read.output).toContain("退出码：7");
+    expect(read.output).toContain("无法从此快照恢复");
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain(
+      "ERROR: terminal failed"
+    );
+    persistence.updateTask("task-1", {
+      archivedAt: "2026-11-28T12:00:00.000Z",
+    });
+    persistence.close();
+    const reopened = createSqliteTaskStore(dbPath);
+    try {
+      const restored = createTaskManager({ persistence: reopened });
+      let offset: number | null = 0;
+      let text = "";
+      while (offset !== null) {
+        const page = restored.toolResultDetails("task-1", read.id, offset);
+        expect(page.completeness).toBe("source-limited");
+        text += page.text;
+        offset = page.nextOffset;
+      }
+      expect(Buffer.byteLength(text)).toBeGreaterThan(65_536);
+      expect(text).not.toContain("LOST-FOREVER");
+      expect(text).toContain("ERROR: terminal failed");
+      expect(text).toContain("退出码：7");
+      expect(reopened.listTasks()[0]!.archivedAt).not.toBeNull();
+    } finally {
+      reopened.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  it("长增量的模型结果有界，补读还原原次输出且不消费随后到达的增量", async () => {
+    const { manager, port } = makeManager();
+    manager.spawn({
+      taskId: "task-1",
+      shell: "git-bash",
+      origin: "agent",
+      cwd: "C:/work/demo",
+    });
+    const original =
+      "开头中文🙂\n" +
+      "abcdefgh01234567\n".repeat(5000) +
+      "\nERROR: build failed\n最后🙂";
+    port.spawned[0]!.emitData(original);
+    const pages: ToolResultPage[] = [];
+    let phase = "first";
+    let ref = "";
+    const model = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const results = prompt.flatMap((message) =>
+          message.role === "tool" ? message.content : []
+        );
+        const latest = results.at(-1);
+        if (phase === "first") {
+          phase = "pages";
+          return toolCallRound([
+            {
+              toolCallId: "read",
+              toolName: "terminal_read",
+              input: { sessionId: "session-agent-1" },
+            },
+          ]);
+        }
+        if (phase === "pages") {
+          if (
+            latest?.type === "tool-result" &&
+            latest.toolName === "terminal_read"
+          ) {
+            const output = JSON.stringify(latest.output);
+            expect(Buffer.byteLength(output)).toBeLessThanOrEqual(8192);
+            // 旧模型结果至少保留 30000 个 ASCII 字符；新请求减少超过 75%。
+            expect(Buffer.byteLength(output)).toBeLessThan(7500);
+            expect(output).toContain("ERROR: build failed");
+            ref = persistence.listToolCalls("task-1")[0]!.snapshot!.ref;
+            port.spawned[0]!.emitData("随后到达的新输出🙂");
+          } else if (
+            latest?.type === "tool-result" &&
+            latest.output.type === "text"
+          ) {
+            const page = JSON.parse(latest.output.value) as ToolResultPage;
+            expect(Buffer.byteLength(latest.output.value)).toBeLessThanOrEqual(
+              8192
+            );
+            pages.push(page);
+            if (page.nextOffset === null) {
+              expect(pages.map((page) => page.text).join("")).toBe(original);
+              phase = "second";
+              return toolCallRound([
+                {
+                  toolCallId: "read",
+                  toolName: "terminal_read",
+                  input: { sessionId: "session-agent-1" },
+                },
+              ]);
+            }
+          }
+          return toolCallRound([
+            {
+              toolCallId: "page",
+              toolName: "read_tool_result",
+              input: { ref, offset: pages.at(-1)?.nextOffset ?? 0 },
+            },
+          ]);
+        }
+        return { stream: textRound(["完成"]) };
+      },
+    });
+    const { task, persistence } = makeTask(model, manager);
+    const events = await collect(
+      task.sendMessage({ text: "读取长输出", profile })
+    );
+    const reads = toolResults(events, "terminal_read");
+    expect(reads).toHaveLength(2);
+    expect(reads[1]!.call.output).toBe("随后到达的新输出🙂");
+    expect(reads[0]!.call.id).not.toBe(reads[1]!.call.id);
+    expect(reads[0]!.call.snapshot?.ref).not.toBe(reads[1]!.call.snapshot?.ref);
+    expect(
+      toolResults(events, "read_tool_result").every(
+        (event) => !event.call.snapshot
+      )
+    ).toBe(true);
+    expect(port.spawned).toHaveLength(1);
+    persistence.close();
+  });
   it("接线一条龙：spawn → read（增量）→ write → kill 全部真实执行，assist 档普通命令免审批", async () => {
     const { manager, port } = makeManager();
     const model = scriptedModel(

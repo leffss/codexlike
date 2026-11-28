@@ -139,14 +139,14 @@ function raceWithAbort<T>(
 }
 
 /** read 的截断格式化：超长保尾部（增量读取的语义是「追最新进展」），附中文标记 */
-function formatReadOutput(result: TerminalReadResult): string {
+function formatReadOutput(result: TerminalReadResult, preview = true): string {
   const lines: string[] = [];
   // 水位之前的未读被缓冲上限淘汰：警告前置（数据起点之前有缺失）
   if (result.truncated === true) {
-    lines.push("[警告：会话缓冲超过 1MB 上限，本次读取之前的部分输出已被丢弃]");
+    lines.push("[警告：会话环形缓冲超过上限，本次读取之前的部分输出已被丢弃]");
   }
   let data = result.data;
-  if (data.length > TERMINAL_READ_MAX_CHARS) {
+  if (preview && data.length > TERMINAL_READ_MAX_CHARS) {
     const omitted = data.length - TERMINAL_READ_MAX_CHARS;
     data = data.slice(data.length - TERMINAL_READ_MAX_CHARS);
     lines.push(
@@ -158,6 +158,9 @@ function formatReadOutput(result: TerminalReadResult): string {
   }
   if (result.status === "exited") {
     lines.push("[会话已退出——以上是退出前的最后输出，缓冲保留可继续读取]");
+    lines.push(
+      `[退出码：${result.exitCode ?? "未知"}${result.signal === undefined ? "" : `；信号：${result.signal}`}]`
+    );
   } else if (data.length === 0) {
     // 空读标记文案是跨包契约：ui 侧 read 锚点（packages/ui/src/lib/
     // terminal-read-view.ts isNoOutputRead）按前缀「[暂无新输出」判定空读
@@ -204,6 +207,7 @@ export function createTerminalSessionTools(
   const { manager } = options;
 
   const spawnTerminal = defineTool({
+    resultSnapshot: true,
     name: SPAWN_TERMINAL,
     description:
       `启动一个持久终端会话（真 TTY：颜色、光标、交互式程序全保真），可选立即执行一条初始命令。` +
@@ -257,6 +261,7 @@ export function createTerminalSessionTools(
   });
 
   const terminalWrite = defineTool({
+    resultSnapshot: true,
     name: "terminal_write",
     description:
       `向本任务中由你（agent）启动的终端会话写入输入：交互应答（y/n 确认）、追加命令、Ctrl+C（\\u0003）等控制字符。` +
@@ -300,6 +305,7 @@ export function createTerminalSessionTools(
   });
 
   const terminalRead = defineTool({
+    resultSnapshot: true,
     name: "terminal_read",
     description:
       `读取终端会话自上次读取以来的新增输出（增量水位，不重复返回已读内容）。` +
@@ -356,11 +362,25 @@ export function createTerminalSessionTools(
       if (outcome === undefined) {
         return fail(`终端会话不存在：${sessionId}。`);
       }
-      return { output: formatReadOutput(outcome), isError: false };
+      return {
+        output: formatReadOutput(outcome),
+        isError: false,
+        captured: {
+          output: formatReadOutput(outcome, false),
+          completeness: outcome.truncated ? "source-limited" : "complete",
+          ...(outcome.truncated
+            ? {
+                sourceNote:
+                  "本次增量之前的未读输出已被会话环形缓冲覆盖，无法从此快照恢复；快照只保留本次实际可用增量。",
+              }
+            : {}),
+        },
+      };
     },
   });
 
   const terminalKill = defineTool({
+    resultSnapshot: true,
     name: "terminal_kill",
     description:
       `终止本任务中由你（agent）启动的终端会话：发送终止信号并连带终止子进程树（后台跑的构建/测试也会被一并结束）。` +

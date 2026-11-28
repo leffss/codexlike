@@ -382,6 +382,7 @@ describe("TerminalSessionManager 会话注册（fake PtyPort 驱动）", () => {
     expect(await manager.read(spawned.sessionId)).toEqual({
       data: "",
       status: "exited",
+      exitCode: 0,
     });
   });
 
@@ -397,7 +398,7 @@ describe("TerminalSessionManager 会话注册（fake PtyPort 驱动）", () => {
     setTimeout(() => session.emitExit({ exitCode: 0 }), 20);
     const result = await pending;
     expect(Date.now() - started).toBeLessThan(300);
-    expect(result).toEqual({ data: "", status: "exited" });
+    expect(result).toEqual({ data: "", status: "exited", exitCode: 0 });
   });
 
   it("终止时生成最后 64KB 快照：缓冲不超限时为全部输出", () => {

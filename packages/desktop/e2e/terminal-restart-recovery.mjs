@@ -35,8 +35,11 @@ import {
 const TASK_TITLE = "终端重启恢复任务";
 const REPLY_TEXT = "重启前任务就绪。";
 // 输出值 3088 不出现在命令原文（terminal-sessions.mjs 头注释同款口径）
-const COMMAND = "echo $((3000+88))";
+const COMMAND =
+  "printf 'SNAPSHOT_START\\n'; printf 'abcdefgh01234567\\n%.0s' {1..5000}; echo $((3000+88))";
 const OUTPUT = "3088";
+const READ_TASK = "保存本次终端读取";
+const READ_DONE = "终端读取已保存。";
 
 /** 等待轮询条件成立（归档/退出是异步 IPC + 宿主先杀等 exit，用确定轮询）。 */
 async function until(predicate, message, timeoutMs = 15000) {
@@ -89,9 +92,21 @@ async function main() {
   const homeDir = join(root, "home");
   const workspaceDir = join(root, "workspace");
   mkdirSync(workspaceDir, { recursive: true });
-  const { server, port, requestCount } = await startMockProvider(
-    async (ctx) => {
-      ctx.textRound(REPLY_TEXT);
+  let readSessionId;
+  const { server, port, requestCount, seenBodies } = await startMockProvider(
+    async (ctx, { body }) => {
+      const request = JSON.parse(body);
+      if (request.messages.some((message) => message.role === "tool")) {
+        ctx.textRound(READ_DONE);
+      } else if (
+        request.messages.some(
+          (message) => message.role === "user" && message.content === READ_TASK
+        )
+      ) {
+        ctx.toolCallRound("read-original", "terminal_read", {
+          sessionId: readSessionId,
+        });
+      } else ctx.textRound(REPLY_TEXT);
     }
   );
 
@@ -133,6 +148,46 @@ async function main() {
       return record ? record.id : null;
     }, TASK_TITLE);
     assert(taskId, "任务记录未找到");
+    readSessionId = (await taskSessions(window, taskId))[0].sessionId;
+    await sendMessage(window, READ_TASK);
+    await waitForIdle(window, READ_DONE);
+    requestCountAfterRound = requestCount();
+    const readCall = await window.evaluate(async (id) => {
+      const view = await window.codexlike.tasks.view(id);
+      return view.events.find(
+        ({ event }) =>
+          event.type === "tool-result" &&
+          event.call.toolName === "terminal_read"
+      )?.event.call;
+    }, taskId);
+    assert(
+      readCall?.snapshot?.outputBytes > 65536,
+      `读取快照应超过终端终态64KiB上限：${readCall?.snapshot?.outputBytes}`
+    );
+    const readResult = JSON.parse(seenBodies.at(-1)).messages.find(
+      (message) => message.role === "tool"
+    ).content;
+    assert(
+      Buffer.byteLength(readResult) <= 8192,
+      "真实模型请求里的终端结果应有界"
+    );
+    await window.getByTestId("terminal-read-toggle").click();
+    const readEntry = window.getByTestId("terminal-read-entry").first();
+    await readEntry.getByTestId("terminal-read-details-toggle").click();
+    await readEntry.getByTestId("terminal-read-output-next").waitFor();
+    const firstPage = await readEntry
+      .getByTestId("terminal-read-output")
+      .textContent();
+    await readEntry.getByTestId("terminal-read-output-next").click();
+    await until(
+      async () =>
+        Number(
+          await readEntry
+            .getByTestId("terminal-read-output")
+            .getAttribute("data-page-offset")
+        ) > 0,
+      "终端原次详情翻页应推进"
+    );
 
     // ===== 链路 d 前半：退出屏障提示行（07 票断言面） =====
     // quit #1：确认卡出现且终端提示行 N=1 → 取消 → 会话仍在运行
@@ -185,6 +240,37 @@ async function main() {
       .getByTestId("message-user")
       .filter({ hasText: TASK_TITLE })
       .waitFor({ timeout: 10000 });
+    await window.getByTestId("terminal-read-toggle").click();
+    const restoredRead = window.getByTestId("terminal-read-entry").first();
+    await restoredRead.getByTestId("terminal-read-details-toggle").click();
+    await until(
+      async () =>
+        (await restoredRead
+          .getByTestId("terminal-read-output")
+          .textContent()) === firstPage,
+      "重启后聚合锚点应读取同一次详情首页"
+    );
+    const restoredText = await window.evaluate(
+      async ({ taskId, callId }) => {
+        let offset = 0;
+        let text = "";
+        do {
+          const page = await window.codexlike.tasks.toolResultDetails(
+            taskId,
+            callId,
+            offset
+          );
+          text += page.text;
+          offset = page.nextOffset;
+        } while (offset !== null);
+        return text;
+      },
+      { taskId, callId: readCall.id }
+    );
+    assert(
+      restoredText.includes("SNAPSHOT_START") && restoredText.includes(OUTPUT),
+      "重启后原次读取快照应包含头尾，独立于终态尾部快照"
+    );
 
     // 「已退出」组从库恢复：重启后内存注册表空，view.terminals 并行字段
     // 下发已退出记录 → rail 列表恢复（08 票断言路径）。恢复行展示标题

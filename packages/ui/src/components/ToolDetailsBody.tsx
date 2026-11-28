@@ -90,7 +90,7 @@ export function ToolDetailsBody(props: {
   arguments: string;
   output: string;
   running?: boolean;
-  testIdPrefix: "tool-call" | "subagent-tool";
+  testIdPrefix: "tool-call" | "subagent-tool" | "terminal-read";
 }) {
   if (props.snapshot && props.taskId && props.toolCallId) {
     const key = `${props.snapshot.ref}-${props.snapshot.outputBytes}-${props.running}`;

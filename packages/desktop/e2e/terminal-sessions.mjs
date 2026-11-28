@@ -582,6 +582,20 @@ async function main() {
       `用户链 read 锚点应按会话名计数呈现：${JSON.stringify(readMarkerTexts)}`
     );
     console.log("[e2e] read 锚点行：两链 terminal_read 收敛为单行锚点");
+    const readMarker = window.getByTestId("terminal-read-marker").last();
+    await readMarker.getByTestId("terminal-read-toggle").click();
+    const readEntry = readMarker.getByTestId("terminal-read-entry").first();
+    await readEntry.getByTestId("terminal-read-details-toggle").click();
+    await readEntry
+      .getByTestId("terminal-read-output")
+      .filter({ hasText: USER_OUTPUT })
+      .waitFor();
+    assert(
+      (
+        await readEntry.getByTestId("terminal-read-output").textContent()
+      ).includes(USER_OUTPUT),
+      "聚合锚点内可查看原次读取详情"
+    );
 
     // ===== 请求体验证：工具结果回填真实可见（模型侧链路证据） =====
     const requests = seenBodies.map((body) => JSON.parse(body));

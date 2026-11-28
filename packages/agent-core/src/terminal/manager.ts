@@ -219,9 +219,17 @@ export function createTerminalSessionManager(
     entry.readSeq = entry.lastSeq;
     const truncated = entry.lostUnread && data.length > 0;
     if (truncated) entry.lostUnread = false;
-    return truncated
-      ? { data, status: entry.record.status, truncated: true }
-      : { data, status: entry.record.status };
+    return {
+      data,
+      status: entry.record.status,
+      ...(truncated ? { truncated: true } : {}),
+      ...(entry.record.exitCode === undefined
+        ? {}
+        : { exitCode: entry.record.exitCode }),
+      ...(entry.record.signal === undefined
+        ? {}
+        : { signal: entry.record.signal }),
+    };
   }
 
   /** 任务内当前存活（running）会话数 */
