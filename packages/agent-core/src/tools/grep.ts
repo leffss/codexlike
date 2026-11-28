@@ -21,6 +21,7 @@ export function createGrepTool(options: GrepToolOptions = {}) {
   const maxLineLength = options.maxLineLength ?? 500;
 
   return defineTool({
+    resultSnapshot: true,
     name: "grep",
     description:
       `在工作区文件内容中做正则搜索，输出「路径:行号:行内容」（正斜杠路径）。` +
@@ -75,6 +76,7 @@ export function createGrepTool(options: GrepToolOptions = {}) {
           : `${toDisplayPath(relative(context.workspacePath, base))}/`;
 
       const hits: string[] = [];
+      const capturedHits: string[] = [];
       let total = 0;
       for (const relToBase of walkFiles(base)) {
         if (nameFilter !== undefined && !nameFilter.test(basename(relToBase))) {
@@ -97,6 +99,9 @@ export function createGrepTool(options: GrepToolOptions = {}) {
           }
           total += 1;
           if (hits.length < maxResults) {
+            capturedHits.push(
+              `${prefix}${relToBase}:${index + 1}:${lines[index]!}`
+            );
             const content = truncateLine(lines[index]!, maxLineLength);
             hits.push(`${prefix}${relToBase}:${index + 1}:${content}`);
           }
@@ -110,7 +115,19 @@ export function createGrepTool(options: GrepToolOptions = {}) {
       if (total > hits.length) {
         output += `\n[已截断：共 ${total} 处匹配，仅显示前 ${hits.length} 处]`;
       }
-      return { output, isError: false };
+      return {
+        output,
+        isError: false,
+        captured: {
+          output: capturedHits.join("\n"),
+          completeness: total > hits.length ? "source-limited" : "complete",
+          ...(total > hits.length
+            ? {
+                sourceNote: `共 ${total} 处匹配，仅采集前 ${hits.length} 处；其余匹配无法从快照恢复`,
+              }
+            : {}),
+        },
+      };
     },
   });
 }

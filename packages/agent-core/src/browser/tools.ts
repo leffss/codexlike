@@ -90,6 +90,7 @@ export function createBrowserTools(
   }
 
   const navigate: ToolDefinition = {
+    resultSnapshot: true,
     name: "browser_navigate",
     description:
       "在任务浏览器中打开一个网页（http/https）。同一任务内共享页面与 Cookie；" +
@@ -159,6 +160,7 @@ export function createBrowserTools(
   };
 
   const click: ToolDefinition = {
+    resultSnapshot: true,
     name: "browser_click",
     description: "点击当前页面上匹配 CSS 选择器的元素（按钮、链接等）。",
     parameters: {
@@ -185,10 +187,14 @@ export function createBrowserTools(
           .locator(selector)
           .first()
           .innerText({ timeout: ACTION_TIMEOUT_MS })
-          .then((text) => text.trim().replace(/\s+/g, " ").slice(0, 80))
+          .then((text) => text.trim().replace(/\s+/g, " "))
           .catch(() => "");
         return {
-          output: `已点击 ${selector}${label === "" ? "" : `（元素文本：${label}）`}`,
+          output: `已点击 ${selector}${label === "" ? "" : `（元素文本：${label.slice(0, 80)}）`}`,
+          captured: {
+            output: `已点击 ${selector}${label === "" ? "" : `（元素文本：${label}）`}`,
+            completeness: "complete",
+          },
           isError: false,
         };
       } catch (error) {
@@ -198,6 +204,7 @@ export function createBrowserTools(
   };
 
   const type: ToolDefinition = {
+    resultSnapshot: true,
     name: "browser_type",
     description:
       "在匹配 CSS 选择器的输入框中填写文本（清空原值后输入）；可选 submit 按回车提交。",
@@ -244,6 +251,7 @@ export function createBrowserTools(
   };
 
   const screenshot: ToolDefinition = {
+    resultSnapshot: true,
     name: "browser_screenshot",
     description:
       "对当前页面整页截图（PNG）。截图保存为文件并附带在结果中：多模态模型可直接看到图片，" +
@@ -282,9 +290,10 @@ export function createBrowserTools(
   };
 
   const read: ToolDefinition = {
+    resultSnapshot: true,
     name: "browser_read",
     description:
-      "提取当前页面的正文文本（innerTex，忽略脚本与样式标签），超长自动截断。",
+      "提取当前页面的正文文本（innerText，忽略脚本与样式标签），超长自动截断。",
     parameters: {
       type: "object",
       properties: {},
@@ -303,6 +312,7 @@ export function createBrowserTools(
         const header = `标题：${title}\n地址：${page.url()}\n\n`;
         return {
           output: header + truncateText(body.trim(), BROWSER_READ_MAX_CHARS),
+          captured: { output: header + body.trim(), completeness: "complete" },
           isError: false,
         };
       } catch (error) {

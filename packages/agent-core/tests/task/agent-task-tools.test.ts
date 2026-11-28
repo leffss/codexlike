@@ -11,6 +11,7 @@ import type { ProviderProfile } from "../../src/provider/provider-profile";
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createAgentTask } from "../../src/task/agent-task";
 import type { TaskEvent, TaskRecord } from "../../src/task/types";
+import { createGrepTool } from "../../src/tools/grep";
 import { createBuiltinTools } from "../../src/tools/builtin";
 import { captureToolResult } from "../../src/tools/result-snapshot";
 import { estimateTokens } from "../../src/context/tokens";
@@ -274,6 +275,250 @@ async function runProtocolCalls(
 }
 
 describe("AgentTask 工具循环（六件工具默认放行）", () => {
+  it("文件扫描上限如实保留已采集的长行证据，模型看到失败与未采集范围", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "file-scan-snapshot-"));
+    const original = "scan-evidence ".repeat(700000);
+    writeFileSync(join(workspace, "large.txt"), original);
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "scan",
+            toolName: "read_file",
+            input: { path: "large.txt", limit: 1 },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["范围不足"] },
+    ]);
+    const { task, persistence } = makeTask(model, workspace);
+    await collect(task.sendMessage({ text: "读取", profile }));
+    const call = persistence.listToolCalls(task.id)[0]!;
+    const saved = persistence.toolResultSnapshot(task.id, call.snapshot!.ref)!;
+    expect(saved.isError).toBe(true);
+    expect(saved.completeness).toBe("source-limited");
+    expect(saved.output === `1\t${original.slice(0, 8 * 1024 * 1024)}\n`).toBe(
+      true
+    );
+    const response = model.doStreamCalls[1]!.prompt.find(
+      (entry) => entry.role === "tool"
+    )!.content[0]!;
+    if (response.type !== "tool-result" || response.output.type !== "text")
+      throw new Error("missing result");
+    expect(Buffer.byteLength(response.output.value)).toBeLessThanOrEqual(8192);
+    expect(response.output.value).toContain("scan-evidence");
+    expect(response.output.value).toContain("返回错误");
+    expect(response.output.value).toContain("8 MiB");
+    expect(response.output.value).toContain("无法从快照恢复");
+    persistence.close();
+  });
+  it("大写入参数的运行摘要稳定优先目标，协议与持久详情保留原文且回执不重复内容", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "write-preview-"));
+    const content = "大内容🙂".repeat(10000);
+    const input = {
+      content,
+      padding1: content,
+      padding2: content,
+      padding3: content,
+      path: "nested/target.txt",
+    };
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [{ toolCallId: "write", toolName: "write_file", input }],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    const { task, persistence } = makeTask(model, workspace);
+    const events = await collect(task.sendMessage({ text: "写入", profile }));
+    const start = events.find((event) => event.type === "tool-call");
+    if (start?.type !== "tool-call") throw new Error("missing call");
+    expect(JSON.parse(start.call.arguments)).toMatchObject({
+      path: "nested/target.txt",
+    });
+    expect(JSON.parse(start.call.arguments)).toMatchObject({
+      _preview: { contentCharacters: 50000 },
+    });
+    expect(Buffer.byteLength(start.call.arguments)).toBeLessThanOrEqual(1024);
+    expect(readFileSync(join(workspace, "nested/target.txt"), "utf8")).toBe(
+      content
+    );
+    const call = persistence.listToolCalls(task.id)[0]!;
+    expect(call.output).toContain("nested/target.txt");
+    expect(call.output).not.toContain("大内容");
+    expect(
+      persistence.toolResultSnapshot(task.id, call.snapshot!.ref)!.arguments
+    ).toBe(JSON.stringify(input));
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain(content);
+    persistence.close();
+  });
+  it("搜索投影分配给多个来源的定位与片段，保留已采集匹配全文并标明未采集范围", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "search-snapshot-"));
+    const line = "needle中🙂".repeat(9000);
+    writeFileSync(join(workspace, "match.ts"), `${line}\nneedle later\n`);
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "grep",
+            toolName: "grep",
+            input: { pattern: "needle" },
+          },
+          {
+            toolCallId: "web",
+            toolName: "web_search",
+            input: { query: "docs" },
+          },
+          { toolCallId: "glob", toolName: "glob", input: { pattern: "*.ts" } },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    const persistence = createSqliteTaskStore(":memory:");
+    const record = taskRecord(workspace);
+    persistence.insertTask(record);
+    const task = createAgentTask({
+      record,
+      persistence,
+      languageModelFor: () => model,
+      tools: [
+        createGrepTool({ maxResults: 1 }),
+        ...createBuiltinTools({
+          webSearch: {
+            searchSource: () => ({
+              search: async () => [
+                {
+                  title: "First docs",
+                  url: "https://one.example/docs",
+                  snippet: "first snippet ".repeat(5000),
+                },
+                {
+                  title: "Second docs",
+                  url: "https://two.example/api",
+                  snippet: "second evidence",
+                },
+              ],
+            }),
+          },
+        }).filter((tool) => tool.name !== "grep"),
+      ],
+    });
+    await collect(task.sendMessage({ text: "搜索", profile }));
+    const outputs = model.doStreamCalls[1]!.prompt.filter(
+      (entry) => entry.role === "tool"
+    )
+      .flatMap((entry) => entry.content)
+      .map((part) => {
+        if (part.type !== "tool-result" || part.output.type !== "text")
+          throw new Error("missing text");
+        expect(Buffer.byteLength(part.output.value)).toBeLessThanOrEqual(8192);
+        return part.output.value;
+      });
+    expect(outputs[0]).toContain("match.ts:1:needle中🙂");
+    expect(outputs[0]).toContain("来源未完整采集");
+    expect(outputs[1]).toContain("https://one.example/docs");
+    expect(outputs[1]).toContain("first snippet");
+    expect(outputs[1]).toContain("Second docs");
+    expect(outputs[1]).toContain("https://two.example/api");
+    expect(outputs[1]).toContain("second evidence");
+    expect(outputs[2]).toBe("match.ts");
+    const calls = persistence.listToolCalls(task.id);
+    const saved = persistence.toolResultSnapshot(
+      task.id,
+      calls[0]!.snapshot!.ref
+    )!;
+    expect(saved.output).toBe(`match.ts:1:${line}`);
+    expect(saved.completeness).toBe("source-limited");
+    expect(saved.sourceNote).toContain("2");
+    expect(calls.every((call) => call.snapshot !== undefined)).toBe(true);
+    persistence.close();
+  });
+  it("文件结果在真实下一请求有界，改写文件与重启后仍能分页还原原次 UTF-8 行段", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "file-snapshot-"));
+    const original = "中🙂code".repeat(24000);
+    writeFileSync(join(workspace, "source.ts"), original);
+    const steps: ScriptedStep[] = [
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "file",
+            toolName: "read_file",
+            input: { path: "source.ts", limit: 1 },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["已读"] },
+    ];
+    const model = scriptedModel(steps);
+    const path = join(workspace, "tasks.db");
+    let persistence = createSqliteTaskStore(path);
+    const record = taskRecord(workspace);
+    persistence.insertTask(record);
+    let task = createAgentTask({
+      record,
+      persistence,
+      languageModelFor: () => model,
+      tools: createBuiltinTools(),
+    });
+    const events = await collect(task.sendMessage({ text: "读取", profile }));
+    const result = persistence.listToolCalls(task.id)[0]!;
+    const response = model.doStreamCalls[1]!.prompt.find(
+      (entry) => entry.role === "tool"
+    )!.content[0]!;
+    if (response.type !== "tool-result" || response.output.type !== "text")
+      throw new Error("missing text result");
+    expect(Buffer.byteLength(response.output.value)).toBeLessThanOrEqual(8192);
+    expect(Buffer.byteLength(response.output.value)).toBeLessThan(
+      (128 * 1024) / 4
+    );
+    expect(response.output.value).toContain("source.ts");
+    expect(response.output.value).toContain("1\t中🙂code");
+    expect(result.snapshot?.completeness).toBe("complete");
+    expect(JSON.stringify(events)).not.toContain(original);
+    writeFileSync(join(workspace, "source.ts"), "changed");
+    persistence.close();
+    persistence = createSqliteTaskStore(path);
+    task = createAgentTask({
+      record,
+      persistence,
+      languageModelFor: () => model,
+      tools: createBuiltinTools(),
+    });
+    let offset: number | null = 0;
+    let restored = "";
+    while (offset !== null) {
+      steps.push(
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "page",
+              toolName: "read_tool_result",
+              input: { ref: result.snapshot!.ref, offset },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["页已读"] }
+      );
+      const readEvents = await collect(
+        task.sendMessage({ text: "补读", profile })
+      );
+      const read = readEvents.find((event) => event.type === "tool-result");
+      if (read?.type !== "tool-result") throw new Error("missing page");
+      expect(Buffer.byteLength(read.call.output)).toBeLessThanOrEqual(8192);
+      const page = JSON.parse(read.call.output) as {
+        text: string;
+        nextOffset: number | null;
+      };
+      restored += page.text;
+      offset = page.nextOffset;
+    }
+    expect(restored).toBe(`1\t${original}\n`);
+    persistence.close();
+  });
   it("快照写入故障如实反馈已执行，不返回不可兑现引用或重跑副作用", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "command-store-failure-"));
     writeFileSync(

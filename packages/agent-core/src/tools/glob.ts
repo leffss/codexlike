@@ -15,6 +15,7 @@ export function createGlobTool(options: GlobToolOptions = {}) {
   const maxResults = options.maxResults ?? 200;
 
   return defineTool({
+    resultSnapshot: true,
     name: "glob",
     description:
       `按 glob 模式列出工作区内文件路径（相对工作区、正斜杠）。支持 **（跨目录）、*（单层）、?、[abc]；` +
@@ -69,7 +70,11 @@ export function createGlobTool(options: GlobToolOptions = {}) {
       if (all.length > shown.length) {
         output += `\n[已截断：共 ${all.length} 个匹配，仅显示前 ${shown.length} 个]`;
       }
-      return { output, isError: false };
+      return {
+        output,
+        isError: false,
+        captured: { output: all.join("\n"), completeness: "complete" },
+      };
     },
   });
 }

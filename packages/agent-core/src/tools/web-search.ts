@@ -135,6 +135,7 @@ export function createWebSearchTool(
   options: WebSearchToolOptions
 ): ToolDefinition {
   return defineTool({
+    resultSnapshot: true,
     name: "web_search",
     description:
       "搜索互联网上的最新资料（文档、新闻、技术方案等），返回结果的标题、URL 与内容摘要。" +

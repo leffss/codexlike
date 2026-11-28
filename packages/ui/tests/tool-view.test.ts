@@ -10,6 +10,28 @@ import type {
 import { applyTaskEvent, initialTranscript } from "../src/lib/task-view";
 import { summarizeToolCall } from "../src/lib/tool-summary";
 
+it("有界参数预览的写入与补丁摘要使用原次计数", () => {
+  expect(
+    summarizeToolCall(
+      "write_file",
+      JSON.stringify({
+        path: "target.txt",
+        content: "部分…",
+        _preview: { contentCharacters: 50000 },
+      })
+    )
+  ).toBe("target.txt（50000 字符）");
+  expect(
+    summarizeToolCall(
+      "apply_patch",
+      JSON.stringify({
+        patch: "*** Begin Patch\n*** Update File: target.txt\n-old\n+部…",
+        _preview: { patchChangedLines: 2000 },
+      })
+    )
+  ).toBe("target.txt 的补丁（2000 行变更）");
+});
+
 function stored(overrides: Partial<StoredMessage> = {}): StoredMessage {
   return {
     id: "m1",

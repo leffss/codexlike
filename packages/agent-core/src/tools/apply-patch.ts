@@ -56,6 +56,7 @@ class PatchFormatError extends Error {}
 
 export function createApplyPatchTool() {
   return defineTool({
+    resultSnapshot: true,
     name: "apply_patch",
     description:
       "用补丁编辑工作区内文件。补丁由 `*** Begin Patch` / `*** End Patch` 包裹，" +

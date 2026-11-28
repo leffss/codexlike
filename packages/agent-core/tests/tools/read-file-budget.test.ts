@@ -100,7 +100,7 @@ describe("read_file 读取与结果预算（真实文件）", () => {
       context()
     );
 
-    expect(result).toEqual({ output: "1\tfirst\n", isError: false });
+    expect(result).toMatchObject({ output: "1\tfirst\n", isError: false });
     expect(io.bytes).toBeGreaterThan(0);
     expect(io.bytes).toBeLessThanOrEqual(64 * 1024);
     expect(io.requests.every((bytes) => bytes <= 64 * 1024)).toBe(true);
@@ -184,7 +184,7 @@ describe("read_file 读取与结果预算（真实文件）", () => {
     const first = "a".repeat(64 * 1024 - 2) + "汉🙂";
     writeFileSync(join(workspace, "utf8.txt"), `${first}\r\n第二行\r\n尾行\r`);
     const result = await tool.execute({ path: "utf8.txt" }, context());
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       output: `1\t${first}\n2\t第二行\n3\t尾行\n`,
       isError: false,
     });
@@ -208,7 +208,10 @@ describe("read_file 读取与结果预算（真实文件）", () => {
         ["a\r\nb\r", "1\ta\n2\tb\n"],
         ["\uFEFF正文", "1\t\uFEFF正文\n"],
       ]);
-      expect(result).toEqual({ output: expected.get(text), isError: false });
+      expect(result).toMatchObject({
+        output: expected.get(text),
+        isError: false,
+      });
       expect(io.closed).toBe(1);
     }
   );
@@ -219,7 +222,7 @@ describe("read_file 读取与结果预算（真实文件）", () => {
       { path: "small.txt", offset: 20 },
       context()
     );
-    expect(pastEnd).toEqual({ output: "", isError: false });
+    expect(pastEnd).toMatchObject({ output: "", isError: false });
     io.bytes = 0;
     const zero = await tool.execute({ path: "small.txt", limit: 0 }, context());
     expect(zero.isError).toBe(true);

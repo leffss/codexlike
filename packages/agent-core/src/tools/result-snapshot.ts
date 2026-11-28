@@ -20,8 +20,45 @@ export function previewToolArguments(argumentsJson: string): string {
     const parsed: unknown = JSON.parse(argumentsJson);
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
       return '{"preview":"参数已省略，展开查看原次参数"}';
-    const result: Record<string, unknown> = {};
-    for (const key of Object.keys(parsed)) {
+    const fields = parsed as Record<string, unknown>;
+    const metadata: Record<string, number> = {};
+    if (typeof fields.content === "string")
+      metadata.contentCharacters = fields.content.length;
+    if (typeof fields.patch === "string")
+      metadata.patchChangedLines = fields.patch
+        .split("\n")
+        .filter((line) => line.startsWith("+") || line.startsWith("-")).length;
+    const result: Record<string, unknown> = Object.keys(metadata).length
+      ? { _preview: metadata }
+      : {};
+    const priority = [
+      "path",
+      "url",
+      "selector",
+      "action",
+      "operation",
+      "pattern",
+      "query",
+      "sessionId",
+      "offset",
+      "limit",
+      "command",
+      "patch",
+      "content",
+      "text",
+    ];
+    const keys = Object.keys(parsed)
+      .filter((key) => key !== "_preview")
+      .sort((left, right) => {
+        const rank = (key: string) => {
+          const index = priority.indexOf(key);
+          return index === -1 ? priority.length : index;
+        };
+        return (
+          rank(left) - rank(right) || (left < right ? -1 : left > right ? 1 : 0)
+        );
+      });
+    for (const key of keys) {
       const value: unknown = (parsed as Record<string, unknown>)[key];
       const candidate = {
         ...result,
@@ -87,7 +124,8 @@ export function clipToolText(
 export function projectToolResult(
   output: string,
   info?: ToolResultSnapshotInfo,
-  budget = TOOL_RESULT_TEXT_BUDGET
+  budget = TOOL_RESULT_TEXT_BUDGET,
+  tool?: Pick<ToolCallRecord, "toolName" | "arguments"> & { isError?: boolean }
 ): string {
   const sourceNote =
     info?.completeness === "source-limited"
@@ -95,9 +133,25 @@ export function projectToolResult(
       : "";
   if (encoder.encode(output + sourceNote).length <= budget)
     return output + sourceNote;
+  let identity = "";
+  if (tool) {
+    let target = "";
+    try {
+      const args = JSON.parse(tool.arguments) as Record<string, unknown>;
+      target = ["path", "url", "pattern", "query", "selector"]
+        .map((key) => args[key])
+        .filter((value) => typeof value === "string")
+        .join(" · ");
+    } catch {
+      /* Original result remains usable when arguments are malformed. */
+    }
+    identity = `[工具 ${clipToolText(tool.toolName, 256)} · ${tool.isError ? "返回错误" : "返回成功"}${target ? `：${clipToolText(target, 512)}` : ""}]\n`;
+  }
   const errors = output
     .split(/\r?\n/)
-    .filter((line) => /error|fail|exception|退出码|超时|中断/i.test(line));
+    .filter((line) =>
+      /error|fail|exception|错误|失败|退出码|超时|中断/i.test(line)
+    );
   const evidence = clipToolText(
     errors.join("\n"),
     Math.min(1024, Math.floor(budget / 4)),
@@ -111,11 +165,37 @@ export function projectToolResult(
     Math.min(
       2048,
       Math.floor(
-        (budget - encoder.encode(hint + evidence + "\n…\n\n…\n").length) / 2
+        (budget -
+          encoder.encode(identity + hint + evidence + "\n…\n\n…\n").length) /
+          2
       )
     )
   );
-  return `${clipToolText(output, excerptBytes)}\n…\n${evidence}\n…\n${clipToolText(output, excerptBytes, true)}${hint}`;
+  // Keep several concrete locations/sources instead of letting one huge match
+  // consume the entire preview. Unrecognised output keeps the raw head/tail fallback.
+  const entries =
+    tool?.toolName === "web_search"
+      ? output.split(/\n\n(?=\d+\. )/)
+      : tool &&
+          ["grep", "glob", "read_file", "apply_patch"].includes(tool.toolName)
+        ? output.split("\n").filter(Boolean)
+        : [];
+  if (entries.length > 1) {
+    const excerptBudget = excerptBytes * 2;
+    const selected = entries.slice(0, 12);
+    const separator = "\n…\n";
+    const separatorBytes =
+      encoder.encode(separator).length * (selected.length - 1);
+    const perEntry = Math.max(
+      0,
+      Math.floor((excerptBudget - separatorBytes) / selected.length)
+    );
+    const preview = selected
+      .map((entry) => clipToolText(entry, perEntry))
+      .join(separator);
+    return `${identity}${preview}\n…\n${evidence}${hint}`;
+  }
+  return `${identity}${clipToolText(output, excerptBytes)}\n…\n${evidence}\n…\n${clipToolText(output, excerptBytes, true)}${hint}`;
 }
 
 /** One entry point for migrated tools: capture, then derive lightweight projections. */
@@ -140,16 +220,6 @@ export function captureToolResult(
       ? { sourceNote: clipToolText(captured.sourceNote, 512) }
       : {}),
   };
-  const identity = `[工具 ${clipToolText(call.toolName, 256)} · ${result.isError ? "返回错误" : "返回成功"}]\n`;
-  const project = (snapshot?: ToolResultSnapshotInfo) =>
-    encoder.encode(captured.output).length > TOOL_RESULT_TEXT_BUDGET
-      ? identity +
-        projectToolResult(
-          captured.output,
-          snapshot,
-          TOOL_RESULT_TEXT_BUDGET - encoder.encode(identity).length
-        )
-      : projectToolResult(captured.output, snapshot);
   try {
     store.insertToolResultSnapshot({
       ...call,
@@ -162,12 +232,20 @@ export function captureToolResult(
     return {
       ...call,
       arguments: previewToolArguments(call.arguments),
-      output: project(info),
+      output: projectToolResult(
+        captured.output,
+        info,
+        TOOL_RESULT_TEXT_BUDGET,
+        { ...call, isError: result.isError }
+      ),
       isError: result.isError,
       snapshot: info,
     };
   } catch {
-    const output = projectToolResult(captured.output, undefined, 7000);
+    const output = projectToolResult(captured.output, undefined, 7000, {
+      ...call,
+      isError: result.isError,
+    });
     const { snapshot: _snapshot, ...withoutRef } = call;
     return {
       ...withoutRef,

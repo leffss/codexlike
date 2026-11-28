@@ -10,6 +10,7 @@ import { resolvePath } from "./workspace";
 /** write_file：在工作区内写入文件（覆盖语义），自动创建父目录；路径越界被拒 */
 export function createWriteFileTool() {
   return defineTool({
+    resultSnapshot: true,
     name: "write_file",
     description:
       "把完整内容写入工作区内的文件（存在则整体覆盖，不存在则新建，父目录自动创建）。" +

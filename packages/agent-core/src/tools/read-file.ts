@@ -16,6 +16,7 @@ export function createReadFileTool(options: ReadFileToolOptions = {}) {
   const maxLines = options.maxLines ?? 2000;
 
   const tool = defineTool({
+    resultSnapshot: true,
     name: "read_file",
     description:
       "读取工作区内的文本文件，输出带行号的内容（格式「行号\\t该行内容」）。" +
@@ -84,7 +85,14 @@ export function createReadFileTool(options: ReadFileToolOptions = {}) {
     async execute(...args: Parameters<typeof tool.execute>) {
       const result = await tool.execute(...args);
       // defineTool 生成的错误（含模型输入的路径）也计入最终预算。
-      return { ...result, output: boundedOutput(result.output) };
+      return {
+        ...result,
+        output: boundedOutput(result.output),
+        captured: result.captured ?? {
+          output: result.output,
+          completeness: "complete" as const,
+        },
+      };
     },
   };
 }
@@ -127,8 +135,19 @@ async function readRange(
     let line = 1;
     let lineText = "";
     let output = "";
-    let outputBytes = 0;
+
     const endLine = offset + limit;
+    const result = (marker = "", isError = false, sourceNote?: string) => ({
+      output: boundedOutput(output, marker),
+      isError,
+      captured: {
+        output,
+        completeness: sourceNote
+          ? ("source-limited" as const)
+          : ("complete" as const),
+        ...(sourceNote ? { sourceNote } : {}),
+      },
+    });
 
     const finishLine = () => {
       if (line >= offset) {
@@ -137,7 +156,6 @@ async function readRange(
           : lineText;
         const numbered = `${line}\t${content}\n`;
         output += numbered;
-        outputBytes += Buffer.byteLength(numbered);
       }
       lineText = "";
       line += 1;
@@ -164,15 +182,6 @@ async function readRange(
         const end = newline === -1 ? text.length : newline;
         if (line >= offset) {
           lineText += text.slice(start, end);
-          if (
-            outputBytes + Buffer.byteLength(`${line}\t${lineText}\n`) >
-            OUTPUT_BYTES
-          ) {
-            return {
-              output: boundedOutput(output + `${line}\t${lineText}\n`),
-              isError: false,
-            };
-          }
         }
         if (newline === -1) break;
         finishLine();
@@ -183,19 +192,29 @@ async function readRange(
             reportLineLimit && more
               ? `[已截断：达到行数上限，当前显示第 ${offset}-${line - 1} 行；可用 offset 继续读取]\n`
               : "";
-          return { output: boundedOutput(output, marker), isError: false };
+          return result(
+            marker,
+            false,
+            marker
+              ? "达到单次行数上限，剩余文件行未采集；快照仅包含本次行段"
+              : undefined
+          );
         }
       }
     }
     if (scanned < stats.size && scanned >= SCAN_BYTES) {
+      if (lineText !== "") finishLine();
       const marker =
         "\n[已截断：扫描达到 8 MiB 上限，未完成请求范围，请使用搜索工具定位内容]\n";
-      return { output: boundedOutput(output, marker), isError: true };
+      return result(
+        marker,
+        true,
+        "扫描达到 8 MiB 上限，未完成请求范围；未采集内容无法从快照恢复"
+      );
     }
-    if (scanned === 0)
-      return { output: boundedOutput(`${display} 为空文件`), isError: false };
+    if (scanned === 0) return { output: `${display} 为空文件`, isError: false };
     if (lineText !== "") finishLine();
-    return { output: boundedOutput(output), isError: false };
+    return result();
   } finally {
     await handle.close();
   }

@@ -40,7 +40,10 @@ function summarizeByTool(
     }
     case "write_file": {
       const path = asString(args["path"]) ?? "?";
-      const size = asString(args["content"])?.length ?? 0;
+      const size =
+        previewCount(args, "contentCharacters") ??
+        asString(args["content"])?.length ??
+        0;
       return `${path}（${size} 字符）`;
     }
     case "apply_patch": {
@@ -50,9 +53,12 @@ function summarizeByTool(
       );
       const target =
         file?.slice(1).find((group) => group !== undefined) ?? "文件";
-      const changed = patch
-        .split("\n")
-        .filter((line) => line.startsWith("-") || line.startsWith("+")).length;
+      const changed =
+        previewCount(args, "patchChangedLines") ??
+        patch
+          .split("\n")
+          .filter((line) => line.startsWith("-") || line.startsWith("+"))
+          .length;
       return `${target} 的补丁（${changed} 行变更）`;
     }
     case "glob":
@@ -137,6 +143,18 @@ function summarizeByTool(
       return JSON.stringify(args);
     }
   }
+}
+
+function previewCount(
+  args: Record<string, unknown>,
+  key: string
+): number | undefined {
+  const metadata = args["_preview"];
+  if (typeof metadata !== "object" || metadata === null) return undefined;
+  const value = (metadata as Record<string, unknown>)[key];
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
 }
 
 function asString(value: unknown): string | undefined {
