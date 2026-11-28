@@ -6,6 +6,7 @@
 - 按 `01 → (02、03、04) → 05 → 06` 的阻塞关系推进；每票独立 worktree、TDD，完成后由 merger 子代理合入。
 - 验收继续使用规格已确认的真实模型请求、持久层重建和 Electron e2e 三处边界；以下探索现状保留为实施前对照。
 - 起点基线：`pnpm test` 通过（211 个测试文件，2334 通过、1 跳过）；`pnpm typecheck` 通过；`pnpm lint` 通过（0 error、9 条既有 Fast Refresh warning）。
+- 01 已合入 `5a8311f`（实现 `8692f22`）：全量 2340 passed / 1 skipped，process-segments、browser e2e 通过；98356 字节捕获，默认回填由 45092 降至 4350 字节（约 90.35%）。具体 API 衔接已落 02/03/04 Comments。
 
 调查日期：2026-11-28。供 spec 与各实施票复用；以下均为本轮只读核对的现状，不是已实施方案。定位用符号名与 rg，避免依赖行号。
 
