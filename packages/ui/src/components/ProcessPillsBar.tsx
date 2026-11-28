@@ -1,3 +1,6 @@
+import { detailSaveFailed } from "../lib/tool-status";
+import { usePlanDetails } from "../lib/tool-result-details";
+import { OriginalToolDetails } from "./OriginalToolDetails";
 /**
  * 任务过程胶囊条（GLOSSARY「工作计划」主任务呈现形态，ADR 0034，原型变体
  * B 转正，三变体快照见 prototype/tri-list-cards 分支）：位于消息正文与消息
@@ -199,7 +202,7 @@ export function ProcessPillsBar(props: {
     [props.messages]
   );
   const plan = planSnapshots.at(-1);
-  const steps = useMemo(() => plan?.steps ?? [], [plan]);
+
   const subagents = useMemo(
     () =>
       props.messages.filter(
@@ -213,13 +216,14 @@ export function ProcessPillsBar(props: {
     props.restoredTerminals
   );
 
-  const hasPlan = steps.length > 0;
+  const hasPlan = (plan?.steps.length ?? 0) > 0;
   const anyRunning =
     subagents.some((item) => item.state === "running") ||
     sessions.some((item) => item.status === "running");
   const now = useTickingNow(anyRunning);
 
   const [openKey, setOpenKey] = useState<PillKey | null>(null);
+  const { steps, loading, error } = usePlanDetails(plan, openKey === "plan");
   const pillRefs = useRef<Partial<Record<PillKey, HTMLButtonElement | null>>>(
     {}
   );
@@ -272,7 +276,11 @@ export function ProcessPillsBar(props: {
       key: "plan",
       label: "计划",
       icon: <PillsIcon kind="plan" />,
-      badge: null,
+      badge: detailSaveFailed(plan?.call?.output ?? "")
+        ? "详情保存失败"
+        : plan?.call?.isError
+          ? "失败"
+          : null,
       countText: `${done}/${steps.length}`,
     });
   }
@@ -370,8 +378,17 @@ export function ProcessPillsBar(props: {
             </span>
           </div>
           <div className="max-h-52 overflow-y-auto">
-            {openKey === "plan" &&
-              steps.map((step) => <PlanStepRow key={step.id} step={step} />)}
+            {openKey === "plan" && (
+              <>
+                {loading ? (
+                  <p className="text-xs text-fg-subtle">清单加载中…</p>
+                ) : (
+                  steps.map((step) => <PlanStepRow key={step.id} step={step} />)
+                )}
+                {error && <p className="text-xs text-danger-fg">{error}</p>}
+                {plan?.call && <OriginalToolDetails call={plan.call} />}
+              </>
+            )}
             {openKey === "subagents" &&
               subagents.map((item) => (
                 <SubagentRow

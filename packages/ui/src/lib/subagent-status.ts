@@ -1,3 +1,4 @@
+import { detailSaveFailed } from "./tool-status";
 import type { SubagentRecord } from "@codexlike/agent-core";
 
 import type { SubagentSegment } from "./task-view";
@@ -35,6 +36,10 @@ export function isTerminalSubagentState(
 }
 
 export function statusText(subagent: SubagentSegment): string {
+  if (subagent.state === "done" && detailSaveFailed(subagent.report ?? ""))
+    return subagent.ok === false
+      ? "失败 · 详情保存失败"
+      : "操作已执行但详情保存失败";
   return subagent.state === "queued"
     ? "排队中"
     : subagent.state === "running"
@@ -50,7 +55,9 @@ export function statusClass(subagent: SubagentSegment): string {
   return subagent.state === "done"
     ? subagent.ok === false
       ? "text-danger-fg"
-      : "text-ok-fg"
+      : detailSaveFailed(subagent.report ?? "")
+        ? "text-warn-fg"
+        : "text-ok-fg"
     : "text-warn-fg";
 }
 
@@ -59,7 +66,9 @@ export function statusDotClassName(subagent: SubagentSegment): string {
   return subagent.state === "done"
     ? subagent.ok === false
       ? "bg-danger-fg"
-      : "bg-ok-fg"
+      : detailSaveFailed(subagent.report ?? "")
+        ? "bg-warn-fg"
+        : "bg-ok-fg"
     : subagent.state === "running" || subagent.state === "interrupted"
       ? "bg-warn-fg"
       : "bg-fg-subtle";

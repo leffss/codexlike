@@ -449,6 +449,7 @@ interface ToolCallRow {
 }
 
 interface SubagentRow {
+  tool_call_id: string | null;
   id: string;
   task_id: string;
   task: string;
@@ -468,6 +469,7 @@ interface SubagentMessageRow {
 }
 
 interface SubagentToolCallRow {
+  snapshot: string | null;
   id: string;
   task_id: string;
   subagent_id: string;
@@ -602,6 +604,17 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   if (!messageColumns.some((column) => column.name === "reasoning")) {
     db.exec("ALTER TABLE messages ADD COLUMN reasoning TEXT");
   }
+  // Child snapshots and stable parent-call associations are optional for legacy rows.
+  const subagentColumns = db.prepare("PRAGMA table_info(subagents)").all() as {
+    name: string;
+  }[];
+  if (!subagentColumns.some((c) => c.name === "tool_call_id"))
+    db.exec("ALTER TABLE subagents ADD COLUMN tool_call_id TEXT");
+  const subToolColumns = db
+    .prepare("PRAGMA table_info(subagent_tool_calls)")
+    .all() as { name: string }[];
+  if (!subToolColumns.some((c) => c.name === "snapshot"))
+    db.exec("ALTER TABLE subagent_tool_calls ADD COLUMN snapshot TEXT");
   // 旧库迁移（票 02）：tool_calls 无 reasoning 列——子代理思考随委派记录落库
   const toolCallColumns = db.prepare("PRAGMA table_info(tool_calls)").all();
   if (!toolCallColumns.some((column) => column.name === "reasoning")) {
@@ -733,7 +746,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT command_word FROM approvals WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertSubagentStmt = db.prepare(
-    "INSERT INTO subagents (id, task_id, task, status, queued_at, started_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO subagents (id, task_id, task, status, queued_at, started_at, completed_at, tool_call_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listSubagentsStmt = db.prepare(
     "SELECT * FROM subagents WHERE task_id = ? ORDER BY queued_at, rowid"
@@ -745,7 +758,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM subagent_messages WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertSubagentToolCallStmt = db.prepare(
-    "INSERT INTO subagent_tool_calls (id, task_id, subagent_id, tool_name, arguments, output, is_error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO subagent_tool_calls (id, task_id, subagent_id, tool_name, arguments, output, is_error, created_at, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listSubagentToolCallsStmt = db.prepare(
     "SELECT * FROM subagent_tool_calls WHERE task_id = ? ORDER BY created_at, rowid"
@@ -1339,7 +1352,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         record.status,
         record.queuedAt,
         record.startedAt,
-        record.completedAt
+        record.completedAt,
+        record.toolCallId ?? null
       );
     },
 
@@ -1374,6 +1388,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           id: row.id,
           taskId: row.task_id,
           task: row.task,
+          ...(row.tool_call_id ? { toolCallId: row.tool_call_id } : {}),
           status: row.status as SubagentRecord["status"],
           queuedAt: row.queued_at,
           startedAt: row.started_at,
@@ -1416,7 +1431,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         record.arguments,
         record.output,
         record.isError ? 1 : 0,
-        record.createdAt
+        record.createdAt,
+        record.snapshot ? JSON.stringify(record.snapshot) : null
       );
     },
 
@@ -1433,6 +1449,13 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         arguments: row.arguments,
         output: row.output,
         isError: row.is_error === 1,
+        ...(row.snapshot
+          ? {
+              snapshot: JSON.parse(
+                row.snapshot
+              ) as SubagentToolCallRecord["snapshot"],
+            }
+          : {}),
         createdAt: row.created_at,
       }));
     },

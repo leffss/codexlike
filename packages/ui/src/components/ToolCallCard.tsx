@@ -1,3 +1,4 @@
+import { detailSaveFailed, toolFailureReason } from "../lib/tool-status";
 import { useEffect, useState } from "react";
 
 import {
@@ -102,20 +103,22 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
     call.running === true && call.startedAt !== undefined
   );
 
-  const saveFailed = call.output.includes("操作已执行但详情保存失败");
-  const failure = failureDetail(call.output);
+  const saveFailed = detailSaveFailed(call.output);
+  const failure = toolFailureReason(call.output, call.snapshot);
   const statusLabel = call.running
     ? "运行中"
-    : saveFailed
-      ? "操作已执行 · 详情保存失败"
-      : call.isError
-        ? `失败：${failure}`
+    : call.isError
+      ? `失败：${failure}${saveFailed ? " · 详情保存失败" : ""}`
+      : saveFailed
+        ? "操作已执行但详情保存失败"
         : "完成";
   const statusClass = call.running
     ? "text-warn-fg"
     : call.isError
       ? "text-danger-fg"
-      : "text-ok-fg";
+      : saveFailed
+        ? "text-warn-fg"
+        : "text-ok-fg";
   const durationMs =
     call.startedAt === undefined
       ? null
@@ -187,24 +190,5 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
         </div>
       )}
     </li>
-  );
-}
-
-/** 失败悬停详情：单行化并截断 */
-function truncateDetail(text: string): string {
-  const single = text.replace(/\s+/g, " ").trim();
-  return single.length > 200 ? `${single.slice(0, 200)}…` : single;
-}
-
-function failureDetail(output: string): string {
-  const lines = output
-    .split(/\r?\n/)
-    .filter(
-      (line) =>
-        /error|fail|exception|错误|失败|退出码|超时|中断/i.test(line) &&
-        !line.includes("read_tool_result")
-    );
-  return truncateDetail(
-    lines.length > 0 ? lines.slice(-3).join(" · ") : output
   );
 }

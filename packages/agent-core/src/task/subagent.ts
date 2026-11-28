@@ -43,6 +43,14 @@ import {
   PLAN_USAGE_POLICY,
   TOOL_STYLE_POLICY,
 } from "../tools/update-plan";
+import {
+  captureToolResult,
+  createReadToolResultTool,
+  previewToolArguments,
+  previewDelegation,
+  clipToolText,
+  startToolResultCapture,
+} from "../tools/result-snapshot";
 import { runTool, toModelTools } from "../tools/registry";
 import {
   SPAWN_TERMINAL,
@@ -141,6 +149,8 @@ export type SubagentPersistence = Pick<
   | "insertSubagentMessage"
   | "insertSubagentToolCall"
   | "addTaskUsage"
+  | "insertToolResultSnapshot"
+  | "toolResultSnapshot"
 >;
 
 /**
@@ -308,7 +318,8 @@ export function createSubagentOrchestrator(
       emit({
         type: "subagent-start",
         subagentId: next.subagentId,
-        task: next.task,
+        task: previewDelegation(next.task),
+        taskId: port.taskId,
         toolCallId: next.toolCallId,
       });
       // 后台运行：结束（成功/失败/中断）后释放槽位并推进队列
@@ -354,7 +365,7 @@ export function createSubagentOrchestrator(
         source: {
           kind: "subagent",
           subagentId: entry.subagentId,
-          task: entry.task,
+          task: previewDelegation(entry.task),
         },
         toolName: definition.name,
         command: command ?? definition.name,
@@ -478,7 +489,7 @@ export function createSubagentOrchestrator(
           source: {
             kind: "subagent",
             subagentId: entry.subagentId,
-            task: entry.task,
+            task: previewDelegation(entry.task),
           },
         })
       );
@@ -490,6 +501,14 @@ export function createSubagentOrchestrator(
       if (subagentTools.some((tool) => tool.name === planTool.name))
         throw new Error(`工具名称冲突：${planTool.name}`);
       subagentTools.push(planTool);
+      const readResultTool = createReadToolResultTool(
+        port.persistence,
+        port.taskId,
+        entry.subagentId
+      );
+      if (subagentTools.some((tool) => tool.name === readResultTool.name))
+        throw new Error(`工具名称冲突：${readResultTool.name}`);
+      subagentTools.push(readResultTool);
       const toolsByName = new Map(
         subagentTools.map((tool) => [tool.name, tool])
       );
@@ -613,7 +632,7 @@ export function createSubagentOrchestrator(
         // 逐个执行工具：进度事件 → 审批门 → 执行 → 进度事件
         const resultParts: ToolModelMessage["content"] = [];
         for (const call of toolCalls) {
-          const base: ToolCallRecord = {
+          let base: ToolCallRecord = {
             id: call.hostCallId,
             taskId: port.taskId,
             toolName: call.toolName,
@@ -622,11 +641,17 @@ export function createSubagentOrchestrator(
             isError: false,
             createdAt: port.now(),
           };
+          if (call.toolName !== "read_tool_result")
+            base = startToolResultCapture(
+              port.persistence,
+              base,
+              entry.subagentId
+            );
           emit({
             type: "subagent-tool",
             subagentId: entry.subagentId,
             phase: "call",
-            call: base,
+            call: { ...base, arguments: previewToolArguments(base.arguments) },
           });
 
           const definition = toolsByName.get(call.toolName);
@@ -655,13 +680,14 @@ export function createSubagentOrchestrator(
             );
           }
 
-          const completed = {
-            ...base,
-            output: executed.output,
-            isError: executed.isError,
-          };
+          const completed = captureToolResult(
+            port.persistence,
+            base,
+            executed,
+            entry.subagentId
+          );
           // 完成即写（ADR 0021 票 02）：与主代理 insertToolCall 同点同口径——
-          // output 为工具自身截断后的结果，时间戳取调用发起时刻（base.createdAt）
+          // output 为有界投影，原次参数/输出只经快照按需读取。
           port.persistence.insertSubagentToolCall({
             id: completed.id,
             taskId: port.taskId,
@@ -671,6 +697,7 @@ export function createSubagentOrchestrator(
             output: completed.output,
             isError: completed.isError,
             createdAt: completed.createdAt,
+            snapshot: completed.snapshot,
           });
           emit({
             type: "subagent-tool",
@@ -682,7 +709,7 @@ export function createSubagentOrchestrator(
             type: "tool-result",
             toolCallId: call.providerCallId,
             toolName: call.toolName,
-            output: { type: "text", value: executed.output },
+            output: { type: "text", value: completed.output },
           });
         }
 
@@ -736,8 +763,11 @@ export function createSubagentOrchestrator(
     emit({
       type: "subagent-report",
       subagentId: entry.subagentId,
-      task: entry.task,
-      report: output,
+      task: previewDelegation(entry.task),
+      report:
+        Buffer.byteLength(output, "utf8") <= 8192
+          ? output
+          : `${clipToolText(output, 7000)}\n[报告预览已省略；委派结束后可查看原次工具详情。]`,
       ok: !isError,
     });
   }
@@ -804,13 +834,20 @@ export function createSubagentOrchestrator(
       port.persistence.insertSubagent({
         id: subagentId,
         taskId: port.taskId,
+        toolCallId: context.toolCallId,
         task,
         status: "queued",
         queuedAt: port.now(),
         startedAt: null,
         completedAt: null,
       });
-      emit({ type: "subagent-queued", subagentId, task });
+      emit({
+        type: "subagent-queued",
+        subagentId,
+        task: previewDelegation(task),
+        taskId: port.taskId,
+        toolCallId: context.toolCallId,
+      });
       // 立即尝试占位开跑；并发上限满则留在 FIFO 队列（前一个结束时推进）
       startQueued(context.signal);
       // 占位输出：真实报告在任务轮末等待后作为延迟 tool-result 回填（见 resultFor）

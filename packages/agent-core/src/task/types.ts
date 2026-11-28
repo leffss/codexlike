@@ -205,6 +205,8 @@ export type SubagentStatus =
  * 逐轮正文与逐条工具调用在 subagent_messages / subagent_tool_calls（票 02 写入）。
  */
 export interface SubagentRecord {
+  /** Stable parent host call; absent in legacy records. */
+  toolCallId?: string;
   id: string;
   taskId: string;
   /** 委派说明（spawn_subagent 的 task 参数原文） */
@@ -238,9 +240,10 @@ export interface SubagentMessageRecord {
 
 /**
  * 子代理工具调用记录（subagent_tool_calls 表一行，ADR 0021 票 02）：
- * 工具完成即写——output 截断口径同主代理 tool_calls（工具执行结果本身已截断）。
+ * 工具完成即写——output 是与主任务相同的有界投影，snapshot 关联原次详情。
  */
 export interface SubagentToolCallRecord {
+  snapshot?: import("../tools/types").ToolResultSnapshotInfo;
   id: string;
   taskId: string;
   /** 归属的子代理（subagents.id） */
@@ -344,10 +347,17 @@ export type TaskEvent =
    * 子代理委派进入排队（工单 13，GLOSSARY「子代理」）：并发上限满，
    * FIFO 等待；有空位即转 subagent-start。UI 嵌套卡片显示排队状态。
    */
-  | { type: "subagent-queued"; subagentId: string; task: string }
+  | {
+      type: "subagent-queued";
+      subagentId: string;
+      task: string;
+      taskId?: string;
+      toolCallId?: string;
+    }
   /** 子代理开始运行（排队结束或直接有空位） */
   | {
       type: "subagent-start";
+      taskId?: string;
       subagentId: string;
       task: string;
       toolCallId: string;

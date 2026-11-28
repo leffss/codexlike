@@ -21,6 +21,52 @@ export function previewToolArguments(argumentsJson: string): string {
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
       return '{"preview":"参数已省略，展开查看原次参数"}';
     const fields = parsed as Record<string, unknown>;
+    // A plan's states and current/next text are presentation data, not the full list.
+    if (
+      Array.isArray(fields.steps) &&
+      fields.steps.length > 0 &&
+      fields.steps.length <= 50 &&
+      fields.steps.every(
+        (step) =>
+          typeof step === "object" &&
+          step !== null &&
+          typeof step.content === "string" &&
+          ["completed", "in_progress", "pending"].includes(step.status)
+      )
+    ) {
+      const steps = fields.steps as { content: string; status: string }[];
+      const current = Math.max(
+        0,
+        steps.findIndex((step) => step.status === "in_progress") >= 0
+          ? steps.findIndex((step) => step.status === "in_progress")
+          : steps.findIndex((step) => step.status !== "completed") >= 0
+            ? steps.findIndex((step) => step.status !== "completed")
+            : steps.length - 1
+      );
+      const next = steps.findIndex((step) => step.status === "pending");
+      const item = (index: number) =>
+        index < 0
+          ? undefined
+          : { index, content: clipToolText(steps[index]!.content, 192) };
+      return JSON.stringify({
+        _preview: {
+          plan: {
+            statuses: steps
+              .map((step) =>
+                step.status === "completed"
+                  ? "c"
+                  : step.status === "in_progress"
+                    ? "i"
+                    : "p"
+              )
+              .join(""),
+            current: item(current),
+            next: item(next),
+          },
+        },
+      });
+    }
+
     const metadata: Record<string, number> = {};
     if (typeof fields.content === "string")
       metadata.contentCharacters = fields.content.length;
@@ -80,9 +126,16 @@ export function previewToolArguments(argumentsJson: string): string {
   }
 }
 
+/** Dedicated delegation surfaces use the same bounded parameter projection. */
+export function previewDelegation(task: string): string {
+  return encoder.encode(task).length <= 1024
+    ? task
+    : `${clipToolText(task, 256)}…（展开查看）`;
+}
+
 /** Capture parameters before the start event, so expanding a running call is lazy too. */
 export function startToolResultCapture(
-  store: TaskPersistence,
+  store: Pick<TaskPersistence, "insertToolResultSnapshot">,
   call: ToolCallRecord,
   executorId: string | null = null
 ): ToolCallRecord {
@@ -200,13 +253,18 @@ export function projectToolResult(
 
 /** One entry point for migrated tools: capture, then derive lightweight projections. */
 export function captureToolResult(
-  store: TaskPersistence,
+  store: Pick<TaskPersistence, "insertToolResultSnapshot">,
   call: ToolCallRecord,
   result: ToolResult,
   executorId: string | null = null
 ): ToolCallRecord {
   if (call.toolName === "read_tool_result")
-    return { ...call, output: result.output, isError: result.isError };
+    return {
+      ...call,
+      arguments: previewToolArguments(call.arguments),
+      output: result.output,
+      isError: result.isError,
+    };
   const captured = result.captured ?? {
     output: result.output,
     completeness: "complete" as const,
@@ -299,7 +357,7 @@ export function readToolResultPage(
 }
 
 export function createReadToolResultTool(
-  store: TaskPersistence,
+  store: Pick<TaskPersistence, "toolResultSnapshot">,
   taskId: string,
   executorId: string | null = null
 ) {

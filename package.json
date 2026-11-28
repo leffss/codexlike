@@ -73,7 +73,8 @@
     "check:adr": "node scripts/check-adr.mjs",
     "check:e2e-locators": "node scripts/check-e2e-locators.mjs",
     "lint": "eslint .",
-    "test:e2e:all": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:all"
+    "test:e2e:all": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:all",
+    "test:e2e:tool-result-specials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:tool-result-specials"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

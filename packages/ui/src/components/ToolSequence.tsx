@@ -1,3 +1,4 @@
+import { detailSaveFailed } from "../lib/tool-status";
 import { COLLAPSE_TITLE_BADGE_CLASS } from "../lib/collapse-card";
 import { useCollapseState } from "../lib/collapse-memory";
 import type { ToolSequenceItem } from "../lib/turn-view";
@@ -55,6 +56,9 @@ export function ToolGroupView(props: {
           <span data-testid="tool-call-group-error" className="text-danger-fg">
             含失败
           </span>
+        )}
+        {item.segments.some((call) => detailSaveFailed(call.output)) && (
+          <span className="text-warn-fg">详情保存失败</span>
         )}
         {groupSpanMs !== null && (
           <span

@@ -3,6 +3,7 @@ import { APICallError } from "ai";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it, vi } from "vitest";
 
@@ -310,6 +311,412 @@ function makeSubagentTask(options: SubagentHarnessOptions) {
 }
 
 describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
+  it("子代理和延迟报告有界回填，分页原次结果并在重启后保留执行者归属", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "sub-result-"));
+    const dbPath = join(directory, "tasks.db");
+    const original = "原次中文🧪证据\n".repeat(7000) + "Error: 真实失败证据";
+    const report = "委派报告📋\n".repeat(7000);
+    let runs = 0;
+    let step = 0;
+    const sub = new MockLanguageModelV4({
+      doStream: async () => {
+        if (step++ === 0)
+          return toolCallRound([
+            { toolCallId: "repeat", toolName: "long_result", input: {} },
+          ]);
+        if (step === 2) {
+          const saved = persistence.listSubagentToolCalls("task-1")[0]!;
+          expect(saved.snapshot).toBeDefined();
+          return toolCallRound([
+            {
+              toolCallId: "repeat",
+              toolName: "read_tool_result",
+              input: { ref: saved.snapshot!.ref },
+            },
+          ]);
+        }
+        return { stream: textRound([report]) };
+      },
+    });
+    const { task, persistence, mainModel } = makeSubagentTask({
+      workspacePath: directory,
+      dbPath,
+      subModel: sub,
+      subTools: [
+        {
+          name: "long_result",
+          description: "long",
+          permission: "readonly",
+          parameters: { type: "object", properties: {} },
+          execute: async () => {
+            runs++;
+            return { output: original, isError: true };
+          },
+        },
+      ],
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "repeat",
+              toolName: "spawn_subagent",
+              input: { task: "完整委派说明🧭".repeat(400) },
+            },
+          ],
+        },
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "repeat",
+              toolName: "read_tool_result",
+              input: {
+                get ref() {
+                  return persistence.listToolCalls("task-1")[0]!.snapshot!.ref;
+                },
+              },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["完成"] },
+      ],
+    });
+    await collect(task.sendMessage({ text: "开始", profile }));
+    const results = (model: MockLanguageModelV4, index: number) =>
+      model.doStreamCalls[index]!.prompt.flatMap((m) =>
+        m.role === "tool" ? m.content : []
+      ).filter((p) => p.type === "tool-result");
+    expect(
+      Buffer.byteLength(JSON.stringify(results(sub, 1)[0]!.output))
+    ).toBeLessThan(8192);
+    expect(JSON.stringify(results(sub, 1))).toContain("真实失败证据");
+    const page = JSON.parse(
+      (results(sub, 2).at(-1)!.output as { value: string }).value
+    );
+    expect(page.text).toContain("原次中文🧪证据");
+    expect(
+      Buffer.byteLength(JSON.stringify(results(mainModel, 1)[0]!.output))
+    ).toBeLessThan(8192);
+    expect(runs).toBe(1);
+    expect(
+      JSON.parse(
+        (results(mainModel, 2).at(-1)!.output as { value: string }).value
+      ).text
+    ).toContain("委派报告📋");
+    expect(persistence.listToolCalls("task-1")[1]?.snapshot).toBeUndefined();
+    expect(
+      persistence.listSubagentToolCalls("task-1")[1]!.snapshot
+    ).toBeUndefined();
+    persistence.close();
+    const restored = createSqliteTaskStore(dbPath);
+    try {
+      const manager = createTaskManager({ persistence: restored });
+      const actor = manager.subagents("task-1")[0]!;
+      expect(actor.toolCalls[0]?.snapshot).toBeDefined();
+      expect(actor.record.task).not.toContain("完整委派说明🧭".repeat(400));
+      const tool = restored.listSubagentToolCalls("task-1")[0]!;
+      expect(manager.toolResultDetails("task-1", tool.id).text).toContain(
+        "原次中文🧪证据"
+      );
+      expect(
+        restored.toolResultSnapshotForCall("task-1", tool.id)?.output
+      ).toBe(original);
+      expect(
+        restored.toolResultSnapshotForCall("task-1", tool.id)?.executorId
+      ).toBe(tool.subagentId);
+      const spawn = restored.listToolCalls("task-1")[0]!;
+      expect(
+        restored.toolResultSnapshotForCall("task-1", spawn.id)?.output
+      ).toBe(report);
+      expect(restored.listSubagents("task-1")[0]?.toolCallId).toBe(spawn.id);
+    } finally {
+      restored.close();
+    }
+  });
+
+  it("子代理快照保存失败保留实际成功或失败，源工具各执行一次且没有可用引用", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "sub-save-failure-"));
+    const dbPath = join(directory, "tasks.db");
+    let runs = 0;
+    const { task, persistence, subModel } = makeSubagentTask({
+      workspacePath: directory,
+      dbPath,
+      subTools: [
+        {
+          name: "source",
+          description: "source",
+          permission: "readonly",
+          parameters: {
+            type: "object",
+            properties: { fail: { type: "boolean" } },
+          },
+          execute: async (input) => {
+            runs++;
+            return {
+              output:
+                "中文🧪".repeat(20000) +
+                ((input as { fail: boolean }).fail
+                  ? "\nError: 原操作失败"
+                  : "\n原操作成功"),
+              isError: (input as { fail: boolean }).fail,
+            };
+          },
+        },
+      ],
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "spawn",
+              toolName: "spawn_subagent",
+              input: { task: "保存失败" },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["完成"] },
+      ],
+      sub: [
+        {
+          kind: "tool",
+          calls: [
+            { toolCallId: "one", toolName: "source", input: { fail: false } },
+            { toolCallId: "two", toolName: "source", input: { fail: true } },
+          ],
+        },
+        { kind: "text", deltas: ["报告"] },
+      ],
+    });
+    const connection = new DatabaseSync(dbPath);
+    connection.exec(
+      "CREATE TRIGGER fail_snapshots BEFORE INSERT ON tool_result_snapshots BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"
+    );
+    connection.close();
+    try {
+      const events = await collect(task.sendMessage({ text: "执行", profile }));
+      const calls = events.flatMap((event) =>
+        event.type === "subagent-tool" && event.phase === "result"
+          ? [event.call]
+          : []
+      );
+      expect(calls.map((call) => call.isError)).toEqual([false, true]);
+      expect(runs).toBe(2);
+      for (const call of calls) {
+        expect(call.snapshot).toBeUndefined();
+        expect(call.output).toContain("操作已执行但详情保存失败");
+        expect(call.output).not.toContain("read_tool_result");
+        expect(Buffer.byteLength(call.output)).toBeLessThanOrEqual(8192);
+      }
+      expect(JSON.stringify(subModel.doStreamCalls[1]?.prompt)).toContain(
+        "原操作失败"
+      );
+    } finally {
+      persistence.close();
+    }
+  });
+
+  it("主任务和子代理的长计划保留轻量状态与当前下一步，原参数只从快照读取", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "long-plan-"));
+    const steps = Array.from({ length: 40 }, (_, i) => ({
+      content: `${i}：核实中文计划🧭${"证据".repeat(65)}`,
+      status: i < 10 ? "completed" : i === 10 ? "in_progress" : "pending",
+    }));
+    const { task, persistence } = makeSubagentTask({
+      workspacePath: directory,
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            { toolCallId: "plan", toolName: "update_plan", input: { steps } },
+            {
+              toolCallId: "spawn",
+              toolName: "spawn_subagent",
+              input: { task: "计划" },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["完成"] },
+      ],
+      sub: [
+        {
+          kind: "tool",
+          calls: [
+            { toolCallId: "plan", toolName: "update_plan", input: { steps } },
+          ],
+        },
+        { kind: "text", deltas: ["完成"] },
+      ],
+    });
+    try {
+      const events = await collect(task.sendMessage({ text: "计划", profile }));
+      const calls = events
+        .flatMap((e) =>
+          e.type === "tool-call" || e.type === "tool-result"
+            ? [e.call]
+            : e.type === "subagent-tool"
+              ? [e.call]
+              : []
+        )
+        .filter((c) => c.toolName === "update_plan");
+      expect(calls).toHaveLength(4);
+      for (const call of calls) {
+        const args = JSON.parse(call.arguments);
+        expect(args._preview.plan.statuses).toBe(
+          "ccccccccccippppppppppppppppppppppppppppp"
+        );
+        expect(args._preview.plan.current.content).toContain(
+          "10：核实中文计划🧭"
+        );
+        expect(args._preview.plan.next.content).toContain("11：核实中文计划🧭");
+        expect(Buffer.byteLength(call.arguments)).toBeLessThan(1024);
+        expect(
+          persistence.toolResultSnapshotForCall("task-1", call.id)?.arguments
+        ).toBe(JSON.stringify({ steps }));
+      }
+    } finally {
+      persistence.close();
+    }
+  });
+
+  it("并行子代理重复协议ID时只能分页自身快照，主任务不能读取子代理私有结果", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "sub-isolation-"));
+    const originals = {
+      A: "甲🧪原次内容\n".repeat(6000),
+      B: "乙📋原次内容\n".repeat(6000),
+    };
+    const rounds = new Map<string, number>();
+    const restoredPages = new Map<string, string>();
+    const sub = new MockLanguageModelV4({
+      doStream: async ({ prompt }) => {
+        const actor = JSON.stringify(
+          prompt.find((m) => m.role === "user")
+        ).includes("actor-A")
+          ? "A"
+          : "B";
+        const round = rounds.get(actor) ?? 0;
+        rounds.set(actor, round + 1);
+        if (round === 0)
+          return toolCallRound([
+            { toolCallId: "repeat", toolName: "long_result", input: { actor } },
+          ]);
+        await vi.waitFor(() =>
+          expect(
+            persistence
+              .listSubagentToolCalls("task-1")
+              .filter((c) => c.toolName === "long_result")
+          ).toHaveLength(2)
+        );
+        const all = persistence
+          .listSubagentToolCalls("task-1")
+          .filter((c) => c.toolName === "long_result");
+        const own = all.find((c) => c.arguments.includes(actor))!;
+        if (round === 1)
+          return toolCallRound([
+            {
+              toolCallId: "repeat",
+              toolName: "read_tool_result",
+              input: { ref: all.find((c) => c.id !== own.id)!.snapshot!.ref },
+            },
+          ]);
+        const last = prompt
+          .flatMap((m) => (m.role === "tool" ? m.content : []))
+          .filter((p) => p.type === "tool-result")
+          .at(-1)!;
+        const output = (last.output as { value: string }).value;
+        let offset = 0;
+        if (round === 2) expect(output).toContain("无权读取其他执行者");
+        else {
+          const page = JSON.parse(output);
+          restoredPages.set(
+            actor,
+            (restoredPages.get(actor) ?? "") + page.text
+          );
+          if (page.nextOffset === null)
+            return { stream: textRound([`actor-${actor} 完成`]) };
+          offset = page.nextOffset;
+        }
+        return toolCallRound([
+          {
+            toolCallId: "repeat",
+            toolName: "read_tool_result",
+            input: { ref: own.snapshot!.ref, offset },
+          },
+        ]);
+      },
+    });
+    const { task, persistence, mainModel } = makeSubagentTask({
+      workspacePath: directory,
+      subModel: sub,
+      subTools: [
+        {
+          name: "long_result",
+          description: "long",
+          permission: "readonly",
+          parameters: {
+            type: "object",
+            properties: { actor: { type: "string" } },
+            required: ["actor"],
+          },
+          execute: async (input) => ({
+            output: originals[(input as { actor: "A" | "B" }).actor],
+            isError: false,
+          }),
+        },
+      ],
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "a",
+              toolName: "spawn_subagent",
+              input: { task: "actor-A" },
+            },
+            {
+              toolCallId: "b",
+              toolName: "spawn_subagent",
+              input: { task: "actor-B" },
+            },
+          ],
+        },
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "a",
+              toolName: "read_tool_result",
+              input: {
+                get ref() {
+                  return persistence
+                    .listSubagentToolCalls("task-1")
+                    .find((c) => c.snapshot)!.snapshot!.ref;
+                },
+              },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["完成"] },
+      ],
+    });
+    try {
+      await collect(task.sendMessage({ text: "并行", profile }));
+      expect(restoredPages.get("A")).toBe(originals.A);
+      expect(restoredPages.get("B")).toBe(originals.B);
+      const calls = persistence.listSubagentToolCalls("task-1");
+      expect(calls.filter((c) => c.snapshot)).toHaveLength(2);
+      expect(new Set(calls.map((c) => c.id)).size).toBe(calls.length);
+      expect(
+        JSON.stringify(mainModel.doStreamCalls.at(-1)?.prompt)
+      ).not.toContain("原次内容");
+      expect(JSON.stringify(mainModel.doStreamCalls.at(-1)?.prompt)).toContain(
+        "无权读取其他执行者"
+      );
+    } finally {
+      persistence.close();
+    }
+  });
+
   it("任务用量（ADR 0029）：子代理逐轮 usage 入子代理列，与主任务列分账", async () => {
     const directory = mkdtempSync(join(tmpdir(), "codexlike-sub-usage-"));
     const { task, persistence } = makeSubagentTask({

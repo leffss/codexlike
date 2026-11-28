@@ -1,3 +1,4 @@
+import { detailSaveFailed, toolFailureReason } from "../lib/tool-status";
 import { useState } from "react";
 import {
   COLLAPSE_BODY_CLASS,
@@ -36,6 +37,7 @@ function formatClock(at: number | undefined): string | null {
 }
 
 function readAmount(call: ToolCallSegment): string {
+  if (detailSaveFailed(call.output)) return "操作已执行但详情保存失败";
   return call.snapshot
     ? `${formatCharCount(call.snapshot.outputBytes)} 字节已捕获${call.snapshot.completeness === "source-limited" ? " · 来源有丢失" : ""}`
     : `+${formatCharCount(call.output.length)} 字符`;
@@ -97,13 +99,16 @@ export function TerminalReadMarker(props: {
         call.running !== true && call.output !== "" && !isNoOutputRead(call)
     );
   const latest = item.calls.at(-1);
+  const saveFailed = item.calls.some((call) => detailSaveFailed(call.output));
   const status = running
     ? "等待新输出…"
     : latest?.isError
-      ? `失败：${latest.output.split("\n")[0]?.slice(0, 100)}`
-      : lastWithOutput === undefined
-        ? "暂无新输出"
-        : `最新 ${readAmount(lastWithOutput)}`;
+      ? `失败：${toolFailureReason(latest.output, latest.snapshot)}${saveFailed ? " · 详情保存失败" : ""}`
+      : saveFailed
+        ? "操作已执行但详情保存失败"
+        : lastWithOutput === undefined
+          ? "暂无新输出"
+          : `最新 ${readAmount(lastWithOutput)}`;
 
   return (
     <li
@@ -128,7 +133,7 @@ export function TerminalReadMarker(props: {
           </span>
           <span
             data-testid="terminal-read-status"
-            className={`max-w-64 shrink-0 truncate text-xs ${running ? "text-warn-fg" : latest?.isError ? "text-danger-fg" : "text-fg-subtle"}`}
+            className={`max-w-64 shrink-0 truncate text-xs ${running ? "text-warn-fg" : latest?.isError ? "text-danger-fg" : saveFailed ? "text-warn-fg" : "text-fg-subtle"}`}
           >
             {status}
           </span>

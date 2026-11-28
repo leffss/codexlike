@@ -918,7 +918,11 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                   output: "子代理未返回报告（委派未被接受）",
                   isError: true,
                 };
-                const completed = { ...base, ...reported };
+                const completed = captureToolResult(
+                  persistence,
+                  base,
+                  reported
+                );
                 persistence.insertToolCall(completed);
                 // 委派已被接受、子代理跑过（即使报告为失败）：算实际执行
                 yield { type: "tool-result", call: completed, executed: true };
@@ -926,7 +930,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                   type: "tool-result",
                   toolCallId: providerCallId,
                   toolName: base.toolName,
-                  output: { type: "text", value: reported.output },
+                  output: { type: "text", value: completed.output },
                 });
                 orchestrator.releaseResult(base.id);
               }

@@ -29,14 +29,27 @@ import {
 } from "./helpers.mjs";
 
 /** 委派说明（spawn task 参数，同时是子代理请求首条 user 消息） */
-const DELEGATE_TASK = "读取 note.txt 并总结要点";
-const NOTE_CONTENT = "子代理计划预置文件内容XYZ";
-const REPORT_TEXT = "子代理计划最终报告CCC：已按计划完成总结。";
+const DELEGATE_TASK =
+  "读取 note.txt 并总结要点：" +
+  "核实中文委派🧭证据".repeat(350) +
+  "委派说明末尾";
+const NOTE_CONTENT = Array.from(
+  { length: 1400 },
+  (_, i) => `第${i + 1}行：子代理计划预置文件内容XYZ🧪`
+).join("\n");
+const REPORT_MARK = "子代理计划最终报告CCC";
+const REPORT_TEXT =
+  REPORT_MARK +
+  "：已按计划完成总结。" +
+  "长报告中文📋证据\n".repeat(6000) +
+  "报告原文末尾";
 /** 子代理请求识别标记（子代理 system 固定指令，见 agent-core subagent.ts） */
 const SUBAGENT_SYSTEM_MARK = "CodexLike 的子代理";
 const MAIN_TASK = "委派读取笔记并按计划总结";
 /** 计划步骤（三步，versions 覆盖生成各版本清单） */
-const PLAN_STEPS = ["通读 note.txt 全文", "核对要点与细节", "输出总结报告"];
+const PLAN_STEPS = ["通读 note.txt 全文", "核对要点与细节", "输出总结报告"].map(
+  (text) => text + "：" + "中文计划🧭证据".repeat(18)
+);
 /** 各版统计摘要独特片段（工具执行输出，逐轮回传后成为轮次判别特征） */
 const PLAN_V1_MARK = "1 已完成、1 进行中、1 待办";
 const PLAN_V2_MARK = "2 已完成、1 进行中、0 待办";
@@ -109,7 +122,7 @@ async function main() {
       return;
     }
     // 主任务：委派指令轮 → spawn；报告回填轮 → 收尾
-    if (body.includes(REPORT_TEXT)) {
+    if (body.includes(REPORT_MARK)) {
       ctx.textRound("委派已收尾。");
       return;
     }
@@ -178,7 +191,11 @@ async function main() {
     );
     // 展开：完整清单三步骤，完成项删除线（work-plan 场景同构）
     await panel.getByTestId("plan-card-toggle").click();
-    await panel.getByTestId("plan-card-panel").waitFor();
+    await panel
+      .getByTestId("plan-card-panel")
+      .getByText(PLAN_STEPS[0], { exact: true })
+      .first()
+      .waitFor();
     for (const step of PLAN_STEPS) {
       assert(
         (await panel.getByTestId("plan-card-panel").textContent())?.includes(
@@ -214,6 +231,88 @@ async function main() {
       "update_plan 不应以通用工具卡呈现（计划卡承担）"
     );
     console.log("[e2e] 工具卡：read_file 出卡；update_plan 走计划卡");
+    assert(
+      (await readCard
+        .getByTestId("tool-call-toggle")
+        .getAttribute("aria-expanded")) === "false",
+      "子代理长工具默认单行"
+    );
+    await readCard.getByTestId("tool-call-toggle").click();
+    await readCard.getByTestId("tool-call-output-next").waitFor();
+    let original = "";
+    for (;;) {
+      original += await readCard.getByTestId("tool-call-output").textContent();
+      const next = readCard.getByTestId("tool-call-output-next");
+      if ((await next.count()) === 0) break;
+      const before = await readCard
+        .getByTestId("tool-call-output")
+        .getAttribute("data-page-offset");
+      await next.click();
+      await window.waitForFunction((offset) => {
+        const current = document
+          .querySelector(
+            '[data-tool-name="read_file"] [data-testid="tool-call-output"]'
+          )
+          ?.getAttribute("data-page-offset");
+        return current !== null && current !== offset;
+      }, before);
+    }
+    assert(
+      original ===
+        NOTE_CONTENT.split("\n")
+          .map((line, i) => `${i + 1}\t${line}\n`)
+          .join(""),
+      "子代理原次工具结果分页准确还原全部行号、中文和emoji"
+    );
+    assert(Buffer.byteLength(NOTE_CONTENT) >= 65536, "确定性文件夹具至少64KiB");
+    await panel.getByTestId("subagent-delegation-toggle").click();
+    await panel
+      .getByTestId("subagent-delegation-text")
+      .getByText(DELEGATE_TASK, { exact: true })
+      .first()
+      .waitFor();
+    const taskId = await window.evaluate(
+      async () => (await window.codexlike.tasks.list())[0].id
+    );
+    const spawn = await window.evaluate(async (id) => {
+      const view = await window.codexlike.tasks.view(id);
+      return view.events.find(
+        ({ event }) =>
+          event.type === "tool-result" &&
+          event.call.toolName === "spawn_subagent"
+      )?.event.call;
+    }, taskId);
+    assert(spawn.snapshot.outputBytes > 65536, "长委派报告保留原次快照");
+    assert(Buffer.byteLength(spawn.output) <= 8192, "委派报告事件回填有界");
+    assert(!spawn.arguments.includes("委派说明末尾"), "委派参数事件不传全文");
+    const reportMessage = JSON.parse(model.seenBodies.at(-1)).messages.find(
+      (message) =>
+        message.role === "tool" && message.tool_call_id === "call-delegate-plan"
+    );
+    assert(
+      Buffer.byteLength(reportMessage.content) <= 8192 &&
+        Buffer.byteLength(reportMessage.content) <
+          Buffer.byteLength(REPORT_TEXT) / 4,
+      "实际主模型报告有界且减少75%以上"
+    );
+    const readMessage = JSON.parse(
+      model.seenBodies.find(
+        (item) =>
+          item.includes(SUBAGENT_SYSTEM_MARK) && item.includes(PLAN_V3_MARK)
+      )
+    ).messages.find(
+      (message) =>
+        message.role === "tool" && message.tool_call_id === "call-sub-read-1"
+    );
+    assert(
+      Buffer.byteLength(readMessage.content) <= 8192 &&
+        Buffer.byteLength(readMessage.content) <
+          Buffer.byteLength(NOTE_CONTENT) / 4,
+      "实际子模型结果有界且减少75%以上"
+    );
+    console.log(
+      `[e2e] 子代理文件 ${Buffer.byteLength(NOTE_CONTENT)} bytes → ${Buffer.byteLength(readMessage.content)} bytes；委派报告 ${spawn.snapshot.outputBytes} bytes → ${Buffer.byteLength(reportMessage.content)} bytes`
+    );
 
     // 步骤推进链路证据：子代理报告轮请求体含全部三版中文统计摘要
     // （三次 update_plan 都真实执行并逐轮回传模型）
@@ -265,7 +364,11 @@ async function main() {
       "重启后默认收起：收起态「全部完成」行应渲染"
     );
     await restored.getByTestId("plan-card-toggle").click();
-    await restored.getByTestId("plan-card-panel").waitFor();
+    await restored
+      .getByTestId("plan-card-panel")
+      .getByText(PLAN_STEPS[0], { exact: true })
+      .first()
+      .waitFor();
     const restoredPanelText = await restored
       .getByTestId("plan-card-panel")
       .textContent();
@@ -297,6 +400,26 @@ async function main() {
       "重启后计划卡应照常呈现（子代理工具调用表恢复）"
     );
     console.log("[e2e] 重启回看：计划卡 3/3 终态照常（恢复快照路径）");
+    assert(
+      (await window.getByTestId("subagent-stream-marker-toggle").count()) === 1,
+      "长委派重启后仍只有一个实体标记"
+    );
+    const restoredRead = restored.locator(
+      '[data-testid="tool-call-card"][data-tool-name="read_file"]'
+    );
+    await restoredRead.getByTestId("tool-call-toggle").click();
+    await restoredRead.getByTestId("tool-call-output-next").waitFor();
+    await restoredRead
+      .getByTestId("tool-call-output")
+      .getByText("第1行", { exact: false })
+      .first()
+      .waitFor();
+    await restored.getByTestId("original-tool-details-toggle").first().click();
+    await restored
+      .locator('[data-testid="tool-call-output"]')
+      .getByText(REPORT_MARK, { exact: false })
+      .first()
+      .waitFor();
 
     await closeApp(app);
     console.log("[e2e] 票 04 子代理工作计划全链场景通过 ✅");

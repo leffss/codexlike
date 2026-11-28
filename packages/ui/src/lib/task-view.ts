@@ -119,6 +119,9 @@ export interface ToolCallSegment extends SegmentBase {
  * 卡内嵌套的子代理工具进度与思考是卡片内部状态，不是主序列成员。
  */
 export interface SubagentSegment extends SegmentBase {
+  taskId?: string;
+  snapshot?: ToolResultSnapshotInfo;
+  arguments?: string;
   kind: "subagent";
   /** 子代理 id（编排器生成，进度事件匹配键；恢复新路径 = 骨架行 id） */
   id: string;
@@ -490,9 +493,11 @@ export function initialTranscript(
       const call = item.call;
       if (call.toolName === "spawn_subagent") {
         const task = subagentTaskOf(call);
-        // 顺序对齐假设（见函数注释）：同文本时 findIndex 首个匹配 = 按委派序配对
+        // New records bind by host call. Only legacy rows use ordered text matching.
         const matched = pending.findIndex(
-          (entry) => entry.record.task === task
+          (entry) =>
+            entry.record.toolCallId === call.id ||
+            (!entry.record.toolCallId && entry.record.task === task)
         );
         if (matched >= 0) {
           const [entry] = pending.splice(matched, 1);
@@ -589,7 +594,10 @@ function subagentFromSnapshot(
     turnId: deriveTurnId(turnScope, record.id),
     responseId: null,
     at: parseIso(record.queuedAt),
-    toolCallId: call?.id ?? "",
+    toolCallId: call?.id ?? record.toolCallId ?? "",
+    taskId: record.taskId,
+    snapshot: call?.snapshot,
+    arguments: call?.arguments,
     task: record.task,
     // 骨架 status → 段 state 的唯一映射在 lib/subagent-status（单一来源）
     state: subagentSegmentState(record.status),
@@ -608,6 +616,7 @@ function subagentFromSnapshot(
       toolName: row.toolName,
       arguments: row.arguments,
       output: row.output,
+      snapshot: row.snapshot,
       isError: row.isError,
       running: false,
       // 行内只有完成时刻单一时间戳（发起时刻即落库时刻）：不显示行耗时
@@ -689,6 +698,9 @@ function subagentFromToolRecord(
     responseId: null,
     at: parseIso(call.createdAt),
     toolCallId: call.id,
+    taskId: call.taskId,
+    snapshot: call.snapshot,
+    arguments: call.arguments,
     task: subagentTaskOf(call),
     state: "done",
     startedAt: null,
@@ -824,6 +836,9 @@ export function applyTaskEvent(
                 state: "done" as const,
                 endedAt: nowIso(),
                 report: event.call.output,
+                taskId: event.call.taskId,
+                snapshot: event.call.snapshot,
+                arguments: event.call.arguments,
                 ok: !event.call.isError,
               }
             : item
@@ -880,7 +895,8 @@ export function applyTaskEvent(
         turnId: deriveTurnId(items, event.subagentId),
         responseId: null,
         at: nowEpoch(),
-        toolCallId: "",
+        toolCallId: event.toolCallId ?? "",
+        taskId: event.taskId,
         task: event.task,
         state: "queued",
         startedAt: null,
@@ -907,6 +923,7 @@ export function applyTaskEvent(
               ...item,
               state: "running" as const,
               toolCallId: event.toolCallId,
+              taskId: event.taskId ?? item.taskId,
               startedAt: nowIso(),
             }
           : item

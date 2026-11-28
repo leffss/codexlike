@@ -1,3 +1,6 @@
+import { detailSaveFailed, toolFailureReason } from "../lib/tool-status";
+import { usePlanDetails } from "../lib/tool-result-details";
+import { OriginalToolDetails } from "./OriginalToolDetails";
 /**
  * 工作计划进度折叠卡（GLOSSARY「工作计划」，ADR 0019，原型变体 C 转正，
  * 三变体快照见 prototype/plan-card 分支）：消息正文与消息队列/输入区之间的
@@ -136,15 +139,21 @@ export function PlanMarkerRow(props: {
   const { snapshot, index } = props;
   const done = completedCount(snapshot.steps);
   const active = activeStep(snapshot.steps);
-  return (
-    <li
-      data-testid="plan-marker-row"
-      className="flex min-w-0 items-center gap-2 py-0.5 text-xs text-fg-subtle"
-    >
+  const label = (
+    <>
       <span className="shrink-0 opacity-70">
         <PlanIcon className="size-3 shrink-0" />
       </span>
       <span className="shrink-0">计划更新 {index + 1}</span>
+      {snapshot.call?.isError && (
+        <span className="text-danger-fg">
+          失败：
+          {toolFailureReason(snapshot.call.output, snapshot.call.snapshot)}
+        </span>
+      )}
+      {detailSaveFailed(snapshot.call?.output ?? "") && (
+        <span className="text-warn-fg">详情保存失败</span>
+      )}
       <span className="shrink-0 font-mono">
         {done}/{snapshot.steps.length}
       </span>
@@ -152,6 +161,18 @@ export function PlanMarkerRow(props: {
         <span className="min-w-0 flex-1 truncate opacity-80">
           {active.content}
         </span>
+      )}
+    </>
+  );
+  return (
+    <li
+      data-testid="plan-marker-row"
+      className="min-w-0 py-0.5 text-xs text-fg-subtle"
+    >
+      {snapshot.call ? (
+        <OriginalToolDetails call={snapshot.call} label={label} />
+      ) : (
+        <div className="flex min-w-0 items-center gap-2">{label}</div>
       )}
     </li>
   );
@@ -183,7 +204,7 @@ export function WorkPlanCard(props: {
     false
   );
   const latest = items.at(-1);
-  const steps = useMemo(() => latest?.steps ?? [], [latest]);
+  const { steps, loading, error } = usePlanDetails(latest, open);
 
   if (steps.length === 0) return null;
 
@@ -210,6 +231,15 @@ export function WorkPlanCard(props: {
         <span className="flex w-full min-w-0 items-center gap-2">
           <PlanIcon className="size-3.5 shrink-0 text-accent" />
           <span className="shrink-0 text-xs font-medium text-fg">工作计划</span>
+          {latest?.call?.isError && (
+            <span className="text-danger-fg">
+              失败：
+              {toolFailureReason(latest.call.output, latest.call.snapshot)}
+            </span>
+          )}
+          {detailSaveFailed(latest?.call?.output ?? "") && (
+            <span className="text-warn-fg">详情保存失败</span>
+          )}
           <span
             data-testid="plan-card-percent"
             className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] text-accent"
@@ -267,9 +297,25 @@ export function WorkPlanCard(props: {
           data-testid="plan-card-panel"
           className="max-h-72 overflow-y-auto border-t border-line px-3 py-1.5"
         >
-          {steps.map((step) => (
-            <StepRow key={step.id} step={step} />
-          ))}
+          {loading && <p className="text-xs text-fg-subtle">清单加载中…</p>}
+          {error && <p className="text-xs text-danger-fg">{error}</p>}
+          {!loading &&
+            steps.map((step) => <StepRow key={step.id} step={step} />)}
+          {items.map(
+            (item) =>
+              item.call && (
+                <div key={item.segmentId} className="mt-1">
+                  <OriginalToolDetails
+                    call={item.call}
+                    label={
+                      items.length > 1
+                        ? `计划更新 ${items.indexOf(item) + 1}`
+                        : undefined
+                    }
+                  />
+                </div>
+              )
+          )}
         </div>
       )}
     </div>

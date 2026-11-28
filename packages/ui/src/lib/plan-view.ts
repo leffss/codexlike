@@ -28,6 +28,7 @@ export interface PlanStep {
 export interface PlanSnapshot {
   segmentId: string;
   steps: PlanStep[];
+  call?: SubagentToolCall;
 }
 
 export function isPlanSegment(
@@ -50,7 +51,37 @@ export function parsePlanSteps(argsJson: string): PlanStep[] {
   }
   if (typeof parsed !== "object" || parsed === null) return [];
   const steps = (parsed as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length === 0) return [];
+  if (!Array.isArray(steps)) {
+    const plan = (
+      parsed as {
+        _preview?: {
+          plan?: {
+            statuses?: string;
+            current?: { index: number; content: string };
+            next?: { index: number; content: string };
+          };
+        };
+      }
+    )._preview?.plan;
+    if (
+      !plan ||
+      typeof plan.statuses !== "string" ||
+      !/^[cip]{1,50}$/.test(plan.statuses)
+    )
+      return [];
+    return [...plan.statuses].map((state, index) => ({
+      id: String(index),
+      status:
+        state === "c" ? "completed" : state === "i" ? "in_progress" : "pending",
+      content:
+        plan.current?.index === index
+          ? plan.current.content
+          : plan.next?.index === index
+            ? plan.next.content
+            : `步骤 ${index + 1}（展开查看）`,
+    }));
+  }
+  if (steps.length === 0) return [];
   return steps.flatMap((item, index): PlanStep[] => {
     if (typeof item !== "object" || item === null) return [];
     const record = item as Record<string, unknown>;
@@ -77,6 +108,7 @@ export function collectPlanSnapshots(items: MessageSegment[]): PlanSnapshot[] {
   return items.filter(isPlanSegment).map((segment) => ({
     segmentId: segment.id,
     steps: parsePlanSteps(segment.arguments),
+    call: segment,
   }));
 }
 
@@ -93,6 +125,7 @@ export function collectSubagentPlanSnapshots(
     .map((tool) => ({
       segmentId: tool.id,
       steps: parsePlanSteps(tool.arguments),
+      call: tool,
     }));
 }
 

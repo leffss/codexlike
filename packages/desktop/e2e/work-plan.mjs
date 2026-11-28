@@ -30,7 +30,11 @@ function toolResult(body, callId) {
 
 /** 计划清单（三步：a/b/c），status 覆盖生成各版本 */
 function plan(statuses) {
-  const names = ["调研布局代码", "梳理分区清单", "输出布局方案"];
+  const names = [
+    "调研布局代码" + "中文计划🧭证据".repeat(23),
+    "梳理分区清单",
+    "输出布局方案" + "中文计划📋证据".repeat(23),
+  ];
   return {
     steps: names.map((content, index) => ({
       content,

@@ -46,7 +46,10 @@ import { createAgentTask, type AgentTask } from "./agent-task";
 import type { ApprovalMode } from "./approval";
 import { DEFAULT_MODEL_MAX_RETRIES } from "./execution-settings";
 import type { TaskPersistence } from "./persistence";
-import { readToolResultPage } from "../tools/result-snapshot";
+import {
+  readToolResultPage,
+  previewDelegation,
+} from "../tools/result-snapshot";
 import type { ToolResultPage } from "../tools/types";
 import type { TaskSearchResult } from "./search";
 import { settleTaskUsage } from "./usage";
@@ -708,7 +711,9 @@ export function createTaskManager(
       const messages = persistence.listSubagentMessages(taskId);
       const toolCalls = persistence.listSubagentToolCalls(taskId);
       return records.map((record) => ({
-        record,
+        record: record.toolCallId
+          ? { ...record, task: previewDelegation(record.task) }
+          : record,
         messages: messages.filter((row) => row.subagentId === record.id),
         toolCalls: toolCalls.filter((row) => row.subagentId === record.id),
       }));

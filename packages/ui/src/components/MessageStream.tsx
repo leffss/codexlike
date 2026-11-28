@@ -577,6 +577,7 @@ function ToolSequenceView(props: {
         <PlanMarkerRow
           snapshot={{
             segmentId: item.segment.id,
+            call: item.segment,
             steps: parsePlanSteps(item.segment.arguments),
           }}
           index={props.planIndexById?.get(item.segment.id) ?? 0}

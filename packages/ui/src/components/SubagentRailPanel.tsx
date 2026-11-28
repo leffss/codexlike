@@ -1,3 +1,5 @@
+import { OriginalToolDetails } from "./OriginalToolDetails";
+import { readToolResultField } from "../lib/tool-result-details";
 import {
   useCallback,
   useEffect,
@@ -536,6 +538,19 @@ export function SubagentDetail(props: {
             >
               <MarkdownContent content={subagent.report ?? ""} />
             </div>
+            {subagent.taskId && subagent.toolCallId && (
+              <OriginalToolDetails
+                call={{
+                  id: subagent.toolCallId,
+                  taskId: subagent.taskId,
+                  toolName: "spawn_subagent",
+                  arguments: subagent.arguments ?? "{}",
+                  output: subagent.report ?? "",
+                  snapshot: subagent.snapshot,
+                  isError: subagent.ok === false,
+                }}
+              />
+            )}
             <SubagentReportActions subagent={subagent} />
           </>
         )}
@@ -567,7 +582,7 @@ export function SubagentDetail(props: {
 
 /**
  * 子代理工具调用序列（主代理同款呈现，2026-11-19 呈现对齐轮）：内嵌
- * 工具进度以主消息流同款 ToolCallCard 呈现（运行中默认展开、完成收起、
+ * 工具进度以主消息流同款 ToolCallCard 呈现（各状态默认单行、详情按需加载、
  * 连续同名成组 ToolGroupView），挂在详情正文流——报告与操作行之前，
  * 不再以终态折叠清单堆在复制按钮之下。update_plan 排除出卡片序列：
  * 计划由底部工作计划卡呈现（与主消息流「计划不走通用卡」同源口径）。
@@ -597,6 +612,7 @@ function SubagentToolSequence(props: {
           toolName: tool.toolName,
           arguments: tool.arguments,
           output: tool.output,
+          snapshot: tool.snapshot,
           isError: tool.isError,
           running: tool.running,
           startedAt: tool.startedAt,
@@ -658,6 +674,25 @@ function DelegationBrief(props: { subagent: SubagentSegment }) {
     `subagent-delegation-${subagent.id}`,
     false
   );
+  const [fullTask, setFullTask] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState("");
+  const projected = subagent.task.endsWith("…（展开查看）");
+  useEffect(() => {
+    let alive = true;
+    if (open && projected && subagent.taskId && subagent.toolCallId) {
+      readToolResultField(subagent.taskId, subagent.toolCallId, "arguments")
+        .then((text) => {
+          const args = JSON.parse(text) as { task: string };
+          if (alive) setFullTask(args.task);
+        })
+        .catch((reason: unknown) => {
+          if (alive) setDetailError(String(reason));
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [open, projected, subagent.taskId, subagent.toolCallId]);
   const textRef = useRef<HTMLParagraphElement | null>(null);
   const [truncated, setTruncated] = useState(false);
   // 只在收起态测量：展开后 scrollHeight == clientHeight 会误报未截断，
@@ -689,9 +724,11 @@ function DelegationBrief(props: { subagent: SubagentSegment }) {
           open ? "" : "line-clamp-3"
         }`}
       >
-        {subagent.task === "" ? "（任务描述缺失）" : subagent.task}
+        {fullTask ??
+          (subagent.task === "" ? "（任务描述缺失）" : subagent.task)}
       </p>
-      {truncated && (
+      {detailError && <p className="text-xs text-danger-fg">{detailError}</p>}
+      {(truncated || projected) && (
         <button
           type="button"
           data-testid="subagent-delegation-toggle"
@@ -865,7 +902,15 @@ function SubagentReportActions(props: { subagent: SubagentSegment }) {
     attempt.current = current;
     setCopyState("copying");
     try {
-      await navigator.clipboard.writeText(report);
+      const fullReport =
+        subagent.snapshot && subagent.taskId
+          ? await readToolResultField(
+              subagent.taskId,
+              subagent.toolCallId,
+              "output"
+            )
+          : report;
+      await navigator.clipboard.writeText(fullReport);
       if (attempt.current === current) {
         setCopyState("copied");
         scheduleReset(setCopyState, resetTimer);
@@ -887,11 +932,41 @@ function SubagentReportActions(props: { subagent: SubagentSegment }) {
     exportAttempt.current = current;
     setExportState("exporting");
     try {
+      const full = { ...subagent, tools: [...subagent.tools] };
+      if (subagent.snapshot && subagent.taskId)
+        full.task = (
+          JSON.parse(
+            await readToolResultField(
+              subagent.taskId,
+              subagent.toolCallId,
+              "arguments"
+            )
+          ) as { task: string }
+        ).task;
+      if (subagent.snapshot && subagent.taskId)
+        full.report = await readToolResultField(
+          subagent.taskId,
+          subagent.toolCallId,
+          "output"
+        );
+      const lastPlan = full.tools
+        .map((tool) => tool.toolName)
+        .lastIndexOf(PLAN_TOOL_NAME);
+      const plan = full.tools[lastPlan];
+      if (plan?.snapshot)
+        full.tools[lastPlan] = {
+          ...plan,
+          arguments: await readToolResultField(
+            plan.taskId,
+            plan.id,
+            "arguments"
+          ),
+        };
       const result = await window.codexlike.files.saveText({
         defaultFileName: `子代理-${exportFileNameBase(subagent.task)}.md`,
         // 逐轮结构导出（票 04）：委派说明 + 逐轮思考/正文 + 最终报告；
         // 复制按钮仍是纯报告文本（快速取用），两者口径不同
-        content: subagentExportMarkdown(subagent),
+        content: subagentExportMarkdown(full),
       });
       if (exportAttempt.current !== current) return;
       if (result.saved) {
