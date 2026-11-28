@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 
 import {
-  generateText,
   streamText,
   type LanguageModel,
   type ModelMessage,
@@ -9,7 +8,10 @@ import {
   type ToolResultPart,
 } from "ai";
 
-import { composeStoredMessageContent } from "../context/stored-message";
+import {
+  composeStoredMessageContent,
+  toModelMessage,
+} from "../context/stored-message";
 import { createInteractionController } from "../interaction/controller";
 import { createEventBuffer } from "../interaction/event-buffer";
 import { createQuestionsTool } from "../interaction/questions";
@@ -53,6 +55,7 @@ import {
   type ApprovalMode,
   type ApprovalRequest,
 } from "./approval";
+import { compactHistory, prepareCompactHistory } from "./compact";
 import { describeModelError, isAbortLike } from "./errors";
 import type { TaskPersistence } from "./persistence";
 import { settleTaskUsage } from "./usage";
@@ -69,7 +72,6 @@ import {
   DEFAULT_MODEL_MAX_RETRIES,
 } from "./execution-settings";
 import type {
-  CompactRecord,
   CompactResult,
   MentionAttachment,
   TaskEvent,
@@ -220,9 +222,9 @@ export interface AgentTask {
   /**
    * /compact 手动压缩（工单 08，GLOSSARY「Compact」）：
    * 用当前模型把既有历史压成摘要 → 摘要替换旧历史、保留最近 N 轮原始对话
-   * （N 为执行设置的保留轮数，compact 执行时逐次读取，默认 3）→
+   * （按用户发言划分轮次，N 逐次读取执行设置，默认 3）→
    * 单事务落库（摘要消息 + 保留轮次 + compact 记录）。
-   * 摘要生成成功前不动任何状态（失败可原样重试）；
+   * 生成有效摘要后才替换历史（失败可原样重试）；
    * 与 sendMessage 共享互斥（回复中不可压缩、压缩中不可发送）。
    */
   compact(options: {
@@ -233,11 +235,10 @@ export interface AgentTask {
   }): Promise<CompactResult>;
 }
 
-/** 对话上下文只包含 user / assistant / compact-summary 消息；error 提示不进入模型 */
-function toModelMessage(message: StoredMessage): ModelMessage {
+function toContextEntry(message: StoredMessage) {
   return {
-    role: message.role === "assistant" ? "assistant" : "user",
-    content: composeStoredMessageContent(message),
+    stored: structuredClone(message),
+    model: toModelMessage(message),
   };
 }
 
@@ -281,51 +282,13 @@ function commandOfToolInput(input: unknown): string | undefined {
   return undefined;
 }
 
-/** 压缩请求的系统指令（一次性总结任务，不注入 AGENTS.md 的 coding 系统提示） */
-const COMPACT_SYSTEM_PROMPT = [
-  "你是对话历史压缩器。请把提供的任务历史压缩为一份摘要，",
-  "供后续对话作为上下文继续任务。要求：",
-  "- 保留任务目标、关键决策与结论、涉及的文件路径与命令、尚未完成的事项；",
-  "- 保留用户问答中的答案、自定义文本、跳过状态与关键决策，区分主任务与子代理来源；",
-  "- 丢弃寒暄、重复与无关内容；",
-  "- 直接输出摘要正文，不要任何前后缀说明。",
-].join("\n");
-
-/** 把被压缩的上下文消息序列化为送模型的对话文本 */
-function serializeContextForCompaction(messages: ModelMessage[]): string {
-  const lines = messages.map((message) => {
-    const role = message.role === "assistant" ? "assistant" : "user";
-    return `[${role}] ${message.content}`;
-  });
-  return `以下是一次 coding agent 任务的既有对话历史（按时间顺序）：\n\n${lines.join("\n\n")}`;
-}
-
-/**
- * 计算保留边界：上下文尾部 keepRounds 轮（一轮 = user 开头的一段）之前的部分可压缩。
- * 返回保留部分在 context 中的起始下标；整个上下文不足 keepRounds 轮时返回 0。
- */
-function keptRoundsStart(context: ModelMessage[], keepRounds: number): number {
-  let rounds = 0;
-  for (let i = context.length - 1; i >= 0; i -= 1) {
-    if (context[i]!.role === "user") {
-      rounds += 1;
-      if (rounds === keepRounds) {
-        return i;
-      }
-    }
-  }
-  return 0;
-}
-
 /** 创建任务对象（纯 agent-core，不依赖 Electron；持久化经接口注入） */
 export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   const { record, persistence } = options;
-  // 模型上下文与持久化消息分离：user 消息进上下文时附加 @引用 内容，落库保持原文
-  const context: ModelMessage[] = options.history
-    ? options.history
-        .filter((message) => message.role !== "error")
-        .map(toModelMessage)
-    : [];
+  // 任务按消息进入上下文的顺序保存原始角色与模型消息，以便发送和压缩使用同一轮次顺序。
+  let context = (options.history ?? [])
+    .filter((message) => message.role !== "error")
+    .map(toContextEntry);
   const systemPrompt = options.systemPrompt ?? "";
   const modelFor = options.languageModelFor ?? createLanguageModelFromProfile;
   const now = options.now ?? (() => new Date().toISOString());
@@ -642,10 +605,11 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               : undefined,
           createdAt: now(),
         };
-        activeUser = userMessage;
-        activeUserContext = toModelMessage(userMessage);
-        context.push(activeUserContext);
         persistence.insertMessage(userMessage);
+        const userEntry = toContextEntry(userMessage);
+        activeUser = userEntry.stored;
+        activeUserContext = userEntry.model;
+        context.push(userEntry);
         yield goalContinuation
           ? { type: "goal-continuation", message: userMessage }
           : { type: "user-message", message: userMessage };
@@ -661,7 +625,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         try {
           // 工具循环：模型调工具 → 执行 → 结果回填 → 继续生成，直到最终文本（或中断/上限）
           // 初始上下文 = 历史消息 + 本条用户消息（原文 + @引用 内容）；system 为 AGENTS.md 注入
-          const pending: ModelMessage[] = [...context];
+          const pending: ModelMessage[] = context.map((entry) => entry.model);
           let round = 0;
 
           while (true) {
@@ -989,10 +953,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           createdAt: now(),
         };
         persistence.insertMessage(assistantMessage);
-        context.push({
-          role: "assistant",
-          content: accumulated,
-        });
+        context.push(toContextEntry(assistantMessage));
         yield aborted
           ? { type: "assistant-aborted", message: assistantMessage }
           : { type: "assistant-done", message: assistantMessage };
@@ -1037,122 +998,42 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       // 任务级模型解析（票 02）：与 sendMessage 同一归一语义（缺省/失效回退
       // 列表第一项）；压缩用任务当前所选模型，落库记录与 sendMessage 一致
       const model = resolveModelOf(profile, requestedModel);
-      // 保留轮数逐次读取（执行设置票 03，ADR 0017）：compact 无「进行中」状态，
-      // 每次执行读取一次——设置页保存后对下一次 /compact 立即生效
+      // 每次压缩读取一次保留轮数，设置保存后对下一次 /compact 生效（ADR 0017）。
       const keepRounds =
         options.compactKeepRounds?.() ?? DEFAULT_COMPACT_KEEP_ROUNDS;
       // 重试次数同样逐次读取（GLOSSARY「执行设置」，ADR 0024）：本次压缩的
       // generateText 与失败提示共用；下一次压缩按当时值重新解析
       const modelMaxRetries =
         options.modelMaxRetries?.() ?? DEFAULT_MODEL_MAX_RETRIES;
-      const keptStart = keptRoundsStart(context, keepRounds);
-      if (keptStart === 0) {
-        throw new Error(
-          `当前历史不超过最近 ${keepRounds} 轮，没有可压缩的内容`
-        );
-      }
+      const history = prepareCompactHistory(
+        context.map((entry) => entry.stored),
+        keepRounds
+      );
       signal?.throwIfAborted();
       busy = true;
-      record.status = "streaming";
-      persistence.updateTask(record.id, { status: "streaming" });
       try {
-        // 第一步（副本上生成）：请求当前模型压缩被替换的旧历史；失败直接抛出，
-        // 库与内存上下文都未动，可原样重试
-        const compactable = context.slice(0, keptStart);
-        let summary = "";
-        try {
-          const result = await generateText({
-            // compact 是辅助调用：不附加档位控制参数（空对象 = 服务端默认行为）；
-            // model 携带任务当前所选模型（票 02 二元组）
-            model: modelFor(profile, { model }),
-            system: COMPACT_SYSTEM_PROMPT,
-            abortSignal: signal,
-            // 重试次数（执行设置）：本次压缩逐次读取的配置值
-            maxRetries: modelMaxRetries,
-            prompt: [
-              {
-                role: "user",
-                content: serializeContextForCompaction(compactable),
-              },
-            ],
-          });
-          // 任务用量（GLOSSARY「任务用量」，ADR 0029）：压缩是任务内模型调用，
-          // usage 入主任务列（生成已发生，已花的 token 照记；入账失败不得把
-          // 已成功的压缩误报成模型错误）
-          await settleTaskUsage(
-            result.usage,
-            (delta) => persistence.addTaskUsage(record.id, delta),
-            "main"
-          );
-          signal?.throwIfAborted();
-          summary = result.text.trim();
-        } catch (error) {
-          throw new Error(describeModelError(error, modelMaxRetries), {
-            cause: error,
-          });
-        }
-        if (summary === "") {
-          throw new Error("压缩失败：模型返回了空摘要，请重试");
-        }
-
-        // 第二步（成功才替换）：新历史 = 摘要 + 最近 3 轮原文（重新落库，
-        // 保留消息的 id 与时间戳不变，保证交互归属与时间线稳定）；内存上下文同步替换为
-        // 包装摘要 + 保留轮次的模型消息（@引用 附加内容随内存上下文保真）
-        const keptContext = context.slice(keptStart);
-        const storedHistory = persistence
-          .listMessages(record.id)
-          .filter((message) => message.role !== "error");
-        // 保留轮次内的续跑指令（goal-continuation，ADR 0035）与用户消息、助手回复
-        // 同样保留：它在内存上下文里占一条，存储侧若漏掉会让条数错位、指令被删
-        const storedContext = storedHistory
-          .filter(
-            (message) =>
-              message.role === "user" ||
-              message.role === "assistant" ||
-              message.role === "goal-continuation"
-          )
-          .slice(-keptContext.length);
-        // 被压缩轮次的工具调用记录随历史一起清理：边界 = 保留轮次最老一条消息的旧时间戳
-        // （保留轮次自身的工具调用晚于其 user 消息，不受影响）
-        const pruneToolCallsBefore = storedContext[0]?.createdAt;
-        const summaryMessage: StoredMessage = {
-          id: generateId(),
+        record.status = "streaming";
+        persistence.updateTask(record.id, { status: "streaming" });
+        const result = await compactHistory({
           taskId: record.id,
-          role: "compact-summary",
-          content: summary,
-          // 摘要先于保留轮次；保留原始消息 ID/时间，使交互 turnId 不悬空。
-          createdAt: storedHistory[0]?.createdAt ?? now(),
-        };
-        const keptMessages: StoredMessage[] = storedContext;
-        const compactRecord: CompactRecord = {
-          id: generateId(),
-          taskId: record.id,
-          summary,
-          messagesCompacted: compactable.length,
-          createdAt: now(),
-        };
-        persistence.replaceHistory(
-          record.id,
-          [summaryMessage, ...keptMessages],
-          compactRecord,
-          pruneToolCallsBefore
-        );
-        context.splice(
-          0,
-          context.length,
-          toModelMessage(summaryMessage),
-          ...keptContext
+          history,
+          persistence,
+          // 辅助调用使用任务选择的模型和服务端默认思考档位。
+          model: () => modelFor(profile, { model }),
+          maxRetries: modelMaxRetries,
+          signal,
+          now,
+          generateId,
+        });
+        context = [result.summaryMessage, ...result.keptMessages].map(
+          toContextEntry
         );
         persistence.updateTask(record.id, {
           providerProfileId: profile.id,
           model,
           updatedAt: now(),
         });
-        return {
-          summaryMessage,
-          keptMessages,
-          compactedMessages: compactable.length,
-        };
+        return result;
       } catch (error) {
         if (signal?.aborted) {
           const message: StoredMessage = {
@@ -1164,7 +1045,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
             createdAt: now(),
           };
           persistence.insertMessage(message);
-          context.push(toModelMessage(message));
+          context.push(toContextEntry(message));
         }
         throw error;
       } finally {

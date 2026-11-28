@@ -935,11 +935,13 @@ describe("续跑轮：内部输入，不产生用户消息", () => {
 /* ------------------------------------------------------------------ */
 
 describe("续跑指令（goal-continuation 角色）在其他按角色分列的场合", () => {
-  it("/compact 保留续跑指令：保留轮次里的续跑指令不被压缩删掉，仍以 user 角色回到模型上下文", async () => {
+  it("/compact 按用户消息保留轮次，续跑指令随所属轮次进入模型上下文", async () => {
     const { manager, task, model } = setup({
       work: [
         { text: "第一轮回复" },
-        { text: "第二轮回复" },
+        { text: "目标开始回复" },
+        { text: "续跑甲回复" },
+        { text: "续跑乙回复" },
         { text: "第三轮回复" },
         { text: "第四轮回复" },
         { text: "压缩后的回复" },
@@ -947,13 +949,14 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
       // compact 的摘要生成与完成判定同走 doGenerate：这里第一条是摘要正文
       verdicts: ["（第一轮的摘要）"],
     });
+    await collect(task.sendMessage({ text: "可压缩的旧消息", profile }));
     await collect(task.sendMessage({ text: GOAL_TEXT, profile }));
     await collect(task.sendMessage(continuation("续跑指令甲")));
     await collect(task.sendMessage(continuation("续跑指令乙")));
+    await collect(task.sendMessage({ text: "第三轮的普通消息", profile }));
     await collect(task.sendMessage({ text: "第四轮的普通消息", profile }));
 
-    // 缺省保留最近 3 轮（一轮 = user 角色开头的一段，续跑指令各算一轮）：
-    // 第 1 轮被摘要替换，第 2–4 轮原样保留——其中的续跑指令不能丢
+    // 最近 3 条用户消息里的目标轮包含两条续跑指令。
     const result = await task.compact({ profile });
 
     expect(result.compactedMessages).toBe(2);
@@ -963,9 +966,13 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
         .map((message) => [message.role, message.content])
     ).toEqual([
       ["compact-summary", "（第一轮的摘要）"],
+      ["user", GOAL_TEXT],
+      ["assistant", "目标开始回复"],
       ["goal-continuation", "续跑指令甲"],
-      ["assistant", "第二轮回复"],
+      ["assistant", "续跑甲回复"],
       ["goal-continuation", "续跑指令乙"],
+      ["assistant", "续跑乙回复"],
+      ["user", "第三轮的普通消息"],
       ["assistant", "第三轮回复"],
       ["user", "第四轮的普通消息"],
       ["assistant", "第四轮回复"],
@@ -974,9 +981,19 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
     // 压缩后接着对话：保留下来的续跑指令仍在模型上下文里
     await collect(task.sendMessage({ text: "压缩后的消息", profile }));
     const request = model.doStreamCalls.at(-1)!.prompt;
-    const texts = request.map((message) => textOf(message.content));
-    expect(texts).toContain("续跑指令甲");
-    expect(texts).toContain("续跑指令乙");
+    expect(
+      request
+        .filter((message) => message.role === "user")
+        .map((message) => textOf(message.content))
+    ).toEqual([
+      expect.stringContaining("（第一轮的摘要）"),
+      GOAL_TEXT,
+      "续跑指令甲",
+      "续跑指令乙",
+      "第三轮的普通消息",
+      "第四轮的普通消息",
+      "压缩后的消息",
+    ]);
   });
 
   it("提交消息生成不把续跑指令当成对话内容：任务记录里只有用户发言与助手回复", () => {

@@ -661,6 +661,71 @@ describe("AgentTask.compact（手动压缩）", () => {
  * 守护，此处只测注入值行为。
  */
 describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
+  it("时钟回拨后仍按消息进入任务的顺序保留最近轮次", async () => {
+    const persistence = memoryStore();
+    const record = taskRecord();
+    persistence.insertTask(record);
+    const model = compactableModel("第一轮的摘要");
+    let timestamp = "2026-11-11T08:00:00.000Z";
+    const task = createAgentTask({
+      record,
+      persistence,
+      languageModelFor: () => model,
+      now: () => timestamp,
+    });
+    await talkRounds(task, 3);
+    timestamp = "2026-11-10T08:00:00.000Z";
+    for await (const event of task.sendMessage({
+      text: "回拨后的第四轮",
+      profile,
+    })) {
+      expect(event.type).not.toBe("error");
+    }
+    const result = await task.compact({ profile });
+    expect(result.keptMessages.map((message) => message.content)).toEqual([
+      "第2轮问题",
+      "第2轮回复",
+      "第3轮问题",
+      "第3轮回复",
+      "回拨后的第四轮",
+      "第4轮回复",
+    ]);
+    const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt);
+    expect(prompt).toContain("第1轮问题");
+    expect(prompt).not.toContain("回拨后的第四轮");
+    expect(persistence.listMessages(record.id)[0]).toEqual(
+      result.summaryMessage
+    );
+  });
+
+  it("保留轮次用完可压缩的用户消息后，再次压缩不会仅重写旧摘要", async () => {
+    const persistence = memoryStore();
+    const record = taskRecord();
+    persistence.insertTask(record);
+    const model = compactableModel("第一轮的摘要");
+    const options = {
+      record,
+      persistence,
+      languageModelFor: () => model,
+      now: fakeClock(),
+    };
+    const task = createAgentTask(options);
+    await talkRounds(task, 4);
+    await task.compact({ profile });
+    const history = persistence.listMessages(record.id);
+
+    await expect(task.compact({ profile })).rejects.toThrow(
+      "当前历史不超过最近 3 轮"
+    );
+    const restoredTask = createAgentTask({ ...options, history });
+    await expect(restoredTask.compact({ profile })).rejects.toThrow(
+      "当前历史不超过最近 3 轮"
+    );
+
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(persistence.listMessages(record.id)).toEqual(history);
+  });
+
   it("注入低值保留轮数：compact 后仅保留注入的轮数原始对话", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());

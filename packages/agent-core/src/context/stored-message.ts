@@ -1,3 +1,5 @@
+import type { ModelMessage } from "ai";
+
 import type { StoredMessage } from "../task/types";
 
 /** 运行、恢复、压缩与 token 估算共用的上下文文本；问答不产生额外用户轮次。 */
@@ -13,4 +15,12 @@ export function composeStoredMessageContent(message: StoredMessage): string {
     content += `\n\n以下为本轮已提交的用户问答（含子代理来源）：\n<question-answers>\n${JSON.stringify(message.questionAnswers)}\n</question-answers>`;
   }
   return content;
+}
+
+/** 摘要、续跑指令与用户发言统一按 user 角色发送给模型。 */
+export function toModelMessage(message: StoredMessage) {
+  return {
+    role: message.role === "assistant" ? "assistant" : "user",
+    content: composeStoredMessageContent(message),
+  } satisfies ModelMessage;
 }
