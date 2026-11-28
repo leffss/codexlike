@@ -17,6 +17,10 @@
 
 ## Comments
 
+并行接入约定（02 开工反馈）：02 将给 `projectToolResult` 增加可选第 4 参数 `toolName`，并改进 `previewToolArguments` 的稳定对象优先次序。04 若需修改同文件，保持这些接口兼容；合并时一并保留按类型选证据及未知格式兜底。
+
+01 衔接（`8692f22` / `5a8311f`）：共用 `tools/result-snapshot.ts` 中 `startToolResultCapture` / `captureToolResult` 已接主循环。工具 `resultSnapshot: true` 会在运行前保存参数、事件只传有效有界预览；返回 `captured: { output, completeness, sourceNote? }` 提供显示截断前内容。`projectToolResult(output, info?, budget?)` 提供通用有界证据；本票补未知工具兜底，注意同时约束未声明 resultSnapshot 的未知工具参数事件和结果，不覆盖 read_tool_result 的非递归豁免。详情 IPC 和共用卡分页已经可用；MCP 可复用无需另起存储。若与 02 扩展投影入口冲突，保留其按类型证据和本票的未知类型兜底。
+
 完成后向 05 补充 MCP/未知类型结果的统一入口与 fallback 行为，避免子代理重新走无界文本 join。
 
 实施编排：集成分支 codex/tool-result-compact，起点 97dafe350c193ba6b106ccac985cbca4172251b0；按 Blocked by 推进，每票独立 worktree 与 TDD，验收完成后逐项勾选并置 done。

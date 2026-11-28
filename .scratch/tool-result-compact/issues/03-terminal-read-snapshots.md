@@ -18,6 +18,8 @@
 
 ## Comments
 
+01 衔接（`8692f22` / `5a8311f`）：工具声明 `resultSnapshot: true`，在工具原显示截断前返回 `captured: { output, completeness: "complete" | "source-limited", sourceNote? }`；主任务的 `startToolResultCapture` / `captureToolResult` 自动保存，来源已丢失要用 source-limited 如实说明。`read_tool_result({ref, offset})` 为 UTF-8 字节分页，不执行原工具、不建快照链。原次详情入口 `tasks.toolResultDetails(taskId, hostCallId, offset?, field?)` 与 `ToolDetailsBody` 已支持按需参数/输出分页；聚合终端锚点需接此入口而保持按轮归属。快照独立表不随 Compact 清理。
+
 完成后向 05 补充子代理终端调用与结果身份的接入要求，向 06 补充终端证据摘要中可依赖的状态字段。
 
 实施编排：集成分支 codex/tool-result-compact，起点 97dafe350c193ba6b106ccac985cbca4172251b0；按 Blocked by 推进，每票独立 worktree 与 TDD，验收完成后逐项勾选并置 done。

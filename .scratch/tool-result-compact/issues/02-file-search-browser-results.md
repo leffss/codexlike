@@ -18,6 +18,8 @@
 
 ## Comments
 
+01 衔接（`8692f22` / `5a8311f`）：共用入口 `tools/result-snapshot.ts`；工具声明 `resultSnapshot: true`，返回 `captured: { output, completeness: "complete" | "source-limited", sourceNote? }`，output 必须取显示截断之前的实际采集文本，旧 output 可保留兼容预览。主任务循环已有 `startToolResultCapture` / `captureToolResult`；`projectToolResult(output, info?, budget?)` 可扩展按类型证据。`previewToolArguments` 生成有效有界 JSON；补按对象/path/action 的稳定优先次序，避免大 content 键排在前面挤掉定位字段。详情 IPC 为 `tasks.toolResultDetails(taskId, hostCallId, offset?, field?)`，field 为 arguments/output；UTF-8 offset/nextOffset 分页，null 结束。共用 UI 默认收起且展开才读一页；新增定位 `tool-call-output-next`、`tool-call-arguments-next`、`data-page-offset`。01 的 process-segments 与 browser e2e 已通过。
+
 完成后向 05 补充各工具完整性元数据和结果投影接入要点；如果摘要定位元素变化，标注受影响 e2e。
 
 实施编排：集成分支 codex/tool-result-compact，起点 97dafe350c193ba6b106ccac985cbca4172251b0；按 Blocked by 推进，每票独立 worktree 与 TDD，验收完成后逐项勾选并置 done。
