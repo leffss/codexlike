@@ -19,6 +19,12 @@
 
 ## Comments
 
+共用投影兼容注意：当前 `projectToolResult` 在 info 缺失时把长结果省略解释为「操作已执行但详情保存失败」，这是 capture 保存故障分支的语义。完成判定用于旧记录无快照时不能因此伪造保存故障，也不能制造可打开引用；请把历史无快照、来源未采集、投影省略/保存失败区别表达。判定器无 tools，仍须直接给有界关键证据和不足说明，不能依赖 read_tool_result 指令补齐。
+
+03 衔接（`8fb160e`）：`TerminalReadResult` 新增可选 exitCode / signal，退出码未知会明确打印「未知」，不能据 exited 状态推断成功。完成判定可依赖退出状态、实际退出码证据及 source-limited/sourceNote；终端原次详情独立于 64 KiB 终态快照，已验证 >64 KiB 持久恢复。
+
+集成检查注意：01 关单文档提交的第一次完整 hooks 在 `goal-ipc.test.ts` 命中随机端口 4190，Node fetch 返回 `bad port`。`tests/tasks/mock-server.ts` 的 BAD_PORTS 尚未含 4190（同类列表还在 agent-core browser safe-port 与 desktop e2e helpers）；同一 goal-ipc 11 测试单独复跑通过，随后文档提交正常 hooks 通过（`c7a32c0`）。此为已定位的测试端口偶发问题，最终检查若再次命中应补齐实际禁用端口，不能误判业务回归或吞退出码。
+
 本票交付实际可观察的完成判定输入与历史回看行为，不是仅补测试的集成占位票。各前置切片必须已自行验证可用。
 
 实施编排：集成分支 codex/tool-result-compact，起点 97dafe350c193ba6b106ccac985cbca4172251b0；按 Blocked by 推进，每票独立 worktree 与 TDD，验收完成后逐项勾选并置 done。
