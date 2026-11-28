@@ -2,7 +2,7 @@
 // worked-history.mjs 的已工作折叠区场景）：
 // 1) 轮完成后过程段平铺常驻：思考/中间正文卡/工具组各自显示段耗时，
 //    被隔断的中间正文以过程卡（默认收起、摘要行回看）呈现；
-// 2) 运行中的工具卡默认展开（参数与输出实时可见），完成后自动收起；
+// 2) 运行中的工具卡默认单行，手动展开后完成仍保持展开；
 // 3) 连续同类工具呈统计分组（组头计数、含失败标记），展开组仍由原卡片
 //    渲染，工具卡摘要行带耗时，失败详情在状态位可查；
 // 4) 中断终态保留部分正文（可复制），错误终态正文不伪装成功。
@@ -59,7 +59,7 @@ async function main() {
       if (index === 4) {
         // 慢速命令（约 2 秒）：给「运行中工具卡默认展开」留出观察窗口
         ctx.toolCallRound("worked-c4", "run_terminal_command", {
-          command: "node slow.js",
+          command: "node slow.js #" + "中".repeat(4000) + "parameter-tail",
         });
         return;
       }
@@ -110,7 +110,10 @@ async function main() {
   writeFileSync(join(workspaceDir, "note.txt"), "第一个文件内容");
   writeFileSync(join(workspaceDir, "note2.txt"), "第二个文件内容");
   // 慢速脚本：空转 2 秒后退出（node <脚本> 在 assist 档自动放行）
-  writeFileSync(join(workspaceDir, "slow.js"), "setTimeout(() => {}, 2000);\n");
+  writeFileSync(
+    join(workspaceDir, "slow.js"),
+    "setTimeout(() => { process.stdout.write('snapshot-head\\n' + '中🙂line\\n'.repeat(8192)); process.stderr.write('ERROR: snapshot-failure-tail'); process.exitCode = 7; }, 2000);\n"
+  );
 
   let app;
   try {
@@ -141,9 +144,28 @@ async function main() {
       '[data-testid="tool-call-card"][data-tool-name="run_terminal_command"]'
     );
     await termCard.waitFor({ timeout: 30_000 });
-    // 不点击卡头，输出区直接可见 = 运行中默认展开
-    await termCard.getByTestId("tool-call-output").waitFor({ timeout: 10_000 });
-    console.log("[e2e] 运行中的工具卡默认展开（参数与输出实时可见）");
+    assert(
+      (await termCard
+        .getByTestId("tool-call-toggle")
+        .getAttribute("aria-expanded")) === "false",
+      "运行中工具默认单行收起"
+    );
+    assert(
+      (await termCard.getByTestId("tool-call-body").count()) === 0,
+      "运行中不挂载详情"
+    );
+    await termCard.getByTestId("tool-call-toggle").click();
+    await termCard.getByTestId("tool-call-output").waitFor();
+    await termCard
+      .getByTestId("tool-call-arguments-next")
+      .waitFor({ timeout: 1500 });
+    assert(
+      (await termCard.getByTestId("tool-call-status").textContent()).includes(
+        "运行中"
+      ),
+      "运行时已按需读取原参数，且大参数按页显示"
+    );
+    console.log("[e2e] 运行中的工具卡默认单行，用户可展开详情");
 
     // ---- 场景 1：轮完成后过程段平铺常驻，各段自带工时 ----
     await window
@@ -156,11 +178,64 @@ async function main() {
     assert(seenBodies.length === 5, `预期 5 个请求，实际 ${seenBodies.length}`);
     await new Promise((r) => setTimeout(r, 300));
 
-    // 完成后的工具卡自动收起：运行卡输出区移出 DOM（无需手动操作）
+    assert(
+      (await termCard
+        .getByTestId("tool-call-toggle")
+        .getAttribute("aria-expanded")) === "true",
+      "手动展开不被完成状态覆盖"
+    );
+    await termCard.getByTestId("tool-call-toggle").click();
     await termCard
       .getByTestId("tool-call-output")
-      .waitFor({ state: "detached", timeout: 30_000 });
-    console.log("[e2e] 工具卡完成自动收起（输出区移出 DOM）");
+      .waitFor({ state: "detached" });
+    console.log("[e2e] 工具卡完成保留手动展开，仍可手动收起");
+    const status = await termCard.getByTestId("tool-call-status").textContent();
+    assert(
+      status.includes("snapshot-failure-tail") && status.includes("退出码 7"),
+      "失败摘要直接显示错误与退出码"
+    );
+    const commandResult = JSON.parse(seenBodies[4]).messages.find(
+      (message) =>
+        message.role === "tool" && message.tool_call_id === "worked-c4"
+    );
+    assert(
+      Buffer.byteLength(commandResult.content) <= 8192,
+      "真实模型请求结果在 8 KiB 内"
+    );
+    assert(
+      commandResult.content.includes("read_tool_result"),
+      "模型收到原次快照补读方式"
+    );
+    await termCard.getByTestId("tool-call-toggle").click();
+    await termCard.getByTestId("tool-call-output-next").waitFor();
+    let original = "";
+    for (;;) {
+      original += await termCard.getByTestId("tool-call-output").textContent();
+      const next = termCard.getByTestId("tool-call-output-next");
+      if ((await next.count()) === 0) break;
+      const previousOffset = await termCard
+        .getByTestId("tool-call-output")
+        .getAttribute("data-page-offset");
+      await next.click();
+      await window.waitForFunction((before) => {
+        const output = document.querySelector(
+          '[data-tool-name="run_terminal_command"] [data-testid="tool-call-output"]'
+        );
+        return (
+          output?.dataset.pageOffset !== undefined &&
+          output.dataset.pageOffset !== before
+        );
+      }, previousOffset);
+    }
+    assert(
+      original ===
+        "snapshot-head\n" +
+          "中🙂line\n".repeat(8192) +
+          "[stderr]\nERROR: snapshot-failure-tail\n[退出码 7]\n",
+      "UI 分页还原原次完整命令输出"
+    );
+    console.log("[e2e] 真实请求有界，UI 按需分页还原原次长输出");
+    await termCard.getByTestId("tool-call-toggle").click();
 
     const order = await segmentOrder(window);
     assert(
@@ -375,6 +450,36 @@ async function main() {
       "错误正文复制不能混入错误提示或先前轮次内容"
     );
 
+    await closeApp(app);
+    const requestCountBeforeRestart = seenBodies.length;
+    const reopened = await launchApp({ homeDir });
+    app = reopened.app;
+    window = reopened.window;
+    const recovered = window.locator(
+      '[data-testid="tool-call-card"][data-tool-name="run_terminal_command"]'
+    );
+    await recovered.waitFor({ timeout: 20_000 });
+    assert(
+      (await recovered.getByTestId("tool-call-body").count()) === 0,
+      "重启恢复工具默认收起"
+    );
+    await recovered.getByTestId("tool-call-toggle").click();
+    await recovered
+      .getByTestId("tool-call-output")
+      .filter({ hasText: "snapshot-head" })
+      .waitFor();
+    await recovered.getByTestId("tool-call-output-next").waitFor();
+    assert(
+      (
+        await recovered.getByTestId("tool-call-arguments").textContent()
+      ).includes("node slow.js"),
+      "重启后原次参数可读取"
+    );
+    assert(
+      seenBodies.length === requestCountBeforeRestart,
+      "重启和查看原次详情不重新执行工具或请求模型"
+    );
+    console.log("[e2e] 重启后按需详情及分页仍可读取，没有重跑原命令");
     await closeApp(app);
     console.log("[e2e] 过程段逐段呈现场景通过 ✅");
   } catch (error) {

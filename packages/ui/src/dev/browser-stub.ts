@@ -119,6 +119,9 @@ function installBrowserStub(): void {
       compact: async () => ({ compactedMessages: 0 }),
       workspaceFiles: async () => WORKSPACE_FILES,
       toolImage: async () => null,
+      toolResultDetails: async () => {
+        throw new Error("浏览器预览中没有原次工具结果快照");
+      },
       revokeAutoApprove: async () => TASKS[0],
       setApprovalMode: async () => null,
       respondApproval: async () => false,

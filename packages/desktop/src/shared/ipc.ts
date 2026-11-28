@@ -16,6 +16,7 @@ import type {
   TaskResourcesView,
   ThinkingEffort,
   TranscriptItem,
+  ToolResultPage,
   WorkspaceMode,
   WorkbenchTarget,
   WorkbenchEntry,
@@ -159,6 +160,7 @@ export const IPC = {
     workspaceFiles: "tasks:workspace-files",
     /** 工具截图数据（dataURL）；文件不存在（如已清理）返回 null */
     toolImage: "tasks:tool-image",
+    toolResultDetails: "tasks:tool-result-details",
     /** 审批模式切换（三档）：落库并只对下一次发送生效 */
     setApprovalMode: "tasks:set-approval-mode",
     revokeAutoApprove: "tasks:revoke-auto-approve",
@@ -775,6 +777,12 @@ export interface TaskApi {
    * 文件不存在（其它数据目录 / 已清理 / 非截图调用）返回 null。
    */
   toolImage(taskId: string, toolCallId: string): Promise<string | null>;
+  toolResultDetails(
+    taskId: string,
+    toolCallId: string,
+    offset?: number,
+    field?: "output" | "arguments"
+  ): Promise<ToolResultPage>;
   /** 仅撤销持久任务授权；启用只能来自有效的执行审批响应。 */
   revokeAutoApprove(taskId: string): Promise<TaskRecord>;
   /** 切换审批模式（ask / assist / full-access），只对下一次发送生效；任务不存在返回 null */

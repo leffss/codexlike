@@ -27,6 +27,7 @@ export type ToolCallCardData = Pick<
   | "toolName"
   | "arguments"
   | "output"
+  | "snapshot"
   | "isError"
   | "running"
   | "startedAt"
@@ -90,23 +91,26 @@ function ScreenshotView(props: { call: ToolCallCardData }) {
 
 /**
  * 工具卡片（票 04 摘要增强、ADR 0015 逐段呈现）：折叠摘要行 = 类别词 +
- * 动作摘要 + 状态标识 + 耗时（spec 用户故事 26），失败详情在状态位可查
- * （hover 提示 + 展开完整输出，用户故事 28）；运行中默认展开（参数与输出
- * 实时可见），完成自动收起——默认值随事实翻转（运行中→完成）对未手动
- * 操作过的键立即生效；开合为渲染层内存态（滚动、切换任务不丢手动开合）。
+ * 动作摘要 + 可见失败证据 + 耗时。运行中和完成后都默认收起，手动开合
+ * 优先；展开时才挂载详情并分页读取快照。开合记忆不随状态变更覆盖。
  */
 export function ToolCallCard(props: { call: ToolCallCardData }) {
   const { call } = props;
-  const { open: expanded, toggle } = useCollapseState(
-    `tool-${call.id}`,
-    call.running === true
-  );
+  const { open: expanded, toggle } = useCollapseState(`tool-${call.id}`, false);
   // 运行中耗时实时跳动（每秒）；定格值由 endedAt 计算，不依赖跳动源
   const liveNow = useTickingNow(
     call.running === true && call.startedAt !== undefined
   );
 
-  const statusLabel = call.running ? "运行中" : call.isError ? "失败" : "完成";
+  const saveFailed = call.output.includes("操作已执行但详情保存失败");
+  const failure = failureDetail(call.output);
+  const statusLabel = call.running
+    ? "运行中"
+    : saveFailed
+      ? "操作已执行 · 详情保存失败"
+      : call.isError
+        ? `失败：${failure}`
+        : "完成";
   const statusClass = call.running
     ? "text-warn-fg"
     : call.isError
@@ -150,12 +154,8 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
         {/* 失败详情在状态位可查：悬停提示错误摘要（展开区有完整输出） */}
         <span
           data-testid="tool-call-status"
-          className={`shrink-0 text-xs ${statusClass}`}
-          title={
-            call.isError && call.output !== ""
-              ? truncateDetail(call.output)
-              : undefined
-          }
+          className={`max-w-[45%] truncate text-xs ${statusClass}`}
+          title={call.isError && call.output !== "" ? failure : undefined}
         >
           {statusLabel}
         </span>
@@ -173,6 +173,9 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
       {expanded && (
         <div data-testid="tool-call-body" className={COLLAPSE_BODY_CLASS}>
           <ToolDetailsBody
+            taskId={call.taskId}
+            toolCallId={call.id}
+            snapshot={call.snapshot}
             arguments={call.arguments}
             output={call.output}
             running={call.running}
@@ -191,4 +194,17 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
 function truncateDetail(text: string): string {
   const single = text.replace(/\s+/g, " ").trim();
   return single.length > 200 ? `${single.slice(0, 200)}…` : single;
+}
+
+function failureDetail(output: string): string {
+  const lines = output
+    .split(/\r?\n/)
+    .filter(
+      (line) =>
+        /error|fail|exception|错误|失败|退出码|超时|中断/i.test(line) &&
+        !line.includes("read_tool_result")
+    );
+  return truncateDetail(
+    lines.length > 0 ? lines.slice(-3).join(" · ") : output
+  );
 }

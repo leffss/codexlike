@@ -1,7 +1,8 @@
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { MockLanguageModelV4 } from "ai/test";
 import { describe, expect, it } from "vitest";
 
@@ -11,6 +12,8 @@ import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createAgentTask } from "../../src/task/agent-task";
 import type { TaskEvent, TaskRecord } from "../../src/task/types";
 import { createBuiltinTools } from "../../src/tools/builtin";
+import { captureToolResult } from "../../src/tools/result-snapshot";
+import { estimateTokens } from "../../src/context/tokens";
 import type { SearchSource } from "../../src/tools/web-search";
 import { fakeResourceSnapshot } from "./resource-fixture";
 
@@ -271,6 +274,298 @@ async function runProtocolCalls(
 }
 
 describe("AgentTask 工具循环（六件工具默认放行）", () => {
+  it("快照写入故障如实反馈已执行，不返回不可兑现引用或重跑副作用", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "command-store-failure-"));
+    writeFileSync(
+      join(workspace, "once.js"),
+      "require('fs').appendFileSync('runs','1'); process.stdout.write('x'.repeat(65536));"
+    );
+    const path = join(workspace, "tasks.db");
+    const persistence = createSqliteTaskStore(path);
+    persistence.insertTask(taskRecord(workspace));
+    const connection = new DatabaseSync(path);
+    connection.exec(
+      "CREATE TRIGGER fail_snapshots BEFORE INSERT ON tool_result_snapshots BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"
+    );
+    connection.close();
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "once",
+            toolName: "run_terminal_command",
+            input: { command: "node once.js" },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    const task = createAgentTask({
+      record: taskRecord(workspace),
+      persistence,
+      languageModelFor: () => model,
+      tools: createBuiltinTools(),
+    });
+    const events = await collect(task.sendMessage({ text: "执行", profile }));
+    const result = events.find((event) => event.type === "tool-result");
+    if (result?.type !== "tool-result") throw new Error("missing result");
+    expect(result.executed).toBe(true);
+    expect(result.call.isError).toBe(false);
+    expect(result.call.snapshot).toBeUndefined();
+    expect(result.call.output).toContain("操作已执行但详情保存失败");
+    expect(result.call.output).not.toContain("read_tool_result");
+    expect(Buffer.byteLength(result.call.output)).toBeLessThanOrEqual(8192);
+    expect(readFileSync(join(workspace, "runs"), "utf8")).toBe("1");
+    persistence.close();
+  });
+  it("重复 provider 调用 ID 绑定独立快照；补读拒绝越权、不存在及无效偏移", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "command-identity-"));
+    writeFileSync(
+      join(workspace, "one.js"),
+      "process.stdout.write('中🙂first');"
+    );
+    writeFileSync(join(workspace, "two.js"), "process.stdout.write('second');");
+    const steps: ScriptedStep[] = [
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "same",
+            toolName: "run_terminal_command",
+            input: { command: "node one.js" },
+          },
+        ],
+      },
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "same",
+            toolName: "run_terminal_command",
+            input: { command: "node two.js" },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ];
+    const model = scriptedModel(steps);
+    const { task, persistence } = makeTask(model, workspace);
+    await collect(task.sendMessage({ text: "执行", profile }));
+    const calls = persistence.listToolCalls(task.id);
+    expect(calls[0]!.id).not.toBe(calls[1]!.id);
+    expect(calls[0]!.snapshot!.ref).not.toBe(calls[1]!.snapshot!.ref);
+    expect(
+      persistence.toolResultSnapshot(task.id, calls[0]!.snapshot!.ref)!.output
+    ).toBe("中🙂first");
+    expect(
+      persistence.toolResultSnapshot(task.id, calls[1]!.snapshot!.ref)!.output
+    ).toBe("second");
+    const childCall = captureToolResult(
+      persistence,
+      { ...calls[0]!, id: "child-host-call", snapshot: undefined },
+      {
+        output: "child output",
+        isError: false,
+        captured: { output: "child output", completeness: "complete" },
+      },
+      "child-executor"
+    );
+    const foreignTask = { ...taskRecord(workspace), id: "other-task" };
+    persistence.insertTask(foreignTask);
+    const other = createAgentTask({
+      record: foreignTask,
+      persistence,
+      languageModelFor: () =>
+        scriptedModel([
+          {
+            kind: "tool",
+            calls: [
+              {
+                toolCallId: "other",
+                toolName: "read_tool_result",
+                input: { ref: calls[0]!.snapshot!.ref },
+              },
+            ],
+          },
+          { kind: "text", deltas: ["完成"] },
+        ]),
+    });
+    const foreign = await collect(other.sendMessage({ text: "读取", profile }));
+    expect(foreign.find((event) => event.type === "tool-result")).toMatchObject(
+      { call: { isError: true, output: expect.stringMatching(/不存在|无权/) } }
+    );
+    for (const input of [
+      { ref: "missing" },
+      { ref: childCall.snapshot!.ref },
+      { ref: calls[0]!.snapshot!.ref, offset: 1 },
+      { ref: calls[0]!.snapshot!.ref, offset: 99999 },
+    ]) {
+      steps.push(
+        {
+          kind: "tool",
+          calls: [{ toolCallId: "same", toolName: "read_tool_result", input }],
+        },
+        { kind: "text", deltas: ["拒绝"] }
+      );
+      const errors = await collect(task.sendMessage({ text: "读取", profile }));
+      expect(
+        errors.find((event) => event.type === "tool-result")
+      ).toMatchObject({
+        call: {
+          isError: true,
+          output: expect.stringMatching(/不存在|无权|越界/),
+        },
+      });
+    }
+    persistence.close();
+  });
+  it("运行事件参数是有效有界 JSON，协议与按需详情保留原参数", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "command-args-"));
+    writeFileSync(
+      join(workspace, "short.js"),
+      "process.stdout.write('short output');"
+    );
+    const command = "node short.js #" + "中".repeat(4000);
+    const args = { command };
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          { toolCallId: "args", toolName: "run_terminal_command", input: args },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    const { task, persistence } = makeTask(model, workspace);
+    const events = await collect(task.sendMessage({ text: "执行", profile }));
+    const start = events.find((event) => event.type === "tool-call");
+    if (start?.type !== "tool-call") throw new Error("missing call");
+    expect(Buffer.byteLength(start.call.arguments)).toBeLessThanOrEqual(1024);
+    expect(JSON.parse(start.call.arguments)).toMatchObject({
+      command: expect.stringContaining("node short.js"),
+    });
+    expect(start.call.snapshot?.ref).toBeTruthy();
+    const saved = persistence.toolResultSnapshot(
+      task.id,
+      start.call.snapshot!.ref
+    )!;
+    expect(saved.arguments).toBe(JSON.stringify(args));
+    const end = persistence.listToolCalls(task.id)[0]!;
+    expect(JSON.parse(end.arguments)).toMatchObject({
+      command: expect.stringContaining("node short.js"),
+    });
+    expect(end.output).toBe("short output");
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain(command);
+    persistence.close();
+  });
+  it("模型分页补读 Unicode 原次命令输出，不执行命令或生成快照链", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "command-pages-"));
+    const original = "🙂中\u0000tail\n".repeat(8192);
+    writeFileSync(
+      join(workspace, "pages.js"),
+      `require('fs').appendFileSync('runs','1'); process.stdout.write(${JSON.stringify(original)});`
+    );
+    const steps: ScriptedStep[] = [
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "same",
+            toolName: "run_terminal_command",
+            input: { command: "node pages.js" },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["已执行"] },
+    ];
+    const model = scriptedModel(steps);
+    const { task, persistence } = makeTask(model, workspace);
+    await collect(task.sendMessage({ text: "执行", profile }));
+    const snapshot = persistence.listToolCalls(task.id)[0]!.snapshot!;
+    expect(snapshot?.ref).toBeTruthy();
+    let offset: number | null = 0;
+    let restored = "";
+    while (offset !== null) {
+      steps.push(
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "same",
+              toolName: "read_tool_result",
+              input: { ref: snapshot.ref, offset },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["页已读"] }
+      );
+      const events = await collect(task.sendMessage({ text: "补读", profile }));
+      const result = events.find((event) => event.type === "tool-result");
+      if (result?.type !== "tool-result") throw new Error("missing result");
+      expect(result.call.isError).toBe(false);
+      expect(result.call.snapshot).toBeUndefined();
+      const page = JSON.parse(result.call.output) as {
+        text: string;
+        nextOffset: number | null;
+      };
+      expect(Buffer.byteLength(result.call.output)).toBeLessThanOrEqual(8192);
+      expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt)).toContain(
+        "nextOffset"
+      );
+      restored += page.text;
+      offset = page.nextOffset;
+    }
+    expect(restored).toBe(original);
+    expect(readFileSync(join(workspace, "runs"), "utf8")).toBe("1");
+    persistence.close();
+  });
+  it("命令长输出只执行一次，下一次模型请求有界并保留失败证据", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "command-snapshot-"));
+    const large = "中🙂line\n".repeat(8192);
+    writeFileSync(
+      join(workspace, "fixture.js"),
+      `require('fs').appendFileSync('runs', '1'); process.stdout.write(${JSON.stringify(large)}); process.stderr.write('ERROR: deterministic failure'); process.exitCode = 7;`
+    );
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "reused",
+            toolName: "run_terminal_command",
+            input: { command: "node fixture.js" },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    const { task, persistence } = makeTask(model, workspace);
+    const events = await collect(task.sendMessage({ text: "执行", profile }));
+    const response = model.doStreamCalls[1]!.prompt.find(
+      (entry) => entry.role === "tool"
+    )!;
+    const content = response.content[0]!;
+    if (content.type !== "tool-result") throw new Error("missing result");
+    const output = content.output as { type: string; value: string };
+    expect(Buffer.byteLength(output.value)).toBeLessThanOrEqual(8192);
+    const previousBytes = 45092; // observed red baseline for this exact real-command fixture
+    expect(Buffer.byteLength(output.value)).toBeLessThanOrEqual(
+      previousBytes / 4
+    );
+    console.info(
+      `[snapshot-budget] captured=${persistence.listToolCalls(task.id)[0]!.snapshot!.outputBytes}B old=${previousBytes}B projected=${Buffer.byteLength(output.value)}B estimatedTokens=${estimateTokens(output.value)}`
+    );
+    expect(output.value).toContain("退出码 7");
+    expect(output.value).toContain("ERROR: deterministic failure");
+    expect(output.value).toContain("read_tool_result");
+    expect(readFileSync(join(workspace, "runs"), "utf8")).toBe("1");
+    expect(
+      Buffer.byteLength(persistence.listToolCalls(task.id)[0]!.output)
+    ).toBeLessThanOrEqual(8192);
+    expect(JSON.stringify(events)).not.toContain(large);
+    persistence.close();
+  });
   it.each([false, true])(
     "F18：未知工具在真实 SDK 请求中恰好一个结果（子代理：%s）",
     async (subagent) => {

@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
-import type { ToolCallRecord } from "../tools/types";
+import type { ToolCallRecord, ToolResultSnapshot } from "../tools/types";
 import {
   GOAL_STATUSES,
   GOAL_UNAVAILABLE_REASON_PREFIX,
@@ -98,6 +98,12 @@ export interface TaskPersistence {
   listCompacts(taskId: string): CompactRecord[];
   /** 工具调用记录（一次调用完成时写入一条完整记录） */
   insertToolCall(call: ToolCallRecord): void;
+  insertToolResultSnapshot(snapshot: ToolResultSnapshot): void;
+  toolResultSnapshot(taskId: string, ref: string): ToolResultSnapshot | null;
+  toolResultSnapshotForCall(
+    taskId: string,
+    toolCallId: string
+  ): ToolResultSnapshot | null;
   /** 指定任务的工具调用记录，按写入顺序 */
   listToolCalls(taskId: string): ToolCallRecord[];
   /** 遗留命令首词记录（兼容旧数据；不参与运行时授权；重复写入幂等）。 */
@@ -272,6 +278,13 @@ CREATE TABLE IF NOT EXISTS compact_records (
   messages_compacted INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tool_result_snapshots (
+  ref TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  tool_call_id TEXT NOT NULL,
+  record TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tool_result_snapshot_call ON tool_result_snapshots(task_id, tool_call_id);
 CREATE TABLE IF NOT EXISTS tool_calls (
   id TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -429,6 +442,7 @@ interface ToolCallRow {
   tool_name: string;
   arguments: string;
   output: string;
+  snapshot: string | null;
   is_error: number;
   reasoning: string | null;
   created_at: string;
@@ -594,6 +608,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     db.exec("ALTER TABLE tool_calls ADD COLUMN reasoning TEXT");
   }
 
+  if (!toolCallColumns.some((column) => column.name === "snapshot")) {
+    db.exec("ALTER TABLE tool_calls ADD COLUMN snapshot TEXT");
+  }
+
   const taskColumns = db.prepare("PRAGMA table_info(tasks)").all();
   if (!taskColumns.some((column) => column.name === "auto_approve"))
     db.exec(
@@ -703,7 +721,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM compact_records WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertToolCallStmt = db.prepare(
-    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listToolCallsStmt = db.prepare(
     "SELECT * FROM tool_calls WHERE task_id = ? ORDER BY created_at, rowid"
@@ -903,6 +921,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           "messages",
           "compact_records",
           "tool_calls",
+          "tool_result_snapshots",
           "interactions",
           "approvals",
           "subagents",
@@ -1234,6 +1253,36 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
       );
     },
 
+    insertToolResultSnapshot(snapshot) {
+      db.prepare(
+        "INSERT INTO tool_result_snapshots (ref, task_id, tool_call_id, record) VALUES (?, ?, ?, ?) ON CONFLICT(ref) DO UPDATE SET record = excluded.record"
+      ).run(
+        snapshot.ref,
+        snapshot.taskId,
+        snapshot.toolCallId,
+        JSON.stringify(snapshot)
+      );
+    },
+    toolResultSnapshot(taskId, ref) {
+      const row = db
+        .prepare(
+          "SELECT record FROM tool_result_snapshots WHERE task_id = ? AND ref = ?"
+        )
+        .get(taskId, ref);
+      return row
+        ? (JSON.parse(String(row.record)) as ToolResultSnapshot)
+        : null;
+    },
+    toolResultSnapshotForCall(taskId, toolCallId) {
+      const row = db
+        .prepare(
+          "SELECT record FROM tool_result_snapshots WHERE task_id = ? AND tool_call_id = ?"
+        )
+        .get(taskId, toolCallId);
+      return row
+        ? (JSON.parse(String(row.record)) as ToolResultSnapshot)
+        : null;
+    },
     insertToolCall(call) {
       insertToolCallStmt.run(
         call.id,
@@ -1243,7 +1292,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         call.output,
         call.isError ? 1 : 0,
         call.reasoning || null,
-        call.createdAt
+        call.createdAt,
+        call.snapshot ? JSON.stringify(call.snapshot) : null
       );
     },
 
@@ -1255,6 +1305,13 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           toolName: row.tool_name,
           arguments: row.arguments,
           output: row.output,
+          ...(row.snapshot
+            ? {
+                snapshot: JSON.parse(
+                  row.snapshot
+                ) as ToolCallRecord["snapshot"],
+              }
+            : {}),
           isError: row.is_error === 1,
           // 子代理思考全文（票 02）：空串归一为缺失（不产生空思考）
           ...(row.reasoning ? { reasoning: row.reasoning } : {}),

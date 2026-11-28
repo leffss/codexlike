@@ -173,3 +173,11 @@ export {
 // （管理器内部消费），导出供测试与后续宿主复用
 export { createOscTitleScanner } from "./terminal/osc-title";
 export type { OscTitleScanner } from "./terminal/osc-title";
+
+export {
+  captureToolResult,
+  createReadToolResultTool,
+  readToolResultPage,
+  projectToolResult,
+  TOOL_RESULT_TEXT_BUDGET,
+} from "./tools/result-snapshot";

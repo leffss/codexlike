@@ -240,3 +240,9 @@ export type {
   TerminalSessionStatus,
   TerminalSpawnRequest,
 } from "./terminal/types";
+
+export type {
+  ToolResultSnapshotInfo,
+  ToolResultSnapshot,
+  ToolResultPage,
+} from "./tools/types";

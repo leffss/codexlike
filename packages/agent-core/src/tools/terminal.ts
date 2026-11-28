@@ -218,6 +218,7 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
   const env = options.env ?? {};
 
   return defineTool({
+    resultSnapshot: true,
     name: "run_terminal_command",
     // 工具描述不携带具体超时数字（code review 修复 5）：超时两项已用户可调
     // （执行设置票04），描述随实例定型，携带创建时刻快照会在设置改动后向
@@ -225,7 +226,7 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
     description:
       `在工作区内执行终端命令（默认 Git Bash：ls、cat、grep、管道等 POSIX 命令可用）。` +
       `cwd 默认为工作区根。命令默认在应用设置的超时内完成，可用 timeoutMs 参数为单条命令指定更长时限，上限同样由应用设置决定。` +
-      `输出最长 ${maxOutputLength} 字符（超出截断）。环境变量仅透传白名单基础项。` +
+      `长输出通过工具结果快照按需分页读取。环境变量仅透传白名单基础项。` +
       `本工具适合一次性执行拿输出的短命令：长命令（构建、测试、watch）、交互式程序、需要后台存活的命令请改用终端会话工具（spawn_terminal 创建会话，terminal_read 增量读取输出，terminal_write 交互应答）。`,
     parameters: {
       type: "object",
@@ -282,19 +283,14 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
         let truncated = false;
         let settled = false;
 
-        const collect = (bucket: "out" | "err", chunk: Buffer) => {
-          const text = chunk.toString("utf8");
-          if (bucket === "out") {
-            if (stdout.length < maxOutputLength) stdout += text;
-            else truncated = true;
-          } else if (stderr.length < maxOutputLength) {
-            stderr += text;
-          } else {
-            truncated = true;
-          }
-        };
-        child.stdout?.on("data", (chunk: Buffer) => collect("out", chunk));
-        child.stderr?.on("data", (chunk: Buffer) => collect("err", chunk));
+        child.stdout?.setEncoding("utf8");
+        child.stderr?.setEncoding("utf8");
+        child.stdout?.on("data", (text: string) => {
+          stdout += text;
+        });
+        child.stderr?.on("data", (text: string) => {
+          stderr += text;
+        });
 
         const finish = (
           outcome: { code: number } | { timedOut: true } | { aborted: true }
@@ -308,6 +304,7 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
           if (stderr.trim() !== "") {
             output += `${output.endsWith("\n") || output === "" ? "" : "\n"}[stderr]\n${stderr}`;
           }
+          let capturedOutput = output;
           if (output.length > maxOutputLength) {
             output = output.slice(0, maxOutputLength);
             truncated = true;
@@ -318,20 +315,39 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
           if ("aborted" in outcome) {
             // 用户打断（停止按钮）：子进程树已被终止，标记区别于超时
             output += `\n[已被用户中断，进程已终止]\n`;
-            resolve({ output, isError: true });
+            capturedOutput += output.slice(output.lastIndexOf("\n["));
+            resolve({
+              output,
+              isError: true,
+              captured: { output: capturedOutput, completeness: "complete" },
+            });
             return;
           }
           if ("timedOut" in outcome) {
             output += `\n[命令超时（${timeoutMs / 1000} 秒），已强制终止]\n`;
-            resolve({ output, isError: true });
+            capturedOutput += output.slice(output.lastIndexOf("\n["));
+            resolve({
+              output,
+              isError: true,
+              captured: { output: capturedOutput, completeness: "complete" },
+            });
             return;
           }
           if (outcome.code !== 0) {
             output += `\n[退出码 ${outcome.code}]\n`;
-            resolve({ output, isError: true });
+            capturedOutput += output.slice(output.lastIndexOf("\n["));
+            resolve({
+              output,
+              isError: true,
+              captured: { output: capturedOutput, completeness: "complete" },
+            });
             return;
           }
-          resolve({ output, isError: false });
+          resolve({
+            output,
+            isError: false,
+            captured: { output: capturedOutput, completeness: "complete" },
+          });
         };
 
         const timer = setTimeout(() => {

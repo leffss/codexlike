@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createSqliteTaskStore } from "../../src/task/persistence";
+import { createTaskManager } from "../../src/task/manager";
+import { captureToolResult } from "../../src/tools/result-snapshot";
 import type { GoalRecord, GoalVerificationRecord } from "../../src/goal/types";
 import type {
   SubagentMessageRecord,
@@ -71,6 +73,97 @@ afterEach(() => {
 });
 
 describe("createSqliteTaskStore（SQLite 任务持久化）", () => {
+  it("结果详情跨重启、归档和 Compact 保留，项目实际删除时清理", () => {
+    const path = tempDbPath();
+    let store = createSqliteTaskStore(path);
+    store.insertProject({
+      id: "p",
+      name: "project",
+      workspacePath: "/project",
+      createdAt: "2026-01-01",
+    });
+    store.insertTask(taskRecord({ projectId: "p" }));
+    const original = "原次输出🙂\n".repeat(8192);
+    const captured = captureToolResult(
+      store,
+      {
+        id: "host-call",
+        taskId: "task-1",
+        toolName: "run_terminal_command",
+        arguments: '{"command":"run-once"}',
+        output: "",
+        isError: false,
+        createdAt: "2026-01-01",
+      },
+      {
+        output: "display",
+        isError: false,
+        captured: { output: original, completeness: "complete" },
+      }
+    );
+    store.insertToolCall(captured);
+    store.updateTask("task-1", { archivedAt: "2026-02-01" });
+    store.replaceHistory(
+      "task-1",
+      [],
+      {
+        id: "compact",
+        taskId: "task-1",
+        summary: "压缩",
+        messagesCompacted: 1,
+        createdAt: "2026-03-01",
+      },
+      "2026-03-01"
+    );
+    expect(store.listToolCalls("task-1")).toEqual([]);
+    store.close();
+    store = createSqliteTaskStore(path);
+    const manager = createTaskManager({ persistence: store });
+    let offset: number | null = 0;
+    let restored = "";
+    while (offset !== null) {
+      const page = manager.toolResultDetails("task-1", "host-call", offset);
+      restored += page.text;
+      offset = page.nextOffset;
+    }
+    expect(restored).toBe(original);
+    expect(
+      manager.toolResultDetails("task-1", "host-call", 0, "arguments").text
+    ).toBe('{"command":"run-once"}');
+    expect(() => manager.toolResultDetails("other", "host-call")).toThrow(
+      /不存在|无权/
+    );
+    expect(() =>
+      manager.toolResultDetails("task-1", "host-call", 999999)
+    ).toThrow(/越界/);
+    manager.removeProject("p");
+    expect(() => manager.toolResultDetails("task-1", "host-call")).toThrow(
+      /不存在|无权/
+    );
+    expect(
+      store.toolResultSnapshot("task-1", captured.snapshot!.ref)
+    ).toBeNull();
+    store.insertTask(taskRecord({ id: "unstarted" }));
+    const pending = captureToolResult(
+      store,
+      {
+        ...captured,
+        id: "unstarted-call",
+        taskId: "unstarted",
+        snapshot: undefined,
+      },
+      {
+        output: "",
+        isError: false,
+        captured: { output: "", completeness: "complete" },
+      }
+    );
+    store.removeUnstartedTask("unstarted");
+    expect(
+      store.toolResultSnapshot("unstarted", pending.snapshot!.ref)
+    ).toBeNull();
+    store.close();
+  });
   it("项目置顶跨重启保存且不改变创建顺序，旧项目幂等补列默认关闭", () => {
     const path = tempDbPath();
     const raw = new DatabaseSync(path);

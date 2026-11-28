@@ -2,6 +2,7 @@ import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./types";
 
 /** defineTool 的规格：与 ToolDefinition 同形（execute 可抛错） */
 export interface ToolSpec {
+  resultSnapshot?: boolean;
   name: string;
   description: string;
   parameters: ToolDefinition["parameters"];
@@ -16,6 +17,7 @@ export interface ToolSpec {
  */
 export function defineTool(spec: ToolSpec): ToolDefinition {
   return {
+    ...(spec.resultSnapshot ? { resultSnapshot: true } : {}),
     name: spec.name,
     description: spec.description,
     parameters: spec.parameters,

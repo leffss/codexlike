@@ -1312,6 +1312,27 @@ export function registerTaskHandlers(options: {
   );
 
   ipcMain.handle(
+    IPC.tasks.toolResultDetails,
+    (
+      _e: IpcMainInvokeEvent,
+      taskId: unknown,
+      toolCallId: unknown,
+      offset: unknown = 0,
+      field: unknown = "output"
+    ) => {
+      if (
+        typeof taskId !== "string" ||
+        typeof toolCallId !== "string" ||
+        typeof offset !== "number" ||
+        (field !== "output" && field !== "arguments")
+      ) {
+        throw new Error("toolResultDetails：参数不合法");
+      }
+      return manager.toolResultDetails(taskId, toolCallId, offset, field);
+    }
+  );
+
+  ipcMain.handle(
     IPC.tasks.status,
     async (_e: IpcMainInvokeEvent, taskId: unknown) => {
       if (typeof taskId !== "string") {

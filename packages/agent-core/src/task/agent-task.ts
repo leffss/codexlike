@@ -35,6 +35,12 @@ import type { ProviderProfile } from "../provider/provider-profile";
 import { resolveModelOf } from "../provider/provider-profile";
 import { runTool, toModelTools } from "../tools/registry";
 import {
+  captureToolResult,
+  createReadToolResultTool,
+  startToolResultCapture,
+  previewToolArguments,
+} from "../tools/result-snapshot";
+import {
   SPAWN_TERMINAL,
   TERMINAL_USAGE_POLICY,
 } from "../tools/terminal-sessions";
@@ -552,6 +558,10 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         const toolsByName = new Map(
           resolveTaskTools().map((tool) => [tool.name, tool])
         );
+        toolsByName.set(
+          "read_tool_result",
+          createReadToolResultTool(persistence, record.id)
+        );
         for (const tool of execution?.tools ?? []) {
           if (toolsByName.has(tool.name)) {
             throw new Error(`工具名称冲突：${tool.name}`);
@@ -734,7 +744,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               providerCallId: string;
             }[] = [];
             for (const call of toolCalls) {
-              const base: ToolCallRecord = {
+              let base: ToolCallRecord = {
                 id: call.hostCallId,
                 taskId: record.id,
                 toolName: call.toolName,
@@ -743,11 +753,18 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                 isError: false,
                 createdAt: now(),
               };
-              yield { type: "tool-call", call: base };
+              const definition = toolsByName.get(call.toolName);
+              if (definition?.resultSnapshot)
+                base = startToolResultCapture(persistence, base);
+              yield {
+                type: "tool-call",
+                call: definition?.resultSnapshot
+                  ? { ...base, arguments: previewToolArguments(base.arguments) }
+                  : base,
+              };
 
               // 中断可能发生在上一个事件产出与本工具执行之间（生成器在 yield 处暂停）：
               // 已 abort 的 signal 不会再触发 listener，这里显式短路，不再启动执行
-              const definition = toolsByName.get(call.toolName);
               let output: string;
               let isError: boolean;
               /** 实际执行的完整结果（截图等图片附件）；被拒绝/未注册时为 null */
@@ -858,7 +875,15 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               }
 
               if (terminated) return;
-              const completed = { ...base, output, isError };
+              const completed =
+                executed || base.snapshot
+                  ? captureToolResult(
+                      persistence,
+                      base,
+                      executed ?? { output, isError }
+                    )
+                  : { ...base, output, isError };
+              output = completed.output;
               persistence.insertToolCall(completed);
               // executed：工具执行器是否确实跑过（被拒绝 / 参数无效 / 未注册 /
               // 中断的调用只有错误结果、没有执行）——目标模式的空转计数据此

@@ -48,6 +48,8 @@ export interface ToolExecutionContext {
    * 不使用 provider 的协议 ID（它可能跨生成轮或任务重复）；协议配对由循环独立维护。
    */
   toolCallId?: string;
+  /** Runtime identity; never taken from model arguments. Main task uses null. */
+  executorId?: string;
 }
 
 /** 工具结果附带的图片（截图）：多模态端点作为 image 内容块附给模型，端点不支持时忽略 */
@@ -58,7 +60,7 @@ export interface ToolResultImage {
   data: string;
 }
 
-/** 工具执行结果：output 已截断，直接回填模型；isError 标记失败（失败原因也在 output） */
+/** 工具执行结果：output 为兼容预览；迁移后的工具在 captured 中提供投影前内容。 */
 export interface ToolResult {
   output: string;
   isError: boolean;
@@ -70,6 +72,43 @@ export interface ToolResult {
    * 不回填模型（回填内容只有 output）。其余工具不使用。
    */
   reasoning?: string;
+  /** Captured before display truncation. Only migrated tools supply this. */
+  captured?: {
+    output: string;
+    completeness: "complete" | "source-limited";
+    sourceNote?: string;
+  };
+}
+
+export interface ToolResultSnapshotInfo {
+  ref: string;
+  outputBytes: number;
+  argumentBytes: number;
+  completeness: "complete" | "source-limited";
+  sourceNote?: string;
+}
+
+/** Independent of tool-call history so Compact cannot invalidate a reference. */
+export interface ToolResultSnapshot extends ToolResultSnapshotInfo {
+  taskId: string;
+  executorId: string | null;
+  toolCallId: string;
+  toolName: string;
+  arguments: string;
+  output: string;
+  isError: boolean;
+  createdAt: string;
+}
+
+export interface ToolResultPage {
+  ref: string;
+  field: "output" | "arguments";
+  text: string;
+  offset: number;
+  nextOffset: number | null;
+  totalBytes: number;
+  completeness: "complete" | "source-limited";
+  sourceNote?: string;
 }
 
 /** JSON Schema（draft-07 的 object 子集；声明为交叉类型以允许额外关键字如 additionalProperties） */
@@ -80,6 +119,8 @@ export type ToolParametersSchema = { type: "object" } & Record<string, unknown>;
  * 内置工具（本包）与 MCP 工具（工单 12）都适配为这一接口后入注册表。
  */
 export interface ToolDefinition {
+  /** Opt in to pre-execution argument capture and lightweight UI events. */
+  resultSnapshot?: boolean;
   /** 模型可见的工具名（snake_case） */
   name: string;
   /** 给模型的工具说明 */
@@ -99,8 +140,9 @@ export interface ToolCallRecord {
   toolName: string;
   /** 参数的 JSON 字符串（UI 展示时解析） */
   arguments: string;
-  /** 截断后的执行输出 */
+  /** 有界结果投影；旧记录为当时保存的输出。原次详情通过 snapshot 按需读取。 */
   output: string;
+  snapshot?: ToolResultSnapshotInfo;
   isError: boolean;
   /**
    * 子代理思考过程全文（票 02）：仅 spawn_subagent 委派记录携带

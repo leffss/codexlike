@@ -8,6 +8,7 @@ import type {
   TerminalSessionRecord,
   TerminalSessionStatus,
   ToolCallRecord,
+  ToolResultSnapshotInfo,
   TranscriptItem,
 } from "@codexlike/agent-core";
 import type { TerminalShell } from "@codexlike/desktop/ipc";
@@ -102,6 +103,7 @@ export interface ToolCallSegment extends SegmentBase {
   arguments: string;
   /** 截断后的执行输出 */
   output: string;
+  snapshot?: ToolResultSnapshotInfo;
   isError: boolean;
   /** tool-call 事件已到、tool-result 未到 */
   running?: boolean;
@@ -158,6 +160,7 @@ export interface SubagentTurn {
 
 /** 子代理卡内嵌套的工具调用进度（无段字段：不是消息流序列成员） */
 export interface SubagentToolCall {
+  snapshot?: ToolResultSnapshotInfo;
   id: string;
   taskId: string;
   toolName: string;
@@ -510,6 +513,7 @@ export function initialTranscript(
         toolName: call.toolName,
         arguments: call.arguments,
         output: call.output,
+        snapshot: call.snapshot,
         isError: call.isError,
         running: false,
         // 恢复的记录只有单一时刻：无执行耗时（呈现层省略），at 即发生时刻
@@ -797,6 +801,7 @@ export function applyTaskEvent(
         toolName: event.call.toolName,
         arguments: event.call.arguments,
         output: "",
+        snapshot: event.call.snapshot,
         isError: false,
         running: true,
         startedAt: nowEpoch(),
@@ -842,6 +847,7 @@ export function applyTaskEvent(
           toolName: event.call.toolName,
           arguments: event.call.arguments,
           output: event.call.output,
+          snapshot: event.call.snapshot,
           isError: event.call.isError,
           running: false,
           endedAt: nowEpoch(),
@@ -852,6 +858,7 @@ export function applyTaskEvent(
           ? {
               ...item,
               output: event.call.output,
+              snapshot: event.call.snapshot,
               isError: event.call.isError,
               running: false,
               endedAt: nowEpoch(),
@@ -1274,6 +1281,7 @@ function applySubagentTool(
         toolName: call.toolName,
         arguments: call.arguments,
         output: "",
+        snapshot: call.snapshot,
         isError: false,
         running: true,
         startedAt: nowEpoch(),
@@ -1289,6 +1297,7 @@ function applySubagentTool(
         toolName: call.toolName,
         arguments: call.arguments,
         output: call.output,
+        snapshot: call.snapshot,
         isError: call.isError,
         running: false,
         endedAt: nowEpoch(),
@@ -1300,6 +1309,7 @@ function applySubagentTool(
       ? {
           ...tool,
           output: call.output,
+          snapshot: call.snapshot,
           isError: call.isError,
           running: false,
           endedAt: nowEpoch(),

@@ -228,7 +228,7 @@ describe("SubagentDetail 详情内容（SSR；经列表页点行或标记行 foc
     expect(html).toContain('data-testid="plan-card"');
   });
 
-  it("运行中：工具卡默认展开实时可见 + 底部运行指示转圈，无报告操作行", () => {
+  it("运行中：工具卡默认单行 + 底部运行指示转圈，无报告操作行", () => {
     const running = subSeg("sa-run", {
       state: "running",
       endedAt: null,
@@ -241,8 +241,11 @@ describe("SubagentDetail 详情内容（SSR；经列表页点行或标记行 foc
       createElement(SubagentDetail, { subagent: running })
     );
     expect(html).toContain("read_file");
-    // 工具卡运行中默认展开：参数与输出实时可见（与主代理卡同款行为）
-    expect(html).toMatch(/data-testid="tool-call-arguments"/);
+    // 通用工具与主代理同款默认单行；思考段仍遵守自己的开合规则。
+    expect(html).not.toMatch(/data-testid="tool-call-arguments"/);
+    expect(html).toMatch(
+      /data-testid="tool-call-toggle"[^>]*aria-expanded="false"/
+    );
     const block = html.match(
       /<details[^>]*data-testid="subagent-thinking-block"[^>]*>/
     )?.[0];

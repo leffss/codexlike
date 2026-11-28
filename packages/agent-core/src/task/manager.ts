@@ -46,6 +46,8 @@ import { createAgentTask, type AgentTask } from "./agent-task";
 import type { ApprovalMode } from "./approval";
 import { DEFAULT_MODEL_MAX_RETRIES } from "./execution-settings";
 import type { TaskPersistence } from "./persistence";
+import { readToolResultPage } from "../tools/result-snapshot";
+import type { ToolResultPage } from "../tools/types";
 import type { TaskSearchResult } from "./search";
 import { settleTaskUsage } from "./usage";
 import { workbenchKey } from "./workbench-state";
@@ -161,6 +163,12 @@ export interface TaskManager {
   search(query: string, includeArchived?: boolean): TaskSearchResult[];
   /** 指定任务的消息历史（读持久层，不实例化任务对象） */
   messages(taskId: string): StoredMessage[];
+  toolResultDetails(
+    taskId: string,
+    toolCallId: string,
+    offset?: number,
+    field?: "output" | "arguments"
+  ): ToolResultPage;
   /**
    * 任务用量入账（GLOSSARY「任务用量」，ADR 0029）：宿主为任务域辅助调用
    * （如 commit 消息生成）补记真实 usage；不存在任务静默忽略（与持久层同语义）。
@@ -498,6 +506,13 @@ export function createTaskManager(
   }
 
   return {
+    toolResultDetails(taskId, toolCallId, offset = 0, field = "output") {
+      return readToolResultPage(
+        persistence.toolResultSnapshotForCall(taskId, toolCallId),
+        offset,
+        field
+      );
+    },
     readWorkbench: (key) => persistence.readWorkbench(key),
     writeWorkbench: (key, entry) => persistence.writeWorkbench(key, entry),
     addProject(workspacePath) {

@@ -74,6 +74,14 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
       ipcRenderer.invoke(channels.workspaceFiles, taskId),
     toolImage: (taskId, toolCallId) =>
       ipcRenderer.invoke(channels.toolImage, taskId, toolCallId),
+    toolResultDetails: (taskId, toolCallId, offset, field) =>
+      ipcRenderer.invoke(
+        channels.toolResultDetails,
+        taskId,
+        toolCallId,
+        offset,
+        field
+      ),
     revokeAutoApprove: (taskId) =>
       ipcRenderer.invoke(channels.revokeAutoApprove, taskId),
     setApprovalMode: (taskId, mode) =>

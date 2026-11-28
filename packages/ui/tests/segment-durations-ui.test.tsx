@@ -157,13 +157,15 @@ describe("思考块与中间正文段耗时：收敛定格", () => {
   });
 });
 
-describe("工具卡与中间正文卡：活动段默认展开、完成自动收起（ADR 0015）", () => {
-  it("运行中的工具卡默认展开（参数与输出区直接渲染）", () => {
+describe("工具卡默认单行与中间正文卡开合（ADR 0015/0036）", () => {
+  it("运行中的工具卡默认收起（参数与输出详情不挂载）", () => {
     const html = streamOf([
       userSeg(),
       toolSeg("c1", { running: true, startedAt: Date.now() - 1_000 }),
     ]);
-    expect(html).toContain('data-testid="tool-call-output"');
+    expect(html).not.toContain('data-testid="tool-call-output"');
+    expect(html).not.toContain('data-testid="tool-call-arguments"');
+    expect(html).toContain('aria-expanded="false"');
   });
 
   it("完成的工具卡默认收起（输出区不在 HTML 中）", () => {
