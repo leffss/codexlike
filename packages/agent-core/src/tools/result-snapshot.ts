@@ -125,10 +125,7 @@ export function captureToolResult(
   result: ToolResult,
   executorId: string | null = null
 ): ToolCallRecord {
-  if (
-    (!result.captured && !call.snapshot) ||
-    call.toolName === "read_tool_result"
-  )
+  if (call.toolName === "read_tool_result")
     return { ...call, output: result.output, isError: result.isError };
   const captured = result.captured ?? {
     output: result.output,
@@ -143,6 +140,16 @@ export function captureToolResult(
       ? { sourceNote: clipToolText(captured.sourceNote, 512) }
       : {}),
   };
+  const identity = `[工具 ${clipToolText(call.toolName, 256)} · ${result.isError ? "返回错误" : "返回成功"}]\n`;
+  const project = (snapshot?: ToolResultSnapshotInfo) =>
+    encoder.encode(captured.output).length > TOOL_RESULT_TEXT_BUDGET
+      ? identity +
+        projectToolResult(
+          captured.output,
+          snapshot,
+          TOOL_RESULT_TEXT_BUDGET - encoder.encode(identity).length
+        )
+      : projectToolResult(captured.output, snapshot);
   try {
     store.insertToolResultSnapshot({
       ...call,
@@ -155,7 +162,7 @@ export function captureToolResult(
     return {
       ...call,
       arguments: previewToolArguments(call.arguments),
-      output: projectToolResult(captured.output, info),
+      output: project(info),
       isError: result.isError,
       snapshot: info,
     };

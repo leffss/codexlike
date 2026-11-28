@@ -6,7 +6,7 @@
 // 行为开关（环境变量）：
 //   FAKE_MCP_LIST_TOOLS_DELAY_MS  延迟响应 tools/list（测连接超时的辅助）
 // 由 StdioServerTransport 驱动：stdin 收 JSON-RPC、stdout 回包、stderr 日志。
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
@@ -48,6 +48,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   }
   return {
     tools: [
+      ...(mode === "snapshot"
+        ? [
+            {
+              name: "result",
+              description: "返回多个原始文本块，包含畸形 JSON 和错误结果",
+              inputSchema: {
+                type: "object",
+                properties: {
+                  payload: { type: "string" },
+                  fail: { type: "boolean" },
+                },
+              },
+            },
+          ]
+        : []),
       {
         name: "echo",
         description: "回显输入文本",
@@ -81,6 +96,28 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments ?? {};
+  if (name === "result") {
+    if (process.env.FAKE_MCP_CALL_LOG)
+      appendFileSync(process.env.FAKE_MCP_CALL_LOG, "result\n");
+    return {
+      isError: args.fail === true,
+      content: [
+        {
+          type: "text",
+          text: '{"source":"first",broken JSON\n' + "中文🙂".repeat(7000),
+        },
+        {
+          type: "text",
+          text:
+            "SECOND_BLOCK\n" +
+            "payload evidence\n".repeat(2500) +
+            (args.fail
+              ? "ERROR: remote denied original operation"
+              : "REMOTE_RESULT_END"),
+        },
+      ],
+    };
+  }
   if (name === "crash") {
     process.stderr.write("fake-mcp-server: 收到 crash 调用，进程退出\n");
     process.exit(1);

@@ -4,7 +4,7 @@
 // → fake server 经 stdio 真实往返、结果回填模型 → 最终回复
 // → 重启应用 → server 自动重连（startup）。
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:mcp（先全仓 build）。
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
@@ -31,13 +31,19 @@ const FIXTURE = resolve(
 /** 场景脚本：消息 1 请求 MCP 工具调用，消息 2（重启后）再调一次验证恢复 */
 const SCRIPT = [
   { tool: { name: "mcp_fake_echo", arguments: { text: "来自 E2E 的问候" } } },
+  {
+    tool: {
+      name: "mcp_fake_result",
+      arguments: { payload: "参数🙂".repeat(10000), fail: true },
+    },
+  },
   { text: "MCP 工具已执行并返回结果" },
   { tool: { name: "mcp_fake_echo", arguments: { text: "重启后再次调用" } } },
   { text: "重启后 MCP 仍可用" },
 ];
 
 /** 在设置页配置 Provider Profile + 添加 MCP server 并等待连接 */
-async function setupSettings(window, port) {
+async function setupSettings(window, port, logPath) {
   await window.getByTestId("settings-open").click();
 
   // Provider Profile（限定表单内点击，工单 10 踩坑：设置页多区多「保存」按钮）
@@ -57,7 +63,8 @@ async function setupSettings(window, port) {
   await window.getByTestId("mcp-add-server").click();
   await window.getByTestId("mcp-form-name").fill("fake");
   await window.getByTestId("mcp-form-command").fill(process.execPath);
-  await window.getByTestId("mcp-form-args").fill(FIXTURE);
+  await window.getByTestId("mcp-form-args").fill(`${FIXTURE}\nsnapshot`);
+  await window.getByTestId("mcp-form-env").fill(`FAKE_MCP_CALL_LOG=${logPath}`);
   await window.getByTestId("mcp-form-submit").click();
 
   // 连接成功：状态徽标「已连接」+ 工具发现（3 个）
@@ -81,16 +88,19 @@ async function setupSettings(window, port) {
 }
 
 async function main() {
-  const { server, port } = await startMockProvider((ctx, { index }) => {
-    const step = SCRIPT[Math.min(index - 1, SCRIPT.length - 1)];
-    if (step.tool !== undefined) {
-      ctx.toolCallRound(`call-${index}`, step.tool.name, step.tool.arguments);
-      return;
+  const { server, port, seenBodies } = await startMockProvider(
+    (ctx, { index }) => {
+      const step = SCRIPT[Math.min(index - 1, SCRIPT.length - 1)];
+      if (step.tool !== undefined) {
+        ctx.toolCallRound(`call-${index}`, step.tool.name, step.tool.arguments);
+        return;
+      }
+      ctx.textRound(step.text);
     }
-    ctx.textRound(step.text);
-  });
+  );
   const homeDir = mkdtempSync(join(tmpdir(), "codexlike-e2e-mcp-"));
   mkdirSync(join(homeDir, "workspace"));
+  const logPath = join(homeDir, "mcp-calls.log");
 
   let app;
   try {
@@ -98,7 +108,7 @@ async function main() {
     const first = await launchApp({ homeDir });
     app = first.app;
     let window = first.window;
-    await setupSettings(window, port);
+    await setupSettings(window, port, logPath);
 
     // 2) 建任务（显式选择 assist）→ 模型调用 mcp_fake_echo → 自动放行（无审批卡）
     await window.getByTestId("settings-back").click();
@@ -134,6 +144,81 @@ async function main() {
       .waitFor({ timeout: 10_000 });
     console.log("[e2e] 批准后调用真实往返：结果回填工具卡片与模型上下文");
 
+    const resultCard = window
+      .locator(
+        '[data-testid="tool-call-card"][data-tool-name="mcp_fake_result"]'
+      )
+      .first();
+    await resultCard.waitFor();
+    assert(
+      (await resultCard
+        .getByTestId("tool-call-toggle")
+        .getAttribute("aria-expanded")) === "false",
+      "MCP 长结果默认单行"
+    );
+    assert(
+      (await resultCard.getByTestId("tool-call-status").textContent()).includes(
+        "remote denied original operation"
+      ),
+      "MCP 失败原因应直接可见"
+    );
+    const resultMessage = JSON.parse(seenBodies[2]).messages.find(
+      (message) =>
+        message.role === "tool" && message.content.includes("mcp_fake_result")
+    );
+    assert(
+      resultMessage && Buffer.byteLength(resultMessage.content) <= 8192,
+      "MCP 真实模型请求在 8 KiB 内并保留身份"
+    );
+    assert(
+      resultMessage.content.includes("read_tool_result"),
+      "MCP 模型结果提供原次引用"
+    );
+    await resultCard.getByTestId("tool-call-toggle").click();
+    await resultCard.getByTestId("tool-call-output-next").waitFor();
+    let original = "";
+    for (;;) {
+      original += await resultCard
+        .getByTestId("tool-call-output")
+        .textContent();
+      const next = resultCard.getByTestId("tool-call-output-next");
+      if ((await next.count()) === 0) break;
+      const previousOffset = await resultCard
+        .getByTestId("tool-call-output")
+        .getAttribute("data-page-offset");
+      await next.click();
+      await window.waitForFunction((before) => {
+        const output = document.querySelector(
+          '[data-tool-name="mcp_fake_result"] [data-testid="tool-call-output"]'
+        );
+        return (
+          output?.getAttribute("data-page-offset") !== before &&
+          output?.getAttribute("data-page-offset") !== null
+        );
+      }, previousOffset);
+    }
+    assert(
+      original ===
+        '{"source":"first",broken JSON\n' +
+          "中文🙂".repeat(7000) +
+          "\nSECOND_BLOCK\n" +
+          "payload evidence\n".repeat(2500) +
+          "ERROR: remote denied original operation",
+      "MCP UI 分页按序还原所有文本块"
+    );
+    assert(
+      Buffer.byteLength(resultMessage.content) <
+        Buffer.byteLength(original) / 4,
+      "MCP 模型结果至少减少 75%"
+    );
+    assert(
+      readFileSync(logPath, "utf8") === "result\n",
+      "查看原次详情未重复调用 MCP"
+    );
+    console.log(
+      `[e2e] MCP 原文 ${Buffer.byteLength(original)} bytes → 模型结果 ${Buffer.byteLength(resultMessage.content)} bytes；分页还原且仅执行一次`
+    );
+
     // 4) 重启应用：MCP server 自动重连（startup），任务中再次调用仍走通
     await closeApp(app);
     const second = await launchApp({ homeDir });
@@ -151,6 +236,22 @@ async function main() {
 
     await window.getByTestId("settings-back").click();
     await window.getByTestId("task-item").first().click();
+    const recovered = window
+      .locator(
+        '[data-testid="tool-call-card"][data-tool-name="mcp_fake_result"]'
+      )
+      .first();
+    await recovered.waitFor();
+    await recovered.getByTestId("tool-call-toggle").click();
+    await recovered
+      .getByTestId("tool-call-output")
+      .filter({ hasText: '"source":"first"' })
+      .waitFor();
+    await recovered.getByTestId("tool-call-output-next").waitFor();
+    assert(
+      seenBodies.length === 3 && readFileSync(logPath, "utf8") === "result\n",
+      "MCP 重启回看不重跑工具或模型"
+    );
     await window.getByTestId("composer-input").fill("重启后再调用一次");
     await window.getByTestId("composer-send").click();
 

@@ -754,13 +754,14 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                 createdAt: now(),
               };
               const definition = toolsByName.get(call.toolName);
-              if (definition?.resultSnapshot)
+              if (call.toolName !== "read_tool_result")
                 base = startToolResultCapture(persistence, base);
               yield {
                 type: "tool-call",
-                call: definition?.resultSnapshot
-                  ? { ...base, arguments: previewToolArguments(base.arguments) }
-                  : base,
+                call: {
+                  ...base,
+                  arguments: previewToolArguments(base.arguments),
+                },
               };
 
               // 中断可能发生在上一个事件产出与本工具执行之间（生成器在 yield 处暂停）：

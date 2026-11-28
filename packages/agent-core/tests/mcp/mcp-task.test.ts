@@ -1,5 +1,5 @@
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -34,15 +34,17 @@ afterAll(async () => {
 });
 
 /** 已连接 fake server 的 McpManager（发现 echo / slow_echo / crash） */
-async function connectedFakeManager(): Promise<McpManager> {
+async function connectedFakeManager(snapshotLog?: string): Promise<McpManager> {
+  const env: Record<string, string> = {};
+  if (snapshotLog) env.FAKE_MCP_CALL_LOG = snapshotLog;
   const manager = createMcpManager({
     servers: () => [
       {
         id: "srv-1",
         name: "fake",
         command: process.execPath,
-        args: [FIXTURE],
-        env: {},
+        args: snapshotLog ? [FIXTURE, "snapshot"] : [FIXTURE],
+        env,
       },
     ],
   });
@@ -207,6 +209,163 @@ async function drive(
 }
 
 describe("AgentTask 的 MCP 工具链路（工单 12）", () => {
+  it("MCP 多块错误原文经真实模型请求有界回填，断开服务后分页还原且不重复调用", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "codexlike-mcp-snapshot-"));
+    const log = join(workspace, "calls.log");
+    const manager = await connectedFakeManager(log);
+    const steps: ScriptedStep[] = [
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "same-provider-id",
+            toolName: "mcp_fake_result",
+            input: { payload: "参数🙂".repeat(10000), fail: true },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["已收到错误"] },
+    ];
+    const model = scriptedModel(steps);
+    const { task, persistence } = makeTask(model, workspace, () =>
+      manager.tools()
+    );
+    const events = await collect(
+      task.sendMessage({ text: "调用 MCP", profile })
+    );
+    const result = events.find((event) => event.type === "tool-result");
+    if (result?.type !== "tool-result") throw new Error("缺少 MCP 结果");
+    expect(result.call.isError).toBe(true);
+    expect(result.call.output).toContain("mcp_fake_result");
+    expect(result.call.output).toContain(
+      "ERROR: remote denied original operation"
+    );
+    const prompt = model.doStreamCalls[1]!.prompt;
+    const toolMessage = prompt.find((message) => message.role === "tool");
+    expect(JSON.stringify(toolMessage)).toContain("read_tool_result");
+    expect(Buffer.byteLength(result.call.output)).toBeLessThanOrEqual(8192);
+    for (const event of events)
+      if (event.type === "tool-call" || event.type === "tool-result")
+        expect(Buffer.byteLength(event.call.arguments)).toBeLessThanOrEqual(
+          1024
+        );
+    await manager.disconnect("srv-1");
+    let offset: number | null = 0;
+    let restored = "";
+    while (offset !== null) {
+      steps.push(
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "same-provider-id",
+              toolName: "read_tool_result",
+              input: { ref: result.call.snapshot!.ref, offset },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["收到页面"] }
+      );
+      const pages = await collect(
+        task.sendMessage({ text: "补读原次结果", profile })
+      );
+      const read = pages.find((event) => event.type === "tool-result");
+      if (read?.type !== "tool-result") throw new Error("缺少页面");
+      expect(read.call.isError).toBe(false);
+      expect(read.call.snapshot).toBeUndefined();
+      expect(Buffer.byteLength(read.call.output)).toBeLessThanOrEqual(8192);
+      expect(
+        JSON.stringify(
+          model.doStreamCalls
+            .at(-1)!
+            .prompt.find((message) => message.role === "tool")
+        )
+      ).toContain("nextOffset");
+      const page: { text: string; nextOffset: number | null } = JSON.parse(
+        read.call.output
+      );
+      restored += page.text;
+      offset = page.nextOffset;
+    }
+    expect(restored).toBe(
+      '{"source":"first",broken JSON\n' +
+        "中文🙂".repeat(7000) +
+        "\nSECOND_BLOCK\n" +
+        "payload evidence\n".repeat(2500) +
+        "ERROR: remote denied original operation"
+    );
+    expect(Buffer.byteLength(result.call.output)).toBeLessThan(
+      Buffer.byteLength(restored) / 4
+    );
+    expect(readFileSync(log, "utf8")).toBe("result\n");
+    persistence.close();
+  });
+
+  it("未知工具不声明快照也限制运行/完成事件参数和模型结果，保留原次详情", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "codexlike-unknown-result-"));
+    const text = "中文🙂".repeat(9000);
+    const model = scriptedModel([
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "unknown",
+            toolName: "external_format",
+            input: { payload: text },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["完成"] },
+    ]);
+    let executions = 0;
+    const { task, persistence } = makeTask(model, workspace, [
+      {
+        name: "external_format",
+        description: "不透明外接工具",
+        permission: "readonly",
+        parameters: {
+          type: "object",
+          properties: { payload: { type: "string" } },
+          required: ["payload"],
+        },
+        async execute() {
+          executions++;
+          return {
+            output: `{invalid JSON\n${text}\nERROR: unknown-format failure`,
+            isError: true,
+          };
+        },
+      },
+    ]);
+    const events = await collect(
+      task.sendMessage({ text: "调用未知格式", profile })
+    );
+    const calls = events.filter(
+      (event) => event.type === "tool-call" || event.type === "tool-result"
+    );
+    for (const event of calls)
+      expect(Buffer.byteLength(event.call.arguments)).toBeLessThanOrEqual(1024);
+    const result = events.find((event) => event.type === "tool-result");
+    if (result?.type !== "tool-result") throw new Error("缺少结果");
+    expect(result.call.isError).toBe(true);
+    expect(result.call.output).toContain("external_format");
+    expect(result.call.output).toContain("ERROR: unknown-format failure");
+    expect(Buffer.byteLength(result.call.output)).toBeLessThanOrEqual(8192);
+    expect(
+      JSON.stringify(
+        model.doStreamCalls[1]?.prompt.find(
+          (message) => message.role === "tool"
+        )
+      )
+    ).toContain("read_tool_result");
+    expect(
+      persistence.toolResultSnapshot("task-1", result.call.snapshot!.ref)
+        ?.output
+    ).toBe(`{invalid JSON\n${text}\nERROR: unknown-format failure`);
+    expect(executions).toBe(1);
+    persistence.close();
+  });
+
   it("资源工具与 MCP 共存，加载技能不绕过 ask 审批且 MCP 下轮启停仍即时生效", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "codexlike-mcp-resources-"));
     const manager = await connectedFakeManager();
