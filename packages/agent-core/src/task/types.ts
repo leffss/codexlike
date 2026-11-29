@@ -244,6 +244,7 @@ export interface SubagentMessageRecord {
  */
 export interface SubagentToolCallRecord {
   snapshot?: import("../tools/types").ToolResultSnapshotInfo;
+  resultSaveStatus?: "saved" | "failed";
   id: string;
   taskId: string;
   /** 归属的子代理（subagents.id） */
@@ -274,7 +275,7 @@ export interface SubagentSnapshot {
   /** Parent report projection survives Compact pruning the spawn tool row. */
   parentResult?: Pick<
     import("../tools/types").ToolCallRecord,
-    "arguments" | "output" | "isError" | "snapshot"
+    "arguments" | "output" | "isError" | "snapshot" | "resultSaveStatus"
   >;
 }
 

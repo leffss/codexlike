@@ -37,7 +37,8 @@ function formatClock(at: number | undefined): string | null {
 }
 
 function readAmount(call: ToolCallSegment): string {
-  if (detailSaveFailed(call.output)) return "操作已执行但详情保存失败";
+  if (detailSaveFailed(call.resultSaveStatus))
+    return "操作已执行但详情保存失败";
   return call.snapshot
     ? `${formatCharCount(call.snapshot.outputBytes)} 字节已捕获${call.snapshot.completeness === "source-limited" ? " · 来源有丢失" : ""}`
     : `+${formatCharCount(call.output.length)} 字符`;
@@ -99,11 +100,13 @@ export function TerminalReadMarker(props: {
         call.running !== true && call.output !== "" && !isNoOutputRead(call)
     );
   const latest = item.calls.at(-1);
-  const saveFailed = item.calls.some((call) => detailSaveFailed(call.output));
+  const saveFailed = item.calls.some((call) =>
+    detailSaveFailed(call.resultSaveStatus)
+  );
   const status = running
     ? "等待新输出…"
     : latest?.isError
-      ? `失败：${toolFailureReason(latest.output, latest.snapshot)}${saveFailed ? " · 详情保存失败" : ""}`
+      ? `失败：${toolFailureReason(latest.output, latest.snapshot, latest.resultSaveStatus)}${saveFailed ? " · 详情保存失败" : ""}`
       : saveFailed
         ? "操作已执行但详情保存失败"
         : lastWithOutput === undefined

@@ -613,6 +613,7 @@ function SubagentToolSequence(props: {
           arguments: tool.arguments,
           output: tool.output,
           snapshot: tool.snapshot,
+          resultSaveStatus: tool.resultSaveStatus,
           isError: tool.isError,
           running: tool.running,
           startedAt: tool.startedAt,

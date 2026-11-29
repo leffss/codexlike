@@ -144,6 +144,7 @@ export function startToolResultCapture(
     outputBytes: 0,
     argumentBytes: encoder.encode(call.arguments).length,
     completeness: "complete",
+    captureState: "pending",
   };
   try {
     store.insertToolResultSnapshot({
@@ -274,6 +275,7 @@ export function captureToolResult(
     outputBytes: encoder.encode(captured.output).length,
     argumentBytes: encoder.encode(call.arguments).length,
     completeness: captured.completeness,
+    captureState: "complete",
     ...(captured.sourceNote
       ? { sourceNote: clipToolText(captured.sourceNote, 512) }
       : {}),
@@ -298,6 +300,7 @@ export function captureToolResult(
       ),
       isError: result.isError,
       snapshot: info,
+      resultSaveStatus: "saved",
     };
   } catch {
     const output = projectToolResult(captured.output, undefined, 7000, {
@@ -310,6 +313,7 @@ export function captureToolResult(
       arguments: previewToolArguments(call.arguments),
       output: `${clipToolText(output, 7000)}\n[操作已执行但详情保存失败；不会自动重新执行。]`,
       isError: result.isError,
+      resultSaveStatus: "failed",
     };
   }
 }
@@ -321,6 +325,8 @@ export function readToolResultPage(
   field: "output" | "arguments" = "output"
 ): ToolResultPage {
   if (!snapshot) throw new Error("工具结果快照不存在或无权读取");
+  if (field === "output" && snapshot.captureState === "pending")
+    throw new Error("工具结果尚未完成，原次输出不可读取");
   const data = encoder.encode(snapshot[field]);
   if (
     !Number.isSafeInteger(offset) ||

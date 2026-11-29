@@ -575,6 +575,7 @@ describe("TaskManager.verifyGoal（完成判定）", () => {
       toolName: "write_file",
       arguments: '{"path":"a.txt"}',
       output: "写入已执行\n[操作已执行但详情保存失败；不会自动重新执行。]",
+      resultSaveStatus: "failed",
       isError: false,
       createdAt: "2026-11-25T08:00:03.000Z",
     });
@@ -594,6 +595,27 @@ describe("TaskManager.verifyGoal（完成判定）", () => {
     expect(input).toContain("退出码：9");
     expect(input).toContain("历史记录无快照");
     expect(input).not.toContain("read_tool_result");
+  });
+
+  it("旧记录的普通输出提及保存故障文案时判定器不伪造保存故障", async () => {
+    const { persistence, model, manager } = setup(
+      JSON.stringify(PASSED_VERDICT)
+    );
+    const task = manager.create({ workspacePath: "C:/work/demo" });
+    manager.setGoal(task.id, "确认文案");
+    persistence.insertToolCall({
+      id: "quoted-warning",
+      taskId: task.id,
+      toolName: "read_file",
+      arguments: '{"path":"docs.txt"}',
+      output: "操作已执行但详情保存失败是文档示例句",
+      isError: false,
+      createdAt: "2026-11-25T08:00:03.000Z",
+    });
+    await manager.verifyGoal(task.id, { profile });
+    const input = textOf(model.doGenerateCalls[0]!.prompt[1]!.content);
+    expect(input).toContain("历史记录无快照");
+    expect(input).not.toContain("[操作已执行但详情保存失败]");
   });
 
   it("判定请求：任务当前模型、不带工具、system 首部带 [goal-verification] 标记，输入含目标文本与完整消息历史", async () => {

@@ -716,13 +716,19 @@ export function createTaskManager(
         const parent = record.toolCallId
           ? persistence.toolResultSnapshotForCall(taskId, record.toolCallId)
           : null;
+        const parentComplete = parent && parent.captureState !== "pending";
+        const parentPendingAfterFinish =
+          parent &&
+          !parentComplete &&
+          record.status !== "queued" &&
+          record.status !== "running";
         return {
           record: record.toolCallId
             ? { ...record, task: previewDelegation(record.task) }
             : record,
           messages: messages.filter((row) => row.subagentId === record.id),
           toolCalls: toolCalls.filter((row) => row.subagentId === record.id),
-          ...(parent
+          ...(parentComplete
             ? {
                 parentResult: {
                   arguments: previewToolArguments(parent.arguments),
@@ -733,6 +739,7 @@ export function createTaskManager(
                     parent
                   ),
                   isError: parent.isError,
+                  resultSaveStatus: "saved" as const,
                   snapshot: {
                     ref: parent.ref,
                     outputBytes: parent.outputBytes,
@@ -744,7 +751,18 @@ export function createTaskManager(
                   },
                 },
               }
-            : {}),
+            : parentPendingAfterFinish
+              ? {
+                  parentResult: {
+                    arguments: previewToolArguments(parent.arguments),
+                    output: "操作已执行但详情保存失败；报告内容无法补读。",
+                    isError:
+                      record.status === "failed" ||
+                      record.status === "interrupted",
+                    resultSaveStatus: "failed" as const,
+                  },
+                }
+              : {}),
         };
       });
     },

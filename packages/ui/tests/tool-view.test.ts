@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import type {
   TaskEvent,
@@ -9,6 +11,20 @@ import type {
 
 import { applyTaskEvent, initialTranscript } from "../src/lib/task-view";
 import { summarizeToolCall } from "../src/lib/tool-summary";
+import { ToolCallCard } from "../src/components/ToolCallCard";
+
+it("正常输出恰好提及保存故障文案时卡片仍显示完成", () => {
+  const html = renderToStaticMarkup(
+    createElement(ToolCallCard, {
+      call: call({
+        output: "操作已执行但详情保存失败是文档中的示例句",
+        resultSaveStatus: "saved",
+      }),
+    })
+  );
+  expect(html).toContain("完成</span>");
+  expect(html).not.toContain('text-warn-fg">操作已执行但详情保存失败');
+});
 
 it("有界参数预览的写入与补丁摘要使用原次计数", () => {
   expect(

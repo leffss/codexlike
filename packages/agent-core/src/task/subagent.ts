@@ -698,6 +698,7 @@ export function createSubagentOrchestrator(
             isError: completed.isError,
             createdAt: completed.createdAt,
             snapshot: completed.snapshot,
+            resultSaveStatus: completed.resultSaveStatus,
           });
           emit({
             type: "subagent-tool",

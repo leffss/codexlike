@@ -36,7 +36,7 @@ export function isTerminalSubagentState(
 }
 
 export function statusText(subagent: SubagentSegment): string {
-  if (subagent.state === "done" && detailSaveFailed(subagent.report ?? ""))
+  if (subagent.state === "done" && detailSaveFailed(subagent.resultSaveStatus))
     return subagent.ok === false
       ? "失败 · 详情保存失败"
       : "操作已执行但详情保存失败";
@@ -55,7 +55,7 @@ export function statusClass(subagent: SubagentSegment): string {
   return subagent.state === "done"
     ? subagent.ok === false
       ? "text-danger-fg"
-      : detailSaveFailed(subagent.report ?? "")
+      : detailSaveFailed(subagent.resultSaveStatus)
         ? "text-warn-fg"
         : "text-ok-fg"
     : "text-warn-fg";
@@ -66,7 +66,7 @@ export function statusDotClassName(subagent: SubagentSegment): string {
   return subagent.state === "done"
     ? subagent.ok === false
       ? "bg-danger-fg"
-      : detailSaveFailed(subagent.report ?? "")
+      : detailSaveFailed(subagent.resultSaveStatus)
         ? "bg-warn-fg"
         : "bg-ok-fg"
     : subagent.state === "running" || subagent.state === "interrupted"

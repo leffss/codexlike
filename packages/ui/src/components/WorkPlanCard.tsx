@@ -148,10 +148,14 @@ export function PlanMarkerRow(props: {
       {snapshot.call?.isError && (
         <span className="text-danger-fg">
           失败：
-          {toolFailureReason(snapshot.call.output, snapshot.call.snapshot)}
+          {toolFailureReason(
+            snapshot.call.output,
+            snapshot.call.snapshot,
+            snapshot.call.resultSaveStatus
+          )}
         </span>
       )}
-      {detailSaveFailed(snapshot.call?.output ?? "") && (
+      {detailSaveFailed(snapshot.call?.resultSaveStatus) && (
         <span className="text-warn-fg">详情保存失败</span>
       )}
       <span className="shrink-0 font-mono">
@@ -234,10 +238,14 @@ export function WorkPlanCard(props: {
           {latest?.call?.isError && (
             <span className="text-danger-fg">
               失败：
-              {toolFailureReason(latest.call.output, latest.call.snapshot)}
+              {toolFailureReason(
+                latest.call.output,
+                latest.call.snapshot,
+                latest.call.resultSaveStatus
+              )}
             </span>
           )}
-          {detailSaveFailed(latest?.call?.output ?? "") && (
+          {detailSaveFailed(latest?.call?.resultSaveStatus) && (
             <span className="text-warn-fg">详情保存失败</span>
           )}
           <span

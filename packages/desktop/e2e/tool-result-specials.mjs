@@ -70,7 +70,7 @@ try {
   });
   const db = new DatabaseSync(join(homeDir, "task-workbench.db"));
   db.exec(
-    "CREATE TRIGGER fail_snapshots BEFORE INSERT ON tool_result_snapshots BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"
+    "CREATE TRIGGER fail_snapshots BEFORE UPDATE ON tool_result_snapshots BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"
   );
   db.close();
   await prepareDraft(window, { approvalMode: "assist" });
@@ -172,8 +172,7 @@ try {
   }, id);
   assert(
     result.every(
-      (call) =>
-        !call.snapshot && call.output.includes("操作已执行但详情保存失败")
+      (call) => !call.snapshot && call.resultSaveStatus === "failed"
     ),
     "保存故障不提供不可兑现引用"
   );

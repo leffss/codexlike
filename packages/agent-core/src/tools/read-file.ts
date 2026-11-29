@@ -195,7 +195,7 @@ async function readRange(
           return result(
             marker,
             false,
-            marker
+            more
               ? "达到单次行数上限，剩余文件行未采集；快照仅包含本次行段"
               : undefined
           );

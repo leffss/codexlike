@@ -276,7 +276,7 @@ export function ProcessPillsBar(props: {
       key: "plan",
       label: "计划",
       icon: <PillsIcon kind="plan" />,
-      badge: detailSaveFailed(plan?.call?.output ?? "")
+      badge: detailSaveFailed(plan?.call?.resultSaveStatus)
         ? "详情保存失败"
         : plan?.call?.isError
           ? "失败"

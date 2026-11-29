@@ -415,18 +415,38 @@ async function main() {
       partialContent === terminalContent,
       "纯文本场景的可见正文应与中断终态一致"
     );
+    // 非交互桌面的 OS 剪贴板可能不可用；与 terminal-sessions 场景同口径探测。
+    const clipboardProbe = await app.evaluate(async ({ clipboard }) => {
+      try {
+        await clipboard.writeText("process-clipboard-probe");
+        const observed = await clipboard.readText();
+        return { available: observed === "process-clipboard-probe", observed };
+      } catch (error) {
+        return { available: false, observed: String(error) };
+      }
+    });
     await interruptedTurn.getByTestId("assistant-copy").click();
     await interruptedTurn
       .getByTestId("assistant-copy-feedback")
       .filter({ hasText: "已复制" })
       .waitFor({ state: "attached" });
-    const copiedContent = await app.evaluate(({ clipboard }) =>
-      clipboard.readText()
-    );
-    assert(
-      copiedContent === terminalContent,
-      `中断正文应复制当前段原文且不含中断提示：${JSON.stringify({ expected: terminalContent, actual: copiedContent })}`
-    );
+    if (clipboardProbe.available) {
+      let copiedContent = "";
+      for (let i = 0; i < 30 && copiedContent !== terminalContent; i++) {
+        copiedContent = await app.evaluate(({ clipboard }) =>
+          clipboard.readText()
+        );
+        if (copiedContent !== terminalContent) await window.waitForTimeout(100);
+      }
+      assert(
+        copiedContent === terminalContent,
+        `中断正文应复制当前段原文且不含中断提示：${JSON.stringify({ expected: terminalContent, actual: copiedContent })}`
+      );
+    } else {
+      console.log(
+        `[e2e] 跳过 OS 剪贴板读回：探测读回 ${JSON.stringify(clipboardProbe.observed)}`
+      );
+    }
     console.log("[e2e] 中断终态保留可复制正文，思考卡自动收起");
 
     // ---- 场景 4：错误终态保留的正文可复制，不伪装成功 ----
@@ -444,11 +464,20 @@ async function main() {
       .getByTestId("assistant-copy-feedback")
       .filter({ hasText: "已复制" })
       .waitFor({ state: "attached" });
-    assert(
-      (await app.evaluate(({ clipboard }) => clipboard.readText())) ===
-        "失败前保留的正文",
-      "错误正文复制不能混入错误提示或先前轮次内容"
-    );
+    if (clipboardProbe.available) {
+      let copiedContent = "";
+      for (let i = 0; i < 30 && copiedContent !== "失败前保留的正文"; i++) {
+        copiedContent = await app.evaluate(({ clipboard }) =>
+          clipboard.readText()
+        );
+        if (copiedContent !== "失败前保留的正文")
+          await window.waitForTimeout(100);
+      }
+      assert(
+        copiedContent === "失败前保留的正文",
+        "错误正文复制不能混入错误提示或先前轮次内容"
+      );
+    }
 
     await closeApp(app);
     const requestCountBeforeRestart = seenBodies.length;

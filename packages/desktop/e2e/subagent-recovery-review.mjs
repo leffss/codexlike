@@ -226,6 +226,14 @@ async function main() {
     );
     // F26：按需展开后，真实工具参数和结果必须完整可读。
     await toolCard.getByTestId("tool-call-toggle").click();
+    await toolCard
+      .getByTestId("tool-call-arguments")
+      .getByText(/note\.txt/)
+      .waitFor();
+    await toolCard
+      .getByTestId("tool-call-output")
+      .getByText(/恢复回看预置文件内容XYZ/)
+      .waitFor();
     assert(
       (
         await toolCard.getByTestId("tool-call-arguments").textContent()

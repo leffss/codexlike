@@ -74,7 +74,9 @@ export function buildGoalVerificationPrompt(
         line: `[${message.role}]\n${composeStoredMessageContent(message)}`,
       })),
     ...history.toolCalls.map((call) => {
-      const snapshot = call.snapshot ? history.snapshotForCall?.(call) : null;
+      const available = call.snapshot?.captureState !== "pending";
+      const snapshot =
+        call.snapshot && available ? history.snapshotForCall?.(call) : null;
       const result = (
         snapshot
           ? projectToolResult(
@@ -85,7 +87,7 @@ export function buildGoalVerificationPrompt(
             )
           : call.snapshot
             ? `${truncateToolOutput(call.output, call, "快照不可用；判定只能依据已保存的结果投影")}\n[快照不可用；判定只能依据已保存的结果投影。]`
-            : `${truncateToolOutput(call.output, call)}\n[${call.output.includes("详情保存失败") ? "操作已执行但详情保存失败" : "历史记录无快照；只展示当时保存的 output，省略部分无法补回"}]`
+            : `${truncateToolOutput(call.output, call)}\n[${call.resultSaveStatus === "failed" ? "操作已执行但详情保存失败" : "历史记录无快照；只展示当时保存的 output，省略部分无法补回"}]`
       ).replace(
         /。用 read_tool_result\(\{"ref":"[^"]+","offset":0\}\) 分页读取原次内容。/g,
         "；判定请求不能补读，省略内容不构成已完成的证据。"

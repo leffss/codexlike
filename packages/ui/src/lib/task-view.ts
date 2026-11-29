@@ -104,6 +104,7 @@ export interface ToolCallSegment extends SegmentBase {
   /** 截断后的执行输出 */
   output: string;
   snapshot?: ToolResultSnapshotInfo;
+  resultSaveStatus?: "saved" | "failed";
   isError: boolean;
   /** tool-call 事件已到、tool-result 未到 */
   running?: boolean;
@@ -121,6 +122,7 @@ export interface ToolCallSegment extends SegmentBase {
 export interface SubagentSegment extends SegmentBase {
   taskId?: string;
   snapshot?: ToolResultSnapshotInfo;
+  resultSaveStatus?: "saved" | "failed";
   arguments?: string;
   kind: "subagent";
   /** 子代理 id（编排器生成，进度事件匹配键；恢复新路径 = 骨架行 id） */
@@ -164,6 +166,7 @@ export interface SubagentTurn {
 /** 子代理卡内嵌套的工具调用进度（无段字段：不是消息流序列成员） */
 export interface SubagentToolCall {
   snapshot?: ToolResultSnapshotInfo;
+  resultSaveStatus?: "saved" | "failed";
   id: string;
   taskId: string;
   toolName: string;
@@ -519,6 +522,7 @@ export function initialTranscript(
         arguments: call.arguments,
         output: call.output,
         snapshot: call.snapshot,
+        resultSaveStatus: call.resultSaveStatus,
         isError: call.isError,
         running: false,
         // 恢复的记录只有单一时刻：无执行耗时（呈现层省略），at 即发生时刻
@@ -597,6 +601,8 @@ function subagentFromSnapshot(
     toolCallId: call?.id ?? record.toolCallId ?? "",
     taskId: record.taskId,
     snapshot: call?.snapshot ?? entry.parentResult?.snapshot,
+    resultSaveStatus:
+      call?.resultSaveStatus ?? entry.parentResult?.resultSaveStatus,
     arguments: call?.arguments ?? entry.parentResult?.arguments,
     task: record.task,
     // 骨架 status → 段 state 的唯一映射在 lib/subagent-status（单一来源）
@@ -622,6 +628,7 @@ function subagentFromSnapshot(
       arguments: row.arguments,
       output: row.output,
       snapshot: row.snapshot,
+      resultSaveStatus: row.resultSaveStatus,
       isError: row.isError,
       running: false,
       // 行内只有完成时刻单一时间戳（发起时刻即落库时刻）：不显示行耗时
@@ -705,6 +712,7 @@ function subagentFromToolRecord(
     toolCallId: call.id,
     taskId: call.taskId,
     snapshot: call.snapshot,
+    resultSaveStatus: call.resultSaveStatus,
     arguments: call.arguments,
     task: subagentTaskOf(call),
     state: "done",
@@ -819,6 +827,7 @@ export function applyTaskEvent(
         arguments: event.call.arguments,
         output: "",
         snapshot: event.call.snapshot,
+        resultSaveStatus: event.call.resultSaveStatus,
         isError: false,
         running: true,
         startedAt: nowEpoch(),
@@ -843,6 +852,7 @@ export function applyTaskEvent(
                 report: event.call.output,
                 taskId: event.call.taskId,
                 snapshot: event.call.snapshot,
+                resultSaveStatus: event.call.resultSaveStatus,
                 arguments: event.call.arguments,
                 ok: !event.call.isError,
               }
@@ -868,6 +878,7 @@ export function applyTaskEvent(
           arguments: event.call.arguments,
           output: event.call.output,
           snapshot: event.call.snapshot,
+          resultSaveStatus: event.call.resultSaveStatus,
           isError: event.call.isError,
           running: false,
           endedAt: nowEpoch(),
@@ -879,6 +890,7 @@ export function applyTaskEvent(
               ...item,
               output: event.call.output,
               snapshot: event.call.snapshot,
+              resultSaveStatus: event.call.resultSaveStatus,
               isError: event.call.isError,
               running: false,
               endedAt: nowEpoch(),
@@ -1304,6 +1316,7 @@ function applySubagentTool(
         arguments: call.arguments,
         output: "",
         snapshot: call.snapshot,
+        resultSaveStatus: call.resultSaveStatus,
         isError: false,
         running: true,
         startedAt: nowEpoch(),
@@ -1320,6 +1333,7 @@ function applySubagentTool(
         arguments: call.arguments,
         output: call.output,
         snapshot: call.snapshot,
+        resultSaveStatus: call.resultSaveStatus,
         isError: call.isError,
         running: false,
         endedAt: nowEpoch(),
@@ -1332,6 +1346,7 @@ function applySubagentTool(
           ...tool,
           output: call.output,
           snapshot: call.snapshot,
+          resultSaveStatus: call.resultSaveStatus,
           isError: call.isError,
           running: false,
           endedAt: nowEpoch(),

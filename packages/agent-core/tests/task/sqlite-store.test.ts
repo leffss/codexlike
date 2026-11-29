@@ -7,7 +7,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createTaskManager } from "../../src/task/manager";
-import { captureToolResult } from "../../src/tools/result-snapshot";
+import {
+  captureToolResult,
+  startToolResultCapture,
+} from "../../src/tools/result-snapshot";
 import type { GoalRecord, GoalVerificationRecord } from "../../src/goal/types";
 import type {
   SubagentMessageRecord,
@@ -73,6 +76,108 @@ afterEach(() => {
 });
 
 describe("createSqliteTaskStore（SQLite 任务持久化）", () => {
+  it("最终快照写入失败后 Compact 与重启不把待完成委派当报告", () => {
+    const path = tempDbPath();
+    let store = createSqliteTaskStore(path);
+    store.insertTask(taskRecord());
+    store.insertSubagent({
+      id: "child",
+      taskId: "task-1",
+      task: "检查",
+      status: "completed",
+      queuedAt: "2026-01-01",
+      startedAt: "2026-01-01",
+      completedAt: "2026-01-02",
+      toolCallId: "spawn-call",
+    });
+    const started = startToolResultCapture(store, {
+      id: "spawn-call",
+      taskId: "task-1",
+      toolName: "spawn_subagent",
+      arguments: '{"task":"检查"}',
+      output: "",
+      isError: false,
+      createdAt: "2026-01-01",
+    });
+    const running = createTaskManager({ persistence: store });
+    expect(
+      running.toolResultDetails("task-1", "spawn-call", 0, "arguments").text
+    ).toBe('{"task":"检查"}');
+    expect(() => running.toolResultDetails("task-1", "spawn-call")).toThrow(
+      /尚未完成/
+    );
+    const raw = new DatabaseSync(path);
+    raw.exec(
+      "CREATE TRIGGER fail_final_snapshot BEFORE UPDATE ON tool_result_snapshots BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END"
+    );
+    raw.close();
+    const completed = captureToolResult(store, started, {
+      output: "真实报告",
+      isError: false,
+    });
+    expect(completed.snapshot).toBeUndefined();
+    expect(completed.resultSaveStatus).toBe("failed");
+    store.insertToolCall(completed);
+    store.replaceHistory(
+      "task-1",
+      [],
+      {
+        id: "compact",
+        taskId: "task-1",
+        summary: "压缩",
+        messagesCompacted: 1,
+        createdAt: "2026-01-03",
+      },
+      "2026-01-03"
+    );
+    store.close();
+    store = createSqliteTaskStore(path);
+    const manager = createTaskManager({ persistence: store });
+    const parent = manager.subagents("task-1")[0]?.parentResult;
+    expect(parent?.output).toContain("详情保存失败");
+    expect(parent?.resultSaveStatus).toBe("failed");
+    expect(parent?.snapshot).toBeUndefined();
+    expect(() => manager.toolResultDetails("task-1", "spawn-call")).toThrow(
+      /未完成|不存在/
+    );
+    store.close();
+  });
+  it("旧快照的合法空输出仍可补读并在子代理恢复中保留", () => {
+    const path = tempDbPath();
+    const store = createSqliteTaskStore(path);
+    store.insertTask(taskRecord());
+    store.insertSubagent({
+      id: "old-child",
+      taskId: "task-1",
+      task: "空报告",
+      status: "completed",
+      queuedAt: "2026-01-01",
+      startedAt: "2026-01-01",
+      completedAt: "2026-01-02",
+      toolCallId: "old-call",
+    });
+    store.insertToolResultSnapshot({
+      ref: "old-ref",
+      taskId: "task-1",
+      executorId: null,
+      toolCallId: "old-call",
+      toolName: "spawn_subagent",
+      arguments: '{"task":"空报告"}',
+      output: "",
+      isError: false,
+      outputBytes: 0,
+      argumentBytes: 17,
+      completeness: "complete",
+      createdAt: "2026-01-01",
+    });
+    const manager = createTaskManager({ persistence: store });
+    expect(manager.toolResultDetails("task-1", "old-call").text).toBe("");
+    expect(manager.subagents("task-1")[0]?.parentResult).toMatchObject({
+      output: "",
+      isError: false,
+    });
+    store.close();
+  });
   it("结果详情跨重启、归档和 Compact 保留，项目实际删除时清理", () => {
     const path = tempDbPath();
     let store = createSqliteTaskStore(path);

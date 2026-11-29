@@ -49,6 +49,8 @@ describe("read_file 工具", () => {
     );
     expect(result.isError).toBe(false);
     expect(result.output).toBe("2\tb\n3\tc\n");
+    expect(result.captured?.completeness).toBe("source-limited");
+    expect(result.captured?.sourceNote).toContain("剩余文件行未采集");
   });
 
   it("超出默认行数上限被截断并带标记", async () => {

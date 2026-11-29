@@ -29,6 +29,7 @@ export type ToolCallCardData = Pick<
   | "arguments"
   | "output"
   | "snapshot"
+  | "resultSaveStatus"
   | "isError"
   | "running"
   | "startedAt"
@@ -103,8 +104,12 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
     call.running === true && call.startedAt !== undefined
   );
 
-  const saveFailed = detailSaveFailed(call.output);
-  const failure = toolFailureReason(call.output, call.snapshot);
+  const saveFailed = detailSaveFailed(call.resultSaveStatus);
+  const failure = toolFailureReason(
+    call.output,
+    call.snapshot,
+    call.resultSaveStatus
+  );
   const statusLabel = call.running
     ? "运行中"
     : call.isError

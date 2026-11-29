@@ -111,13 +111,17 @@ export function ToolDetailsBody(props: {
         <div className="text-xs text-fg-subtle">
           原次输出{props.running ? "（执行中…）" : ""}
         </div>
-        <SnapshotPage
-          key={`output-${key}`}
-          taskId={props.taskId}
-          toolCallId={props.toolCallId}
-          field="output"
-          testIdPrefix={props.testIdPrefix}
-        />
+        {props.running ? (
+          <div data-testid={`${props.testIdPrefix}-output`}>（执行中…）</div>
+        ) : (
+          <SnapshotPage
+            key={`output-${key}`}
+            taskId={props.taskId}
+            toolCallId={props.toolCallId}
+            field="output"
+            testIdPrefix={props.testIdPrefix}
+          />
+        )}
       </>
     );
   }

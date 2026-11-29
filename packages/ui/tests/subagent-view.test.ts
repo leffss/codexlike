@@ -13,6 +13,7 @@ import {
   initialTranscript,
   type MessageSegment,
 } from "../src/lib/task-view";
+import { statusText } from "../src/lib/subagent-status";
 
 /**
  * 子代理段（GLOSSARY「子代理」「消息段」）：主序列成员 + 卡内嵌套进度。
@@ -277,6 +278,47 @@ it("Compact 后无父 spawn 行仍展示报告与原次详情入口", () => {
     snapshot: { ref: "report-ref" },
     ok: false,
   });
+});
+
+it("Compact 后最终报告未落库时子代理不显示虚假完成报告或引用", () => {
+  const items = initialTranscript(
+    [],
+    [
+      snapshot({
+        record: { toolCallId: "pruned-parent" },
+        parentResult: {
+          arguments: '{"task":"检查构建"}',
+          output: "操作已执行但详情保存失败；报告内容无法补读。",
+          isError: false,
+          resultSaveStatus: "failed",
+        },
+      }),
+    ]
+  );
+  const child = items[0];
+  if (child?.kind !== "subagent") throw new Error("missing child");
+  expect(child.snapshot).toBeUndefined();
+  expect(child.report).toContain("详情保存失败");
+  expect(statusText(child)).toBe("操作已执行但详情保存失败");
+});
+
+it("正常子代理报告提及保存故障文案时仍显示完成", () => {
+  const items = initialTranscript(
+    [],
+    [
+      snapshot({
+        parentResult: {
+          arguments: '{"task":"检查文案"}',
+          output: "操作已执行但详情保存失败是示例文案",
+          isError: false,
+          resultSaveStatus: "saved",
+        },
+      }),
+    ]
+  );
+  const child = items[0];
+  if (child?.kind !== "subagent") throw new Error("missing child");
+  expect(statusText(child)).toBe("完成");
 });
 
 it("旧委派行与 Compact 后的新委派记录可同时回看", () => {

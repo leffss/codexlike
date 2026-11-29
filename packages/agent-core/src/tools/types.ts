@@ -86,6 +86,8 @@ export interface ToolResultSnapshotInfo {
   argumentBytes: number;
   completeness: "complete" | "source-limited";
   sourceNote?: string;
+  /** Running calls expose arguments before the result is saved. */
+  captureState?: "pending" | "complete";
 }
 
 /** Independent of tool-call history so Compact cannot invalidate a reference. */
@@ -143,6 +145,8 @@ export interface ToolCallRecord {
   /** 有界结果投影；旧记录为当时保存的输出。原次详情通过 snapshot 按需读取。 */
   output: string;
   snapshot?: ToolResultSnapshotInfo;
+  /** Persistence outcome, independent of the executed tool's isError. */
+  resultSaveStatus?: "saved" | "failed";
   isError: boolean;
   /**
    * 子代理思考过程全文（票 02）：仅 spawn_subagent 委派记录携带

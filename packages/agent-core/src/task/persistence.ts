@@ -443,6 +443,7 @@ interface ToolCallRow {
   arguments: string;
   output: string;
   snapshot: string | null;
+  result_save_status: string | null;
   is_error: number;
   reasoning: string | null;
   created_at: string;
@@ -470,6 +471,7 @@ interface SubagentMessageRow {
 
 interface SubagentToolCallRow {
   snapshot: string | null;
+  result_save_status: string | null;
   id: string;
   task_id: string;
   subagent_id: string;
@@ -615,6 +617,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     .all() as { name: string }[];
   if (!subToolColumns.some((c) => c.name === "snapshot"))
     db.exec("ALTER TABLE subagent_tool_calls ADD COLUMN snapshot TEXT");
+  if (!subToolColumns.some((c) => c.name === "result_save_status"))
+    db.exec(
+      "ALTER TABLE subagent_tool_calls ADD COLUMN result_save_status TEXT"
+    );
   // 旧库迁移（票 02）：tool_calls 无 reasoning 列——子代理思考随委派记录落库
   const toolCallColumns = db.prepare("PRAGMA table_info(tool_calls)").all();
   if (!toolCallColumns.some((column) => column.name === "reasoning")) {
@@ -624,6 +630,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   if (!toolCallColumns.some((column) => column.name === "snapshot")) {
     db.exec("ALTER TABLE tool_calls ADD COLUMN snapshot TEXT");
   }
+  if (!toolCallColumns.some((column) => column.name === "result_save_status"))
+    db.exec("ALTER TABLE tool_calls ADD COLUMN result_save_status TEXT");
 
   const taskColumns = db.prepare("PRAGMA table_info(tasks)").all();
   if (!taskColumns.some((column) => column.name === "auto_approve"))
@@ -734,7 +742,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM compact_records WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertToolCallStmt = db.prepare(
-    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot, result_save_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listToolCallsStmt = db.prepare(
     "SELECT * FROM tool_calls WHERE task_id = ? ORDER BY created_at, rowid"
@@ -758,7 +766,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM subagent_messages WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertSubagentToolCallStmt = db.prepare(
-    "INSERT INTO subagent_tool_calls (id, task_id, subagent_id, tool_name, arguments, output, is_error, created_at, snapshot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO subagent_tool_calls (id, task_id, subagent_id, tool_name, arguments, output, is_error, created_at, snapshot, result_save_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listSubagentToolCallsStmt = db.prepare(
     "SELECT * FROM subagent_tool_calls WHERE task_id = ? ORDER BY created_at, rowid"
@@ -1306,7 +1314,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         call.isError ? 1 : 0,
         call.reasoning || null,
         call.createdAt,
-        call.snapshot ? JSON.stringify(call.snapshot) : null
+        call.snapshot ? JSON.stringify(call.snapshot) : null,
+        call.resultSaveStatus ?? null
       );
     },
 
@@ -1326,6 +1335,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
               }
             : {}),
           isError: row.is_error === 1,
+          ...(row.result_save_status === "saved" ||
+          row.result_save_status === "failed"
+            ? { resultSaveStatus: row.result_save_status }
+            : {}),
           // 子代理思考全文（票 02）：空串归一为缺失（不产生空思考）
           ...(row.reasoning ? { reasoning: row.reasoning } : {}),
           createdAt: row.created_at,
@@ -1432,7 +1445,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         record.output,
         record.isError ? 1 : 0,
         record.createdAt,
-        record.snapshot ? JSON.stringify(record.snapshot) : null
+        record.snapshot ? JSON.stringify(record.snapshot) : null,
+        record.resultSaveStatus ?? null
       );
     },
 
@@ -1449,6 +1463,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         arguments: row.arguments,
         output: row.output,
         isError: row.is_error === 1,
+        ...(row.result_save_status === "saved" ||
+        row.result_save_status === "failed"
+          ? { resultSaveStatus: row.result_save_status }
+          : {}),
         ...(row.snapshot
           ? {
               snapshot: JSON.parse(

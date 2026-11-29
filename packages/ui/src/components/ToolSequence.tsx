@@ -57,9 +57,9 @@ export function ToolGroupView(props: {
             含失败
           </span>
         )}
-        {item.segments.some((call) => detailSaveFailed(call.output)) && (
-          <span className="text-warn-fg">详情保存失败</span>
-        )}
+        {item.segments.some((call) =>
+          detailSaveFailed(call.resultSaveStatus)
+        ) && <span className="text-warn-fg">详情保存失败</span>}
         {groupSpanMs !== null && (
           <span
             data-testid="tool-call-group-duration"
