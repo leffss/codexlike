@@ -82,11 +82,12 @@ try {
     .first()
     .waitFor();
   const stream = window.getByTestId("message-stream");
+  const planMarkerText = await stream
+    .getByTestId("plan-marker-row")
+    .textContent();
   assert(
-    (await stream.getByTestId("plan-marker-row").textContent()).includes(
-      warning
-    ),
-    "主任务计划标记显示保存故障"
+    planMarkerText.includes(warning),
+    `主任务计划标记显示保存故障：${JSON.stringify(planMarkerText)}`
   );
   assert(
     (await window.getByTestId("process-pill-plan").textContent()).includes(

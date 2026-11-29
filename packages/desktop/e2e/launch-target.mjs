@@ -39,6 +39,31 @@ function newestSrcMtime(dir, extensions) {
  * **无报错地验证旧代码**——启动前对比各 src 最新 mtime，产物更旧直接失败。
  */
 function assertDistFresh() {
+  const coreDir = join(DESKTOP_DIR, "..", "agent-core");
+  const coreSrcNewest = newestSrcMtime(join(coreDir, "src"), [".ts"]);
+  const coreArtifacts = ["dist/index.js", "dist/node.js"];
+  for (const artifact of coreArtifacts) {
+    if (statSync(join(coreDir, artifact)).mtimeMs < coreSrcNewest) {
+      throw new Error(
+        `[e2e] agent-core/${artifact} 比 src/ 旧——先跑 pnpm --filter @codexlike/agent-core run build`
+      );
+    }
+  }
+  const coreBuildNewest = Math.max(
+    ...coreArtifacts.map(
+      (artifact) => statSync(join(coreDir, artifact)).mtimeMs
+    )
+  );
+  for (const artifact of [
+    "dist/main.cjs",
+    join("..", "ui", "dist", "index.html"),
+  ]) {
+    if (statSync(join(DESKTOP_DIR, artifact)).mtimeMs < coreBuildNewest) {
+      throw new Error(
+        `[e2e] ${artifact} 比 agent-core dist 旧——先跑 pnpm build（否则会验证旧 agent-core 代码）`
+      );
+    }
+  }
   const checks = [
     {
       srcDir: join(DESKTOP_DIR, "src"),

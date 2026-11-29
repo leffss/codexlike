@@ -13,6 +13,7 @@
 - 05 已合入 `94ead4f`：全量 2354 passed / 1 skipped；子代理文件 74492→938 字节、委派报告 156078→4348 字节，分页与重启还原通过。长计划、专用面、保存失败相关 e2e 通过；06 接手完成判定及 Compact 后历史回看。
 - 06 已合入 `53b050c`（实现 `6abc859`）：全量 2361 passed / 1 skipped，相关 goal/history/restart、Compact、子代理、终端、浏览器、MCP、审批与中断 e2e 通过。真实 HTTP 判定请求同一新记录旧算法 6456→新实现 5740 字节（约 11.1%）；特制旧原始参数的 provider prompt 106408→5481 字节（约 94.85%，不是正常新记录 HTTP 收益）。详见 06 Comments。
 - 集成代码审查以 `97dafe3` 为固定点，Standards 轴无文档硬违规，指出用输出文案反推保存故障的判断性 Primitive Obsession；Spec 轴指出最终保存失败遗留的运行中空快照在 Compact 后可伪装完成，另要求明确显式 read_file limit 后的未采集范围。集中修复 `393e188`：类型化保存状态、pending/complete 快照、旧空输出兼容与来源说明；全量 2367 passed / 1 skipped，相关 e2e 复跑。process-segments 在此非交互桌面的 OS 剪贴板不可用时按仓库既有先例显式跳过剪贴板读回，其他断言继续执行。
+- 最终集成复跑 tool-result-specials 首次发现旧 bundle：原 pre-commit 先构建 desktop/UI、后续 typecheck/test 又重建 agent-core dist，根目录 Electron e2e 因而读到旧的状态投影，表现为计划行缺保存故障。按 agent-core→desktop→UI 重建后 tool-result-specials 与 process-segments 均 exit 0；pre-commit 改为最后构建 desktop/UI，并在 e2e 启动前核对 agent-core dist 与两侧 bundle 新鲜度，防止无报错验证旧代码。
 
 调查日期：2026-11-28。供 spec 与各实施票复用；以下均为本轮只读核对的现状，不是已实施方案。定位用符号名与 rg，避免依赖行号。
 
