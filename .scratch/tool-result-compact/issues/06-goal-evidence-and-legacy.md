@@ -19,6 +19,8 @@
 
 ## Comments
 
+审查后补强（`393e188`）：完成判定按类型化保存状态区分旧记录无快照和新记录详情保存失败；显式 read_file limit 后有剩余文件时标注未采集行不能从本次快照恢复。全量 2367 passed / 1 skipped；tool-result-specials、subagents、subagent-work-plan、subagent-recovery、commands、compact、goal-evidence、process-segments、terminal-restart e2e 已复跑。当前非交互桌面的 OS 剪贴板探针写入后读回空串，process-segments 按 terminal-sessions 既有先例显式跳过该环境的 OS 读回断言；剪贴板可用时仍严格校验复制原文。
+
 完成：实现 `6abc859`、真实 HTTP 判定请求 e2e `53b050c` 已合入。正常提交 hooks 通过：agent-core 810、desktop 694（另 1 跳过）、UI 857；build/typecheck/lint/ADR/e2e 定位器检查通过。goal、goal-continuation、goal-controls、goal-restart、compact、subagents、subagent-work-plan、subagent-legacy-record、terminal、terminal-restart、process-segments、browser（截图）、mcp、tool-result-specials、approvals、interrupt、acceptance、changes 及 goal-evidence e2e 均直接运行通过。interrupt 旧文本定位器多命中已修正并复跑；goal-controls 在重建新鲜 UI dist 后通过。真实 SQLite 的 replaceHistory→重启测试验证父 spawn 行被 Compact 裁掉后仍能按稳定引用取报告，UI 恢复测试验证新旧混合记录；目前未增加一条把这两步连在一起的 Electron e2e。
 
 请求体口径：`packages/desktop/e2e/goal-evidence.mjs` 的真实 Electron→HTTP stub 使用 91000 字符写入参数、140020 字节命令输出；同一新落库记录按旧判定算法重建为 3211 字符/6456 UTF-8 字节，新 HTTP 判定请求为 2853 字符/5740 字节，约减少 11.1%，字符/4 粗估约 803→714 tokens。新请求无 tools、无写入全文，直接保留 ERROR 与退出码 7，默认补读 0。`packages/agent-core/tests/task/goal.test.ts` 另用特制旧记录原始参数夹具测 provider prompt 序列化 106408→5481 字节（约减少 94.85%）；它不是正常新记录的 HTTP 收益。主动补读同一快照为 11 页，序列化响应合计 74174 字节，每页不超过 8 KiB，完整还原；只有主动读取才产生这部分成本。前置票各自记录默认工具回填超过 75% 的收益。

@@ -18,6 +18,8 @@
 
 ## Comments
 
+审查后补强（`393e188`）：运行中快照标 pending，最终保存成功才标 complete；最终 UPSERT 失败后保留参数详情但不能把空占位快照当子代理报告或补读引用。真实 SQLite UPDATE 故障→Compact→重启和旧版合法空报告回归测试覆盖；主/子工具保存故障改用类型化 `resultSaveStatus`，正常输出即使包含相同中文故障文案也不误报。
+
 完成：`94ead4f` 已合入集成分支。实现者全量测试 2354 passed / 1 skipped；新增执行者隔离测试单独通过，typecheck/lint 通过。增强的 work-plan、subagents、subagent-recovery、subagent-interrupted、subagent-work-plan、subagent-legacy-record、process-segments、terminal 和 tool-result-specials e2e 通过。真实子代理 74492 字节文件结果回填 938 字节，原次分页含行号完整还原；156078 字节委派报告回填 4348 字节，重启后仍能分页读取。SQLite 真实写入故障下，通用卡、收起组、计划、终端聚合和委派均显示详情保存失败，同时保持原操作 isError 语义。
 
 02 衔接（`c165e5f`，已含 03/04）：`projectToolResult(output, info?, budget?, {toolName, arguments, isError?})`，captureToolResult 已统一传上下文；子代理传自己的 executorId 即可。read_file 行数/扫描、grep 匹配上限提供 source-limited/sourceNote，glob 保存实际扫描全部路径，browser_read 保存完整当次正文。参数预览新增 `_preview.contentCharacters` / `_preview.patchChangedLines`，身份与目标有界，中文失败证据和较低预算分隔符开销已修正。05 可正式开始。
