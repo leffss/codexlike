@@ -1,6 +1,6 @@
 # 05：子代理工具与委派报告统一精简
 
-**Status:** ready-for-agent
+**Status:** done
 
 **What to build:** 子代理调用各种工具时具备与主任务相同的精简、详情回看与按需补读能力；主任务接收最终委派报告时也有界且可追溯，子代理完整过程仍收纳在右栏。
 
@@ -8,15 +8,17 @@
 
 **Context:** 开工先读 ../spec.md 和 ../notes.md，检查各前置票 Comments。沿用 ADR 0020/0021/0023/0032 的子代理独立上下文、记录和右栏归属；共用主任务结果策略但接入子代理独立执行循环。
 
-- [ ] 子代理的文件、搜索、写入、命令、浏览器、终端、MCP 与计划结果全部通过共用策略，不另留无界回填分支。
-- [ ] 实际子代理下一次模型请求结果符合 8 KiB 预算；子代理可以分页读取自身原次结果且不会读取其他执行者/任务的私有快照。
-- [ ] 主任务 spawn_subagent 延迟回填的最终报告有界，长报告由主任务自己的调用快照补读；不自动注入子代理过程、思考或所有工具详情。
-- [ ] 右栏子代理工具默认单行、可见失败原因、手动开合记忆和分页详情可用，计划/委派说明的既有专用显示不重复成卡。
-- [ ] 并行子代理及跨生成轮重复 provider ID 不串快照；重启后仍能打开正确子代理的原次详情。
-- [ ] 子代理失败、中断、排队或落库故障不伪造结果完成状态，不通过重跑工具弥补保存失败。
-- [ ] 真实主/子模型请求、持久化和受影响的 subagent/recovery/work-plan e2e 验证通过。
+- [x] 子代理的文件、搜索、写入、命令、浏览器、终端、MCP 与计划结果全部通过共用策略，不另留无界回填分支。
+- [x] 实际子代理下一次模型请求结果符合 8 KiB 预算；子代理可以分页读取自身原次结果且不会读取其他执行者/任务的私有快照。
+- [x] 主任务 spawn_subagent 延迟回填的最终报告有界，长报告由主任务自己的调用快照补读；不自动注入子代理过程、思考或所有工具详情。
+- [x] 右栏子代理工具默认单行、可见失败原因、手动开合记忆和分页详情可用，计划/委派说明的既有专用显示不重复成卡。
+- [x] 并行子代理及跨生成轮重复 provider ID 不串快照；重启后仍能打开正确子代理的原次详情。
+- [x] 子代理失败、中断、排队或落库故障不伪造结果完成状态，不通过重跑工具弥补保存失败。
+- [x] 真实主/子模型请求、持久化和受影响的 subagent/recovery/work-plan e2e 验证通过。
 
 ## Comments
+
+完成：`94ead4f` 已合入集成分支。实现者全量测试 2354 passed / 1 skipped；新增执行者隔离测试单独通过，typecheck/lint 通过。增强的 work-plan、subagents、subagent-recovery、subagent-interrupted、subagent-work-plan、subagent-legacy-record、process-segments、terminal 和 tool-result-specials e2e 通过。真实子代理 74492 字节文件结果回填 938 字节，原次分页含行号完整还原；156078 字节委派报告回填 4348 字节，重启后仍能分页读取。SQLite 真实写入故障下，通用卡、收起组、计划、终端聚合和委派均显示详情保存失败，同时保持原操作 isError 语义。
 
 02 衔接（`c165e5f`，已含 03/04）：`projectToolResult(output, info?, budget?, {toolName, arguments, isError?})`，captureToolResult 已统一传上下文；子代理传自己的 executorId 即可。read_file 行数/扫描、grep 匹配上限提供 source-limited/sourceNote，glob 保存实际扫描全部路径，browser_read 保存完整当次正文。参数预览新增 `_preview.contentCharacters` / `_preview.patchChangedLines`，身份与目标有界，中文失败证据和较低预算分隔符开销已修正。05 可正式开始。
 

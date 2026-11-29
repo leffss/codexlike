@@ -19,6 +19,8 @@
 
 ## Comments
 
+05 衔接（`94ead4f`）：子代理输出与延迟委派报告都走 `projectToolResult`，保留 isError、真实错误/退出码、sourceNote；长计划参数投影为 `_preview.plan` 的状态/current/next，精确 steps 仅在快照参数。判定器不得把非数组 steps 误当完整计划。专用原次详情入口 `original-tool-details-toggle`，仍沿计划/报告原归属。`subagents.tool_call_id` 与 `subagent_tool_calls.snapshot` 是可选迁移字段；旧委派匹配按 task 文本回退。生命周期特别验证 Compact 裁掉父 spawn 工具行后的有效引用与历史呈现：稳定 parent toolCallId 保留，但 UI 的父报告/快照元数据目前仍由 spawn 行派生，06 需处理或明确证明有效详情仍可访问。
+
 共用投影兼容注意：当前 `projectToolResult` 在 info 缺失时把长结果省略解释为「操作已执行但详情保存失败」，这是 capture 保存故障分支的语义。完成判定用于旧记录无快照时不能因此伪造保存故障，也不能制造可打开引用；请把历史无快照、来源未采集、投影省略/保存失败区别表达。判定器无 tools，仍须直接给有界关键证据和不足说明，不能依赖 read_tool_result 指令补齐。
 
 03 衔接（`8fb160e`）：`TerminalReadResult` 新增可选 exitCode / signal，退出码未知会明确打印「未知」，不能据 exited 状态推断成功。完成判定可依赖退出状态、实际退出码证据及 source-limited/sourceNote；终端原次详情独立于 64 KiB 终态快照，已验证 >64 KiB 持久恢复。
