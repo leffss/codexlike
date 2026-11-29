@@ -20,4 +20,4 @@ status: accepted
 
 拒绝保留折叠区只精简摘要文案：摘要行的价值不在工时数字而在收纳，而收纳的代价是每次回看都要先展开一层。拒绝彻底移除分段折叠、全部平铺不收起：工具多的轮次会把最终正文挤出可视区，收起态的一行摘要（思考摘要/参数摘要/计数）本身就是可读的过程索引。拒绝为「失败轮展开过程」保留特例：特例需要轮级开合状态，与逐段记忆模型冲突，且失败信息已由常驻的错误段与部分正文承载。
 
-影响面：turn-view 纯函数、MessageStream、ToolCallCard、GLOSSARY「已工作折叠区」词条移除；e2e worked-history 场景改写为 process-segments（运行卡默认展开/完成自动收起为新增断言），其余 e2e 场景删除折叠区展开前置步骤。
+影响面：turn-view 纯函数、MessageStream、ToolCallCard、GLOSSARY「已工作折叠区」词条移除；e2e worked-history 场景改写为 process-segments（原运行卡展开断言由 ADR 0036 的默认单行收起断言取代），其余 e2e 场景删除折叠区展开前置步骤。

@@ -1,8 +1,8 @@
 # 工具内容精简与工具结果快照
 
-Status: ready-for-agent
+Status: done
 
-用户于 2026-11-28 确认本方案、验收方向及六票拆分与依赖。实施票已发布于 issues/，均为 ready-for-agent；本文件不是功能已实现的声明。
+用户于 2026-11-28 确认本方案、验收方向及六票拆分与依赖。六张实施票均已完成并记录验收证据，实施见集成分支 `codex/tool-result-compact`。
 
 实施起点为 `97dafe350c193ba6b106ccac985cbca4172251b0`，集成分支为 `codex/tool-result-compact`；实际进展、检查结果及下游衔接记录见各票 Comments 与 notes.md。
 
@@ -99,4 +99,4 @@ Status: ready-for-agent
 
 ## Further Notes
 
-术语与已确认范围见根术语表的“工具结果快照”。定位和测试先例集中于 notes.md；票面仅引用探索笔记，不复制会漂移的行号。当前可开始 01；其余票在阻塞票完成后进入可执行前沿。
+术语与已确认范围见根术语表的“工具结果快照”。定位和测试先例集中于 notes.md；各票的实际验收与口径见 issues/ 下的 Comments。集成分支完成后按 code-review 技能做标准与规格两轴审查。

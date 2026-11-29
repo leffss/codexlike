@@ -10,4 +10,4 @@ status: accepted
 
 本决定仅调整 ADR 0015 中通用工具“运行中默认展开”的规则：通用工具运行中也默认单行摘要，手动开合优先，失败行显示短原因。其余过程段时序与分组，以及 ADR 0020/0033/0034 的子代理、终端、计划信息归属保持原约定。
 
-实施规格见 [.scratch/tool-result-compact/spec.md](../../.scratch/tool-result-compact/spec.md)，六张实施票的依赖与入口见 [探索笔记](../../.scratch/tool-result-compact/notes.md#已发布实施票)。决策与拆分已确认；实施在 `codex/tool-result-compact` 集成分支按阻塞关系推进，完成情况与验收证据随各票记录。
+实施规格见 [.scratch/tool-result-compact/spec.md](../../.scratch/tool-result-compact/spec.md)，六张实施票的依赖与入口见 [探索笔记](../../.scratch/tool-result-compact/notes.md#已发布实施票)。实施已在 `codex/tool-result-compact` 集成分支完成；各票 Comments 记录实际验证、请求体口径与已知测试覆盖边界。完成判定仍无工具，只注入有界的参数与结果证据；旧记录无快照时仅呈现当时保存的内容。
