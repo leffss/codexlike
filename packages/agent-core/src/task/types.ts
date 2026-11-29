@@ -271,6 +271,11 @@ export interface SubagentSnapshot {
   messages: SubagentMessageRecord[];
   /** 工具调用清单（完成即写，按写入序） */
   toolCalls: SubagentToolCallRecord[];
+  /** Parent report projection survives Compact pruning the spawn tool row. */
+  parentResult?: Pick<
+    import("../tools/types").ToolCallRecord,
+    "arguments" | "output" | "isError" | "snapshot"
+  >;
 }
 
 /** /compact 的返回：压缩结果概要（IPC 转发渲染层展示用） */

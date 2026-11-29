@@ -130,7 +130,12 @@ async function main() {
     await window.getByTestId("composer-stop").click();
     // 工具结果回流：卡片展开可见「已被用户中断」（子进程树被杀，不会等满 30 秒）
     await card.getByTestId("tool-call-toggle").click();
-    await card.getByText("已被用户中断").waitFor({ timeout: 15_000 });
+    const interruptedOutput = card.getByTestId("tool-call-output");
+    await interruptedOutput.waitFor({ timeout: 15_000 });
+    assert(
+      (await interruptedOutput.textContent())?.includes("已被用户中断"),
+      "工具输出未标记用户中断"
+    );
     const stoppedIn = Date.now() - stopAt;
     assert(stoppedIn < 15_000, `中断未即时生效（耗时 ${stoppedIn}ms）`);
     // 本轮终止：中断标记出现（assistant-aborted）
@@ -168,7 +173,12 @@ async function main() {
     assert(restoredCards >= 1, "重启后工具卡片未恢复");
     const restoredCard = window.getByTestId("tool-call-card").first();
     await restoredCard.getByTestId("tool-call-toggle").click();
-    await restoredCard.getByText("已被用户中断").waitFor({ timeout: 10_000 });
+    const restoredOutput = restoredCard.getByTestId("tool-call-output");
+    await restoredOutput.waitFor({ timeout: 10_000 });
+    assert(
+      (await restoredOutput.textContent())?.includes("已被用户中断"),
+      "恢复后的工具输出未标记用户中断"
+    );
     console.log("[e2e] 重启恢复：中断标记与工具卡片（含中断结果）完整还原");
 
     await closeApp(app);

@@ -464,6 +464,138 @@ function setup(verdictText: string, failWith?: Error) {
 }
 
 describe("TaskManager.verifyGoal（完成判定）", () => {
+  it("长工具参数和结果只给有界直接证据，并区分可用快照、来源不足和旧记录", async () => {
+    const { persistence, model, manager } = setup(
+      JSON.stringify(PASSED_VERDICT)
+    );
+    const task = manager.create({ workspacePath: "C:/work/demo" });
+    manager.setGoal(task.id, "检查所有命令的失败原因");
+    const longInput = "secret-write-content-".repeat(5000);
+    const longOutput = `ERROR: tests failed\n退出码：7\n${"noise ".repeat(12000)}`;
+    const info = {
+      ref: "snapshot-goal-1",
+      outputBytes: Buffer.byteLength(longOutput),
+      argumentBytes: Buffer.byteLength(longInput),
+      completeness: "source-limited" as const,
+      sourceNote: "终端早期输出已被环形缓冲覆盖",
+    };
+    persistence.insertToolResultSnapshot({
+      ...info,
+      taskId: task.id,
+      executorId: null,
+      toolCallId: "long-call",
+      toolName: "run_terminal_command",
+      arguments: JSON.stringify({ command: longInput }),
+      output: longOutput,
+      isError: true,
+      createdAt: "2026-11-25T08:00:03.000Z",
+    });
+    persistence.insertToolCall({
+      id: "long-call",
+      taskId: task.id,
+      toolName: "run_terminal_command",
+      arguments: JSON.stringify({ command: longInput }),
+      output: "已精简",
+      isError: true,
+      snapshot: info,
+      createdAt: "2026-11-25T08:00:03.000Z",
+    });
+    persistence.insertToolCall({
+      id: "legacy-call",
+      taskId: task.id,
+      toolName: "read_file",
+      arguments: '{"path":"old.txt"}',
+      output: "旧结果…（已截断）",
+      isError: false,
+      createdAt: "2026-11-25T08:00:04.000Z",
+    });
+    await manager.verifyGoal(task.id, { profile });
+    const call = model.doGenerateCalls[0]!;
+    const input = textOf(call.prompt[1]!.content);
+    expect(call.tools).toBeUndefined();
+    expect(input).toContain("ERROR: tests failed");
+    expect(input).toContain("退出码：7");
+    expect(input).toContain("来源未完整采集");
+    expect(input).toContain("终端早期输出已被环形缓冲覆盖");
+    expect(input).toContain("历史记录无快照");
+    expect(input).toContain("旧结果…（已截断）");
+    expect(input).not.toContain("secret-write-content-".repeat(50));
+    expect(input).not.toContain("read_tool_result");
+    expect(Buffer.byteLength(input)).toBeLessThan(6000);
+    expect(Buffer.byteLength(JSON.stringify(call.prompt))).toBeLessThan(
+      Buffer.byteLength(
+        JSON.stringify({
+          arguments: JSON.stringify({ command: longInput }),
+          output: "已精简",
+        })
+      ) / 4
+    );
+    const oldInput = [
+      "【目标】",
+      "检查所有命令的失败原因",
+      "",
+      "【完整消息历史】（自任务开始，按时间顺序）",
+      `[tool] run_terminal_command（执行失败）\n参数：${JSON.stringify({ command: longInput })}\n结果：已精简`,
+      '[tool] read_file\n参数：{"path":"old.txt"}\n结果：旧结果…（已截断）',
+    ].join("\n\n");
+    const oldPrompt = [
+      call.prompt[0],
+      { ...call.prompt[1], content: [{ type: "text", text: oldInput }] },
+    ];
+    expect(
+      Buffer.byteLength(JSON.stringify(call.prompt)) /
+        Buffer.byteLength(JSON.stringify(oldPrompt))
+    ).toBeLessThan(0.25);
+    let offset: number | null = 0;
+    let recovered = "";
+    let pages = 0;
+    let pageBytes = 0;
+    while (offset !== null) {
+      const page = manager.toolResultDetails(task.id, "long-call", offset);
+      pages += 1;
+      pageBytes += Buffer.byteLength(JSON.stringify(page));
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(8192);
+      recovered += page.text;
+      offset = page.nextOffset;
+    }
+    expect(recovered).toBe(longOutput);
+    expect(pages).toBeGreaterThan(1);
+    expect(pageBytes).toBeGreaterThan(Buffer.byteLength(longOutput));
+  });
+
+  it("无快照的保存故障和旧长输出尾部失败证据都不被当作完整成功", async () => {
+    const { persistence, model, manager } = setup(
+      JSON.stringify(PASSED_VERDICT)
+    );
+    const task = manager.create({ workspacePath: "C:/work/demo" });
+    manager.setGoal(task.id, "确认历史检查结果");
+    persistence.insertToolCall({
+      id: "save-failed",
+      taskId: task.id,
+      toolName: "write_file",
+      arguments: '{"path":"a.txt"}',
+      output: "写入已执行\n[操作已执行但详情保存失败；不会自动重新执行。]",
+      isError: false,
+      createdAt: "2026-11-25T08:00:03.000Z",
+    });
+    persistence.insertToolCall({
+      id: "old-long",
+      taskId: task.id,
+      toolName: "run_terminal_command",
+      arguments: '{"command":"npm test"}',
+      output: `${"ordinary output\n".repeat(1000)}ERROR: assertion failed\n退出码：9`,
+      isError: true,
+      createdAt: "2026-11-25T08:00:04.000Z",
+    });
+    await manager.verifyGoal(task.id, { profile });
+    const input = textOf(model.doGenerateCalls[0]!.prompt[1]!.content);
+    expect(input).toContain("操作已执行但详情保存失败");
+    expect(input).toContain("ERROR: assertion failed");
+    expect(input).toContain("退出码：9");
+    expect(input).toContain("历史记录无快照");
+    expect(input).not.toContain("read_tool_result");
+  });
+
   it("判定请求：任务当前模型、不带工具、system 首部带 [goal-verification] 标记，输入含目标文本与完整消息历史", async () => {
     const { persistence, model, modelRequests, manager } = setup(
       JSON.stringify(PASSED_VERDICT)

@@ -596,8 +596,8 @@ function subagentFromSnapshot(
     at: parseIso(record.queuedAt),
     toolCallId: call?.id ?? record.toolCallId ?? "",
     taskId: record.taskId,
-    snapshot: call?.snapshot,
-    arguments: call?.arguments,
+    snapshot: call?.snapshot ?? entry.parentResult?.snapshot,
+    arguments: call?.arguments ?? entry.parentResult?.arguments,
     task: record.task,
     // 骨架 status → 段 state 的唯一映射在 lib/subagent-status（单一来源）
     state: subagentSegmentState(record.status),
@@ -608,8 +608,13 @@ function subagentFromSnapshot(
       ...(row.reasoning ? { reasoning: row.reasoning } : {}),
       content: row.content,
     })),
-    report: call?.output ?? null,
-    ok: call !== null ? !call.isError : false,
+    report: call?.output ?? entry.parentResult?.output ?? null,
+    ok:
+      call !== null
+        ? !call.isError
+        : entry.parentResult
+          ? !entry.parentResult.isError
+          : false,
     tools: entry.toolCalls.map((row) => ({
       id: row.id,
       taskId: row.taskId,

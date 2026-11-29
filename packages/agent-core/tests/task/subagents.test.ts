@@ -19,6 +19,83 @@ import type { AgentResourceSnapshot } from "../../src/context/resource-types";
 import type { ToolDefinition } from "../../src/tools/types";
 import { fakeResourceSnapshot } from "./resource-fixture";
 
+it("Compact 裁掉父委派工具行后，重启仍给子代理报告的有界投影和有效详情", () => {
+  const directory = mkdtempSync(join(tmpdir(), "compact-subagent-report-"));
+  const dbPath = join(directory, "tasks.db");
+  const store = createSqliteTaskStore(dbPath);
+  const taskId = "task-1";
+  const output = `失败原因：构建退出码 7\n${"报告证据📋".repeat(10000)}`;
+  const info = {
+    ref: "compact-report",
+    outputBytes: Buffer.byteLength(output),
+    argumentBytes: 16,
+    completeness: "complete" as const,
+  };
+  try {
+    store.insertTask(taskRecord(directory));
+    store.insertSubagent({
+      id: "child-1",
+      taskId,
+      toolCallId: "parent-call",
+      task: "检查构建",
+      status: "failed",
+      queuedAt: "2026-11-11T08:00:01.000Z",
+      startedAt: "2026-11-11T08:00:02.000Z",
+      completedAt: "2026-11-11T08:00:04.000Z",
+    });
+    store.insertToolResultSnapshot({
+      ...info,
+      taskId,
+      executorId: null,
+      toolCallId: "parent-call",
+      toolName: "spawn_subagent",
+      arguments: '{"task":"检查构建"}',
+      output,
+      isError: true,
+      createdAt: "2026-11-11T08:00:04.000Z",
+    });
+    store.insertToolCall({
+      id: "parent-call",
+      taskId,
+      toolName: "spawn_subagent",
+      arguments: '{"task":"检查构建"}',
+      output: "失败原因：构建退出码 7",
+      isError: true,
+      snapshot: info,
+      createdAt: "2026-11-11T08:00:04.000Z",
+    });
+    store.replaceHistory(
+      taskId,
+      [],
+      {
+        id: "compact-1",
+        taskId,
+        summary: "早期轮次已压缩",
+        messagesCompacted: 1,
+        createdAt: "2026-11-11T08:00:05.000Z",
+      },
+      "2026-11-11T08:00:05.000Z"
+    );
+    expect(store.listToolCalls(taskId)).toEqual([]);
+  } finally {
+    store.close();
+  }
+  const reopened = createSqliteTaskStore(dbPath);
+  try {
+    const manager = createTaskManager({ persistence: reopened });
+    const child = manager.subagents(taskId)[0]!;
+    expect(child.record.toolCallId).toBe("parent-call");
+    expect(child.parentResult?.snapshot?.ref).toBe(info.ref);
+    expect(child.parentResult?.output).toContain("失败原因：构建退出码 7");
+    expect(Buffer.byteLength(child.parentResult!.output)).toBeLessThan(8193);
+    expect(manager.toolResultDetails(taskId, "parent-call").text).toContain(
+      "失败原因：构建退出码 7"
+    );
+  } finally {
+    reopened.close();
+  }
+});
+
 const profile: ProviderProfile = {
   id: "main-profile",
   name: "GLM",

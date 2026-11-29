@@ -49,6 +49,8 @@ import type { TaskPersistence } from "./persistence";
 import {
   readToolResultPage,
   previewDelegation,
+  previewToolArguments,
+  projectToolResult,
 } from "../tools/result-snapshot";
 import type { ToolResultPage } from "../tools/types";
 import type { TaskSearchResult } from "./search";
@@ -710,13 +712,41 @@ export function createTaskManager(
       // 消息/工具行按写入序落进各自委派（双归属列 task_id + subagent_id）
       const messages = persistence.listSubagentMessages(taskId);
       const toolCalls = persistence.listSubagentToolCalls(taskId);
-      return records.map((record) => ({
-        record: record.toolCallId
-          ? { ...record, task: previewDelegation(record.task) }
-          : record,
-        messages: messages.filter((row) => row.subagentId === record.id),
-        toolCalls: toolCalls.filter((row) => row.subagentId === record.id),
-      }));
+      return records.map((record) => {
+        const parent = record.toolCallId
+          ? persistence.toolResultSnapshotForCall(taskId, record.toolCallId)
+          : null;
+        return {
+          record: record.toolCallId
+            ? { ...record, task: previewDelegation(record.task) }
+            : record,
+          messages: messages.filter((row) => row.subagentId === record.id),
+          toolCalls: toolCalls.filter((row) => row.subagentId === record.id),
+          ...(parent
+            ? {
+                parentResult: {
+                  arguments: previewToolArguments(parent.arguments),
+                  output: projectToolResult(
+                    parent.output,
+                    parent,
+                    undefined,
+                    parent
+                  ),
+                  isError: parent.isError,
+                  snapshot: {
+                    ref: parent.ref,
+                    outputBytes: parent.outputBytes,
+                    argumentBytes: parent.argumentBytes,
+                    completeness: parent.completeness,
+                    ...(parent.sourceNote
+                      ? { sourceNote: parent.sourceNote }
+                      : {}),
+                  },
+                },
+              }
+            : {}),
+        };
+      });
     },
 
     terminalSessions(taskId) {
@@ -959,6 +989,8 @@ export function createTaskManager(
     const { system, prompt } = buildGoalVerificationPrompt(goal, {
       messages: persistence.listMessages(taskId),
       toolCalls: persistence.listToolCalls(taskId),
+      snapshotForCall: (call) =>
+        persistence.toolResultSnapshot(taskId, call.snapshot!.ref),
     });
     // 模型请求重试次数逐次读取（GLOSSARY「执行设置」：与 compact 辅助调用同口径）
     const modelMaxRetries =

@@ -231,6 +231,7 @@ function snapshot(overrides: {
   record?: Partial<SubagentSnapshot["record"]>;
   messages?: SubagentMessageRecord[];
   toolCalls?: SubagentToolCallRecord[];
+  parentResult?: SubagentSnapshot["parentResult"];
 }): SubagentSnapshot {
   return {
     record: {
@@ -245,8 +246,84 @@ function snapshot(overrides: {
     },
     messages: overrides.messages ?? [],
     toolCalls: overrides.toolCalls ?? [],
+    ...(overrides.parentResult ? { parentResult: overrides.parentResult } : {}),
   };
 }
+
+it("Compact 后无父 spawn 行仍展示报告与原次详情入口", () => {
+  const items = initialTranscript(
+    [],
+    [
+      snapshot({
+        record: { toolCallId: "pruned-parent" },
+        parentResult: {
+          arguments: '{"task":"检查构建"}',
+          output: "失败原因：构建退出码 7",
+          isError: true,
+          snapshot: {
+            ref: "report-ref",
+            outputBytes: 90000,
+            argumentBytes: 23,
+            completeness: "complete",
+          },
+        },
+      }),
+    ]
+  );
+  expect(items[0]).toMatchObject({
+    kind: "subagent",
+    toolCallId: "pruned-parent",
+    report: "失败原因：构建退出码 7",
+    snapshot: { ref: "report-ref" },
+    ok: false,
+  });
+});
+
+it("旧委派行与 Compact 后的新委派记录可同时回看", () => {
+  const oldCall = toolCall({
+    id: "legacy-parent",
+    toolName: "spawn_subagent",
+    arguments: '{"task":"旧委派"}',
+    output: "旧报告…（已截断）",
+  });
+  const items = initialTranscript(
+    [{ kind: "tool-call", call: oldCall }],
+    [
+      snapshot({
+        record: {
+          id: "new-child",
+          toolCallId: "pruned-parent",
+          task: "新委派",
+        },
+        parentResult: {
+          arguments: '{"task":"新委派"}',
+          output: "新报告",
+          isError: false,
+          snapshot: {
+            ref: "new-ref",
+            outputBytes: 10000,
+            argumentBytes: 20,
+            completeness: "complete",
+          },
+        },
+      }),
+    ]
+  ).filter((item) => item.kind === "subagent");
+  expect(items).toHaveLength(2);
+  expect(items).toContainEqual(
+    expect.objectContaining({
+      toolCallId: "legacy-parent",
+      report: "旧报告…（已截断）",
+    })
+  );
+  expect(items).toContainEqual(
+    expect.objectContaining({
+      toolCallId: "pruned-parent",
+      report: "新报告",
+      snapshot: expect.objectContaining({ ref: "new-ref" }),
+    })
+  );
+});
 
 describe("task-view 恢复新路径（并行 subagents 快照，ADR 0021）", () => {
   it("快照命中 spawn 行：骨架 + 逐轮正文与思考 + 工具清单 + 起止时间完整重建", () => {

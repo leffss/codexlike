@@ -7,6 +7,12 @@ import {
 
 import { composeStoredMessageContent } from "../context/stored-message";
 import type { ToolCallRecord } from "../tools/types";
+import type { ToolResultSnapshot } from "../tools/types";
+import {
+  clipToolText,
+  previewToolArguments,
+  projectToolResult,
+} from "../tools/result-snapshot";
 import { describeModelError, isAbortLike } from "../task/errors";
 import type { StoredMessage } from "../task/types";
 import {
@@ -29,8 +35,9 @@ import {
  */
 export const GOAL_VERIFICATION_MARKER = "[goal-verification]";
 
-/** 单条工具结果送入判定的长度上限（字符）：证据够用即可，不为超长输出付 token */
-export const GOAL_TOOL_OUTPUT_MAX_CHARS = 4000;
+/** 单条工具结果送入判定的 UTF-8 字节上限；保留空间给来源和省略提示。 */
+export const GOAL_TOOL_OUTPUT_MAX_BYTES = 4000;
+const GOAL_EVIDENCE_BUDGET = GOAL_TOOL_OUTPUT_MAX_BYTES - 256;
 
 /** 判定指令：引导「对话型非任务目标直接 pass」「证据不足不通过」 */
 export const GOAL_VERIFICATION_SYSTEM_PROMPT = [
@@ -51,7 +58,11 @@ export const GOAL_VERIFICATION_SYSTEM_PROMPT = [
 /** 完成判定的输入：目标文本 + 任务开始以来的全部消息与工具调用记录 */
 export function buildGoalVerificationPrompt(
   goal: Pick<GoalRecord, "text">,
-  history: { messages: StoredMessage[]; toolCalls: ToolCallRecord[] }
+  history: {
+    messages: StoredMessage[];
+    toolCalls: ToolCallRecord[];
+    snapshotForCall?: (call: ToolCallRecord) => ToolResultSnapshot | null;
+  }
 ): { system: string; prompt: ModelMessage[] } {
   // 按发生时刻合并消息与工具调用（同刻消息在前）：与任务时间线同序
   const timeline: { at: string; line: string }[] = [
@@ -62,14 +73,32 @@ export function buildGoalVerificationPrompt(
         at: message.createdAt,
         line: `[${message.role}]\n${composeStoredMessageContent(message)}`,
       })),
-    ...history.toolCalls.map((call) => ({
-      at: call.createdAt,
-      line: [
-        `[tool] ${call.toolName}${call.isError ? "（执行失败）" : ""}`,
-        `参数：${call.arguments}`,
-        `结果：${truncateToolOutput(call.output)}`,
-      ].join("\n"),
-    })),
+    ...history.toolCalls.map((call) => {
+      const snapshot = call.snapshot ? history.snapshotForCall?.(call) : null;
+      const result = (
+        snapshot
+          ? projectToolResult(
+              snapshot.output,
+              call.snapshot,
+              GOAL_EVIDENCE_BUDGET,
+              { ...call, isError: snapshot.isError }
+            )
+          : call.snapshot
+            ? `${truncateToolOutput(call.output, call, "快照不可用；判定只能依据已保存的结果投影")}\n[快照不可用；判定只能依据已保存的结果投影。]`
+            : `${truncateToolOutput(call.output, call)}\n[${call.output.includes("详情保存失败") ? "操作已执行但详情保存失败" : "历史记录无快照；只展示当时保存的 output，省略部分无法补回"}]`
+      ).replace(
+        /。用 read_tool_result\(\{"ref":"[^"]+","offset":0\}\) 分页读取原次内容。/g,
+        "；判定请求不能补读，省略内容不构成已完成的证据。"
+      );
+      return {
+        at: call.createdAt,
+        line: [
+          `[tool] ${call.toolName}${call.isError ? "（执行失败）" : ""}`,
+          `参数：${previewToolArguments(call.arguments)}`,
+          `结果：${clipToolText(result, GOAL_TOOL_OUTPUT_MAX_BYTES)}`,
+        ].join("\n"),
+      };
+    }),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
   return {
     system: GOAL_VERIFICATION_SYSTEM_PROMPT,
@@ -88,9 +117,22 @@ export function buildGoalVerificationPrompt(
   };
 }
 
-function truncateToolOutput(output: string): string {
-  if (output.length <= GOAL_TOOL_OUTPUT_MAX_CHARS) return output;
-  return `${output.slice(0, GOAL_TOOL_OUTPUT_MAX_CHARS)}…（已截断，共 ${output.length} 字符）`;
+function truncateToolOutput(
+  output: string,
+  call?: ToolCallRecord,
+  missingNote = "历史记录无快照；旧 output 的省略部分无法补回"
+): string {
+  if (new TextEncoder().encode(output).length <= GOAL_EVIDENCE_BUDGET)
+    return output;
+  return projectToolResult(
+    output,
+    undefined,
+    GOAL_EVIDENCE_BUDGET,
+    call
+  ).replace(
+    "[投影已省略；操作已执行但详情保存失败，省略内容无法补读。]",
+    `[投影已省略；${missingNote}。]`
+  );
 }
 
 /** 把已解析的值收窄为判定结论；passed 不是布尔即为无效结论 */
