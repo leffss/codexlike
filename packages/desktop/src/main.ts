@@ -105,6 +105,7 @@ import { createMcpStore } from "./mcp/mcp-store";
 import { createMcpService } from "./mcp/mcp-service";
 import { registerMcpHandlers } from "./mcp/mcp-ipc";
 import { createCredentialStorage } from "./storage/credential-storage";
+import { registerVoiceHandlers } from "./voice/voice-ipc";
 
 /**
  * 把 Electron safeStorage（async API，Electron 45 起同步版已弃用）
@@ -211,6 +212,23 @@ function createMainWindow(
     );
   }
   const win = new BrowserWindow(options);
+  win.webContents.session.setPermissionRequestHandler(
+    (contents, permission, callback, details) => {
+      callback(
+        contents === win.webContents &&
+          permission === "media" &&
+          "mediaTypes" in details &&
+          details.mediaTypes?.includes("audio") === true &&
+          details.mediaTypes?.includes("video") !== true
+      );
+    }
+  );
+  win.webContents.session.setPermissionCheckHandler(
+    (contents, permission, _origin, details) =>
+      contents === win.webContents &&
+      permission === "media" &&
+      details.mediaType === "audio"
+  );
   // maximized 为真：先按正常态 bounds 建窗再 maximize（取消最大化可回到现场 bounds）。
   // 静默驻留启动（--hidden）例外：maximize() 会强制显示窗口，改由托盘在
   // 首次唤出时补恢复（createTrayResidency 的 pendingMaximize，ADR 0025）。
@@ -693,6 +711,7 @@ void app.whenReady().then(async () => {
   // 新库不认识旧任务，不以此将旧 Worktree 当孤儿回收；磁盘文件独立保留。
 
   registerProviderProfileHandlers(store);
+  registerVoiceHandlers({ getWindow: () => mainWindow, dataDir: dataDir() });
   registerSearchSettingsHandlers(searchSettings, refreshSearchSource);
   registerSubagentSettingsHandlers({
     store: subagentSettingsStore,

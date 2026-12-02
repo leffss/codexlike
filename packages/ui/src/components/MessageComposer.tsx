@@ -16,6 +16,7 @@ import { ComposerRegion } from "./ComposerRegion";
 import { ApprovalModeIcon, ArrowUpIcon } from "./ComposerIcons";
 import { ModelThinkingSelect } from "./ModelThinkingSelect";
 import { QueueBar } from "./QueueBar";
+import { VoiceInputButton } from "./VoiceInputButton";
 import type { QueuedMessage, QueueSnapshot } from "@codexlike/desktop/ipc";
 
 /**
@@ -279,6 +280,13 @@ export function MessageComposer(props: {
             />
           </div>
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @min-[560px]:ml-auto @min-[560px]:w-auto @min-[560px]:justify-end">
+            <VoiceInputButton
+              disabled={props.readOnly || props.approvalMode === null}
+              onInsert={(text) => {
+                const next = `${value}${value && !value.endsWith("\n") ? "\n" : ""}${text}`;
+                commitText(next, next.length);
+              }}
+            />
             {/* 模型与思考统一选择器（ADR 0024 呈现修订）：单入口收起
                   「模型名 · 档位」；无任务（approvalMode=null）与恢复中整体
                   禁用（与审批/技能同源），运行中允许改选，只对下一条消息生效。 */}

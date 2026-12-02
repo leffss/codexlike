@@ -118,6 +118,19 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
 }
 
 const api: CodexLikeApi = {
+  voice: {
+    transcribe: (requestId, wav) =>
+      ipcRenderer.invoke(IPC.voice.transcribe, requestId, wav),
+    cancel: (requestId) => ipcRenderer.invoke(IPC.voice.cancel, requestId),
+    onProgress: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        progress: import("./shared/ipc").VoiceProgress
+      ) => listener(progress);
+      ipcRenderer.on(IPC.voice.progress, handler);
+      return () => ipcRenderer.removeListener(IPC.voice.progress, handler);
+    },
+  },
   windowControls: {
     getState: () => ipcRenderer.invoke(IPC.windowControls.getState),
     minimize: () => ipcRenderer.invoke(IPC.windowControls.minimize),

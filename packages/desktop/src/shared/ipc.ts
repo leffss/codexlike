@@ -61,6 +61,11 @@ import type {
 } from "../launch-state/launch-state-store";
 export type { ExitState };
 export type WindowState = { maximized: boolean };
+export type VoiceProgress = {
+  requestId: string;
+  stage: "engine" | "model" | "transcribing";
+  percent: number | null;
+};
 // 启动现场（票03）：冷启动查询与目标/视图上报的类型契约
 export type { LaunchState, LaunchView };
 
@@ -88,6 +93,11 @@ export type { QueuedTaskStart, TaskQueueChangeReason };
  * 主→渲染：任务事件流（`task:events` channel，按任务 ID 多路复用）。
  */
 export const IPC = {
+  voice: {
+    transcribe: "voice:transcribe",
+    cancel: "voice:cancel",
+    progress: "voice:progress",
+  },
   windowControls: {
     getState: "window-controls:get-state",
     minimize: "window-controls:minimize",
@@ -603,6 +613,11 @@ export interface ClipboardApi {
 
 /** `window.codexlike` 的完整 API 形状 */
 export interface CodexLikeApi {
+  voice: {
+    transcribe(requestId: string, wav: Uint8Array): Promise<string>;
+    cancel(requestId: string): Promise<void>;
+    onProgress(listener: (progress: VoiceProgress) => void): () => void;
+  };
   windowControls: {
     getState(): Promise<WindowState>;
     minimize(): Promise<void>;

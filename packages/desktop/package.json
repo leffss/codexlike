@@ -98,6 +98,7 @@
     "wait-on": "^9.5.1"
   },
   "dependencies": {
+    "fflate": "^0.8.3",
     "node-pty": "^1.1.0"
   }
 }

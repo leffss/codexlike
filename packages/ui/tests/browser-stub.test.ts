@@ -29,6 +29,7 @@ const METHOD_ALIASES: Record<string, string> = {
   "application.exitChanged": "onExitState",
   "git.commitMessage": "generateCommitMessage",
   "traySettings.changed": "onLaunchAtLoginChanged",
+  "voice.progress": "onProgress",
   // 终端字节流专用通道（ADR 0033 票03）：表用事件名、API 用 on* 前缀
   "terminals.sessionData": "onSessionData",
 };

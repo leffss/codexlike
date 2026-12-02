@@ -13,6 +13,7 @@ import { ComposerSelect } from "./ComposerSelect";
 import { ComposerMenuList } from "./ComposerMenuList";
 import { ApprovalModeIcon, ArrowUpIcon } from "./ComposerIcons";
 import { ModelThinkingSelect } from "./ModelThinkingSelect";
+import { VoiceInputButton } from "./VoiceInputButton";
 
 /**
  * 新建任务居中起点页（ADR 0026 变体 A「决策台」，票 01 骨架转正）：
@@ -255,6 +256,7 @@ function StartComposer(props: NewTaskStartProps) {
     menu,
     textareaRef,
     syncMenu,
+    commitText,
     handleTyping,
     selectItem,
     handleMenuKeyDown,
@@ -344,15 +346,24 @@ function StartComposer(props: NewTaskStartProps) {
       )}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-fg-subtle">发送第一条消息后创建任务</span>
-        <button
-          type="submit"
-          data-testid="composer-send"
-          disabled={!canSend}
-          title="发送（Enter 发送，Shift+Enter 换行）"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-hover disabled:text-fg-subtle"
-        >
-          <ArrowUpIcon className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          <VoiceInputButton
+            disabled={draft.busy}
+            onInsert={(text) => {
+              const next = `${value}${value && !value.endsWith("\n") ? "\n" : ""}${text}`;
+              commitText(next, next.length);
+            }}
+          />
+          <button
+            type="submit"
+            data-testid="composer-send"
+            disabled={!canSend}
+            title="发送（Enter 发送，Shift+Enter 换行）"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:bg-hover disabled:text-fg-subtle"
+          >
+            <ArrowUpIcon className="h-4 w-4" />
+          </button>
+        </div>
       </div>
     </form>
   );

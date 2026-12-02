@@ -90,6 +90,13 @@ function installBrowserStub(): void {
       update: async () => PROFILES[0],
       remove: async () => true,
     },
+    voice: {
+      transcribe: async () => {
+        throw new Error("浏览器预览环境不支持本地语音识别");
+      },
+      cancel: async () => {},
+      onProgress: () => () => {},
+    },
     tasks: {
       list: async () => TASKS,
       search: async () => [],
