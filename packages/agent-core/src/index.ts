@@ -249,4 +249,8 @@ export type {
   ToolResultPage,
 } from "./tools/types";
 
-export { parseProposedPlan, latestProposedPlan } from "./task/proposed-plan";
+export {
+  parseProposedPlan,
+  parseProposedPlanRanges,
+  latestProposedPlan,
+} from "./task/proposed-plan";

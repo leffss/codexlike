@@ -6,20 +6,40 @@ export interface ProposedPlanPart {
   complete: boolean;
 }
 
+export interface ProposedPlanRange extends ProposedPlanPart {
+  /** Raw response offsets; end includes a closing delimiter when present. */
+  start: number;
+  end: number;
+}
+
+export function parseProposedPlan(content: string): ProposedPlanPart[] {
+  return parseProposedPlanRanges(content).map(
+    ({ kind, content, complete }) => ({
+      kind,
+      content,
+      complete,
+    })
+  );
+}
+
 /** Reparse the accumulated raw response so split markers and restart use identical rules.
  * Markers are standalone lines outside fenced or indented code, including inside a plan.
  */
-export function parseProposedPlan(content: string): ProposedPlanPart[] {
-  const parts: ProposedPlanPart[] = [];
+export function parseProposedPlanRanges(content: string): ProposedPlanRange[] {
+  const parts: ProposedPlanRange[] = [];
+  let offset = 0;
+  let start = 0;
   let kind: "text" | "plan" = "text";
   let buffer = "";
   let fence: { marker: string; length: number } | undefined;
-  const flush = (complete: boolean) => {
+  const flush = (complete: boolean, end = offset) => {
     if (buffer || kind === "plan")
-      parts.push({ kind, content: buffer, complete });
+      parts.push({ kind, content: buffer, complete, start, end });
     buffer = "";
   };
   for (const line of content.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const lineStart = offset;
+    offset += line.length;
     const bare = line.replace(/\r?\n$/, "");
     const code = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(bare);
     if (fence) {
@@ -39,12 +59,14 @@ export function parseProposedPlan(content: string): ProposedPlanPart[] {
       continue;
     }
     if (/^ {0,3}<proposed_plan>\s*$/.test(bare) && kind === "text") {
-      flush(true);
+      flush(true, lineStart);
+      start = offset;
       kind = "plan";
       continue;
     }
     if (/^ {0,3}<\/proposed_plan>\s*$/.test(bare) && kind === "plan") {
       flush(true);
+      start = offset;
       kind = "text";
       continue;
     }
@@ -58,7 +80,8 @@ export function parseProposedPlan(content: string): ProposedPlanPart[] {
       expected.startsWith(marker)
     ) {
       if (kind === "text") {
-        flush(true);
+        flush(true, lineStart);
+        start = offset;
         kind = "plan";
       }
       continue;

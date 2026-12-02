@@ -1,6 +1,6 @@
 import {
   latestProposedPlan,
-  parseProposedPlan,
+  parseProposedPlanRanges,
   type StoredMessage,
 } from "@codexlike/agent-core";
 import {
@@ -81,10 +81,63 @@ import { ToolCallCard } from "./ToolCallCard";
 import { ToolGroupView } from "./ToolSequence";
 import { PlanMarkerRow } from "./WorkPlanCard";
 
+interface ProposedPlanSlice {
+  kind: "text" | "plan";
+  content: string;
+  complete: boolean;
+  last: boolean;
+  index: number;
+}
+
 const ProposedPlanContext = createContext<{
+  parts: Map<string, ProposedPlanSlice[]>;
   segmentId: string | null;
+  planIndex?: number;
   onImplement?: (messageId: string) => void;
-}>({ segmentId: null });
+}>({ parts: new Map(), segmentId: null });
+
+/** Slice visible Markdown at process boundaries while preserving code-fence context.
+ * Fence lines carry syntax, not visible text, so keep a split directive whole.
+ */
+function markdownSlice(content: string, from: number, to: number): string {
+  if (from >= to) return "";
+  let fence: { marker: string; length: number; opener: string } | undefined;
+  let offset = 0;
+  let result = "";
+  let started = false;
+  for (const line of content.match(/[^\n]*\n|[^\n]+$/g) ?? []) {
+    const end = offset + line.length;
+    const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line.replace(/\r?\n$/, ""));
+    const opens = !fence && match;
+    const closes =
+      fence &&
+      match &&
+      match[1]![0] === fence.marker &&
+      match[1]!.length >= fence.length &&
+      !match[2]!.trim();
+    if (end > from && offset < to) {
+      if (!started && fence) result += `${fence.opener}\n`;
+      started = true;
+      result +=
+        opens || closes
+          ? line
+          : line.slice(
+              Math.max(0, from - offset),
+              Math.min(line.length, to - offset)
+            );
+    }
+    if (opens)
+      fence = {
+        marker: match![1]![0]!,
+        length: match![1]!.length,
+        opener: line.replace(/\r?\n$/, ""),
+      };
+    else if (closes) fence = undefined;
+    offset = end;
+    if (offset >= to) break;
+  }
+  return result;
+}
 
 function ProposedPlanContent({ segment }: { segment: AssistantSegment }) {
   const action = useContext(ProposedPlanContext);
@@ -95,8 +148,7 @@ function ProposedPlanContent({ segment }: { segment: AssistantSegment }) {
         streaming={segment.streaming === true}
       />
     );
-  const parts = parseProposedPlan(segment.content);
-  const lastPlan = parts.map((part) => part.kind).lastIndexOf("plan");
+  const parts = action.parts.get(segment.id) ?? [];
   return (
     <>
       {parts.map((part, index) =>
@@ -119,7 +171,8 @@ function ProposedPlanContent({ segment }: { segment: AssistantSegment }) {
               content={part.content}
               streaming={segment.streaming === true}
             />
-            {index === lastPlan &&
+            {part.last &&
+              part.index === action.planIndex &&
               part.complete &&
               action.segmentId === segment.id &&
               action.onImplement && (
@@ -188,22 +241,31 @@ export function MessageStream(props: {
     StoredMessage,
     "id" | "role" | "content" | "collaborationMode" | "aborted"
   >[] = [];
+  const responseSegments = new Map<string, AssistantSegment[]>();
   for (const item of props.items) {
-    if (item.kind === "user" || item.kind === "error")
+    if (
+      item.kind === "user" ||
+      item.kind === "error" ||
+      item.kind === "compact-summary"
+    )
       proposalMessages.push({
         id: item.id,
         role: item.kind,
         content: item.content,
       });
     if (item.kind !== "assistant") continue;
+    const responseId = item.responseId ?? item.id;
+    const segments = responseSegments.get(responseId) ?? [];
+    segments.push(item);
+    responseSegments.set(responseId, segments);
     const previous = proposalMessages.at(-1);
-    if (previous?.id === item.responseId) {
+    if (previous?.id === responseId) {
       previous.content += item.content;
       previous.aborted =
         item.interrupted || item.streaming || !item.completedAt;
     } else
       proposalMessages.push({
-        id: item.responseId ?? item.id,
+        id: responseId,
         role: "assistant",
         content: item.content,
         collaborationMode: item.collaborationMode,
@@ -217,21 +279,52 @@ export function MessageStream(props: {
     !props.compacting
       ? latestProposedPlan(proposalMessages)
       : null;
-  const proposalSegment = proposal
-    ? [...props.items]
-        .reverse()
-        .find(
-          (item) =>
-            item.kind === "assistant" &&
-            item.responseId === proposal.messageId &&
-            parseProposedPlan(item.content).some(
-              (part) =>
-                part.kind === "plan" &&
-                part.complete &&
-                part.content.trim() === proposal.content
-            )
+  const proposalParts = new Map<string, ProposedPlanSlice[]>();
+  let proposalSegmentId: string | null = null;
+  let proposalIndex: number | undefined;
+  for (const message of proposalMessages) {
+    if (message.role !== "assistant" || message.collaborationMode !== "plan")
+      continue;
+    const parts = parseProposedPlanRanges(message.content);
+    const lastPlanIndex = parts.map((part) => part.kind).lastIndexOf("plan");
+    let offset = 0;
+    const segments = responseSegments.get(message.id) ?? [];
+    for (const segment of segments) {
+      const end = offset + segment.content.length;
+      const slices: ProposedPlanSlice[] = [];
+      for (const [index, part] of parts.entries()) {
+        // Delimiters belong to the block too: a split closing marker can finish
+        // a plan in a segment without adding any visible plan content.
+        if (
+          part.start > end ||
+          part.end < offset ||
+          (part.start === end && end !== message.content.length) ||
+          (part.end === offset && part.start !== part.end)
         )
-    : undefined;
+          continue;
+        const from = Math.max(0, offset - part.start);
+        const to = Math.min(part.content.length, end - part.start);
+        const last = end >= part.end;
+        slices.push({
+          kind: part.kind,
+          content: markdownSlice(part.content, from, to),
+          complete: part.complete,
+          last,
+          index,
+        });
+        if (
+          proposal?.messageId === message.id &&
+          index === lastPlanIndex &&
+          last
+        ) {
+          proposalSegmentId = segment.id;
+          proposalIndex = index;
+        }
+      }
+      proposalParts.set(segment.id, slices);
+      offset = end;
+    }
+  }
   const now = useLocalDay();
   const contentWidthClass = props.contentWidthClass ?? TASK_CONTENT_WIDTH_CLASS;
   const container = useRef<HTMLDivElement>(null);
@@ -482,7 +575,9 @@ export function MessageStream(props: {
             >
               <ProposedPlanContext.Provider
                 value={{
-                  segmentId: proposalSegment?.id ?? null,
+                  parts: proposalParts,
+                  segmentId: proposalSegmentId,
+                  planIndex: proposalIndex,
                   onImplement: props.onImplementPlan,
                 }}
               >
@@ -728,6 +823,12 @@ function SegmentView(props: {
   onDismissStatus?: (id: string) => void;
 }) {
   const { segment } = props;
+  const proposal = useContext(ProposedPlanContext);
+  const planParts =
+    segment.kind === "assistant" && segment.collaborationMode === "plan"
+      ? proposal.parts.get(segment.id)
+      : undefined;
+  if (planParts?.length === 0) return null;
   if (segment.kind === "tool-call") {
     return <ToolCallCard call={segment} />;
   }
@@ -765,10 +866,21 @@ function SegmentView(props: {
     props.processAssistant === true &&
     !(
       segment.collaborationMode === "plan" &&
-      parseProposedPlan(segment.content).some((part) => part.kind === "plan")
+      proposal.parts.get(segment.id)?.some((part) => part.kind === "plan")
     )
   ) {
-    return <ProcessTextBlock segment={segment} />;
+    return (
+      <ProcessTextBlock
+        segment={
+          planParts
+            ? {
+                ...segment,
+                content: planParts.map((part) => part.content).join(""),
+              }
+            : segment
+        }
+      />
+    );
   }
   return (
     <MessageBubble

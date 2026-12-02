@@ -25,3 +25,10 @@
 - https://github.com/openai/codex/blob/main/codex-rs/core/src/tools/handlers/plan.rs
 - https://github.com/openai/codex/blob/main/codex-rs/tui/src/chatwidget/plan_implementation.rs
 - https://github.com/openai/codex/blob/main/codex-rs/utils/stream-parser/src/proposed_plan.rs
+
+## 最终 review 修复
+
+- 同一响应的方案可能被工具或思考事件隔成多个正文段。共享解析器现提供原始正文偏移，消息流先按整份响应解析，再将方案内容映射回各段，保持过程时序及最新完整方案的唯一实施入口。
+- Markdown 围栏与标签本身跨段时，沿用全文块界限，并保留续段围栏语言上下文；原始正文持久化不变。公开 task event → MessageStream 回归覆盖流式、终态、恢复与实施回调。
+- 已移除 ToolCallRow/SubagentMessageRow 无实际列对应的 collaboration_mode 类型字段，仅消息保留模式列。
+- 修复验证：相关 UI 69 tests、共享解析器测试及 UI typecheck 通过；Electron e2e 统一交票 03 验收代理运行。

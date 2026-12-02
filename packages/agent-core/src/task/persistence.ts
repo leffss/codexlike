@@ -447,7 +447,6 @@ interface ToolCallRow {
   snapshot: string | null;
   result_save_status: string | null;
   is_error: number;
-  collaboration_mode?: string | null;
   reasoning: string | null;
   created_at: string;
 }
@@ -468,7 +467,6 @@ interface SubagentMessageRow {
   task_id: string;
   subagent_id: string;
   content: string;
-  collaboration_mode?: string | null;
   reasoning: string | null;
   created_at: string;
 }
