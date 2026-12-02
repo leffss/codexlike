@@ -93,7 +93,7 @@ _Avoid_: 集成终端、终端窗口（易与系统终端窗口混淆）
 _Avoid_: 分支副本、隔离区
 
 **斜杠命令（Slash Command）**:
-输入框中以 `/` 开头的任务指令（`/new` `/compact` `/model` `/status` `/rename` `/archive` `/goal`），与对应的 UI 按钮等效。
+输入框中以 `/` 开头的任务指令（`/new` `/compact` `/model` `/status` `/rename` `/archive` `/goal` `/plan`），与对应的 UI 按钮等效。
 _Avoid_: 快捷命令
 
 **本地命令反馈（Local Command Feedback）**:
@@ -181,7 +181,7 @@ _Avoid_: 自动滚动、置底、pin
 _Avoid_: 已工作折叠区（已移除）、过程区、过程日志、工作日志
 
 **计划模式（Plan Mode）**:
-用户与 agent 在实施前协作的模式。Agent 调查现状、澄清需求，并提出供用户审阅的实施方案。
+用户与 agent 在实施前协作的模式。Agent 调查现状、澄清需求，并提出供用户审阅的实施方案。用户通过输入框选择器或 `/plan` 进入，每条消息固定提交时的模式；最新完整方案提供「实施计划」入口，在原任务保留上下文切回默认模式实施（ADR 0037）。
 _Avoid_: 工作计划、执行清单
 
 **工作计划（Work Plan）**:

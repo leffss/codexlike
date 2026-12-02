@@ -111,6 +111,9 @@ function installBrowserStub(): void {
       selectWorkspace: async () => null,
       messages: async () => [],
       send: async () => {},
+      implementPlan: async () => {
+        throw new Error("浏览器预览中没有可实施的方案");
+      },
       interrupt: async () => false,
       queueResume: async (taskId: string) => emptyQueueResult(taskId),
       queueClear: async (taskId: string) => emptyQueueResult(taskId),
