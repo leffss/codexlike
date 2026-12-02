@@ -33,14 +33,16 @@ try {
   // 替换 IPC 服务端的识别结果，验证 renderer → preload → main 的输入路径。
   await app.evaluate(({ ipcMain }) => {
     ipcMain.removeHandler("voice:transcribe");
-    ipcMain.handle("voice:transcribe", (_event, _requestId, wav) => {
+    ipcMain.handle("voice:transcribe", (_event, _requestId, wav, language) => {
       if (
         !(wav instanceof Uint8Array) ||
         Buffer.from(wav.subarray(0, 4)).toString() !== "RIFF"
       ) {
         throw new Error("语音输入未生成 WAV");
       }
-      return "你好 hello";
+      if (language === "zh") return "你好 hello";
+      if (language === "auto") return "hello world";
+      throw new Error("语音输入未传递语言选择");
     });
   });
   await window.evaluate(() => {
@@ -107,6 +109,8 @@ try {
 
   await window.getByTestId("composer-send").click();
   await window.getByTestId("message-assistant").waitFor();
+  await window.getByTestId("voice-language").click();
+  await window.getByTestId("voice-language-option-auto").click();
   await window.getByTestId("composer-voice").click();
   await window
     .getByTestId("voice-status")
@@ -116,9 +120,9 @@ try {
   await window.waitForFunction(
     () =>
       document.querySelector('[data-testid="composer-input"]')?.value ===
-      "你好 hello"
+      "hello world"
   );
-  console.log("[e2e] 新建与已有任务语音输入均仅回填草稿 ✅");
+  console.log("[e2e] 新建与已有任务语音输入按所选语言回填草稿 ✅");
 } finally {
   await closeApp(app);
   provider.server.closeAllConnections();

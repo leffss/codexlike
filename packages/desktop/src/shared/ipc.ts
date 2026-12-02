@@ -61,6 +61,7 @@ import type {
 } from "../launch-state/launch-state-store";
 export type { ExitState };
 export type WindowState = { maximized: boolean };
+export type VoiceLanguage = "zh" | "auto";
 export type VoiceProgress = {
   requestId: string;
   stage: "engine" | "model" | "transcribing";
@@ -614,7 +615,11 @@ export interface ClipboardApi {
 /** `window.codexlike` 的完整 API 形状 */
 export interface CodexLikeApi {
   voice: {
-    transcribe(requestId: string, wav: Uint8Array): Promise<string>;
+    transcribe(
+      requestId: string,
+      wav: Uint8Array,
+      language: VoiceLanguage
+    ): Promise<string>;
     cancel(requestId: string): Promise<void>;
     onProgress(listener: (progress: VoiceProgress) => void): () => void;
   };

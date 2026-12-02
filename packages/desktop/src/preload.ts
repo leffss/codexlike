@@ -119,8 +119,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
 
 const api: CodexLikeApi = {
   voice: {
-    transcribe: (requestId, wav) =>
-      ipcRenderer.invoke(IPC.voice.transcribe, requestId, wav),
+    transcribe: (requestId, wav, language) =>
+      ipcRenderer.invoke(IPC.voice.transcribe, requestId, wav, language),
     cancel: (requestId) => ipcRenderer.invoke(IPC.voice.cancel, requestId),
     onProgress: (listener) => {
       const handler = (

@@ -16,7 +16,7 @@ import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
 import { unzipSync } from "fflate";
 
-import type { VoiceProgress } from "../shared/ipc";
+import type { VoiceLanguage, VoiceProgress } from "../shared/ipc";
 
 const ENGINE_URL =
   "https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip";
@@ -148,6 +148,7 @@ async function runWhisper(
   exe: string,
   model: string,
   wav: Uint8Array,
+  language: VoiceLanguage,
   signal: AbortSignal
 ): Promise<string> {
   const temp = await mkdtemp(join(tmpdir(), "codexlike-voice-"));
@@ -165,7 +166,7 @@ async function runWhisper(
           "-f",
           input,
           "-l",
-          "auto",
+          language,
           "-otxt",
           "-of",
           output,
@@ -206,6 +207,7 @@ async function runWhisper(
 export async function transcribeVoice(options: {
   dataDir: string;
   wav: Uint8Array;
+  language: VoiceLanguage;
   signal: AbortSignal;
   onProgress: (stage: VoiceProgress["stage"], percent: number | null) => void;
 }): Promise<string> {
@@ -227,5 +229,5 @@ export async function transcribeVoice(options: {
   const model = await ensureModel(root, signal, onProgress);
   aborted(signal);
   onProgress("transcribing", null);
-  return runWhisper(exe, model, wav, signal);
+  return runWhisper(exe, model, wav, options.language, signal);
 }

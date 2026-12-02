@@ -13,5 +13,8 @@ Thumbs.db
 .env
 .env.*
 
+# 仅保存在本机的语音验收录音、正确文本与识别结果
+.scratch/voice-accuracy/samples/
+
 # 打包组装中间目录（工单 14）
 .dist-vendor/

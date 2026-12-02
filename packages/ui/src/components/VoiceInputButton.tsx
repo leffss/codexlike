@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { VoiceProgress } from "@codexlike/desktop/ipc";
+import type { VoiceLanguage, VoiceProgress } from "@codexlike/desktop/ipc";
 import { recordingToWav } from "../lib/voice-wav";
+import { ComposerSelect } from "./ComposerSelect";
 
 const MAX_RECORDING_MS = 120_000;
+const LANGUAGE_OPTIONS = [
+  { value: "zh", label: "中文", title: "按中文识别，可包含英文术语" },
+  { value: "auto", label: "自动", title: "自动检测录音语言" },
+] as const;
 
 type Phase = "idle" | "requesting" | "recording" | "preparing" | "working";
 
@@ -14,6 +19,7 @@ export function VoiceInputButton(props: {
   const [elapsed, setElapsed] = useState(0);
   const [progress, setProgress] = useState<VoiceProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [language, setLanguage] = useState<VoiceLanguage>("zh");
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const requestRef = useRef<string | null>(null);
@@ -114,7 +120,8 @@ export function VoiceInputButton(props: {
             setPhase("working");
             const transcript = await window.codexlike.voice.transcribe(
               requestId,
-              wav
+              wav,
+              language
             );
             if (generation !== generationRef.current) return;
             if (!transcript) throw new Error("未识别出语音，请重试");
@@ -180,6 +187,15 @@ export function VoiceInputButton(props: {
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">
+      <ComposerSelect
+        testId="voice-language"
+        label="语音识别语言"
+        value={language}
+        options={LANGUAGE_OPTIONS}
+        disabled={phase !== "idle" || props.disabled}
+        onSelect={setLanguage}
+        className="min-w-0 shrink"
+      />
       <button
         type="button"
         data-testid="composer-voice"

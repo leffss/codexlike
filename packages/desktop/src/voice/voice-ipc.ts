@@ -12,12 +12,13 @@ export function registerVoiceHandlers(options: {
 
   ipcMain.handle(
     IPC.voice.transcribe,
-    async (event, requestId: unknown, wav: unknown) => {
+    async (event, requestId: unknown, wav: unknown, language: unknown) => {
       if (!trusted(event)) throw new Error("语音识别来源无效");
       if (
         typeof requestId !== "string" ||
         !/^[0-9a-f-]{36}$/i.test(requestId) ||
         !(wav instanceof Uint8Array) ||
+        (language !== "zh" && language !== "auto") ||
         active.has(requestId)
       ) {
         throw new Error("语音识别请求无效");
@@ -28,6 +29,7 @@ export function registerVoiceHandlers(options: {
         return await transcribeVoice({
           dataDir: options.dataDir,
           wav,
+          language,
           signal: controller.signal,
           onProgress: (stage, percent) => {
             if (!event.sender.isDestroyed()) {

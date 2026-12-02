@@ -9,6 +9,8 @@ import {
 } from "@testing-library/react";
 import { VoiceInputButton } from "../src/components/VoiceInputButton";
 
+const originalScrollIntoView = Element.prototype.scrollIntoView;
+
 class Recorder {
   static isTypeSupported() {
     return true;
@@ -29,10 +31,17 @@ class Recorder {
   }
 }
 
-function setup(transcribe: (id: string, wav: Uint8Array) => Promise<string>) {
+function setup(
+  transcribe: (
+    id: string,
+    wav: Uint8Array,
+    language: "zh" | "auto"
+  ) => Promise<string>
+) {
   const stopTrack = vi.fn();
   const onInsert = vi.fn();
   vi.stubGlobal("MediaRecorder", Recorder);
+  Element.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal(
     "AudioContext",
     class {
@@ -75,6 +84,7 @@ function setup(transcribe: (id: string, wav: Uint8Array) => Promise<string>) {
 
 afterEach(() => {
   cleanup();
+  Element.prototype.scrollIntoView = originalScrollIntoView;
   vi.unstubAllGlobals();
   Object.defineProperty(navigator, "mediaDevices", {
     configurable: true,
@@ -116,4 +126,23 @@ it("取消识别后忽略迟到结果，原草稿不变", async () => {
     ).toBe("开始语音输入")
   );
   expect(onInsert).not.toHaveBeenCalled();
+});
+
+it("默认按中文识别，也能为下一段录音选择自动检测", async () => {
+  const transcribe = vi.fn().mockResolvedValue("React 项目");
+  const { onInsert } = setup(transcribe);
+
+  fireEvent.click(screen.getByTestId("composer-voice"));
+  await screen.findByText(/录音中/);
+  fireEvent.click(screen.getByTestId("composer-voice"));
+  await waitFor(() => expect(onInsert).toHaveBeenCalledWith("React 项目"));
+  expect(transcribe.mock.calls[0]?.[2]).toBe("zh");
+
+  fireEvent.click(screen.getByTestId("voice-language"));
+  fireEvent.click(screen.getByTestId("voice-language-option-auto"));
+  fireEvent.click(screen.getByTestId("composer-voice"));
+  await screen.findByText(/录音中/);
+  fireEvent.click(screen.getByTestId("composer-voice"));
+  await waitFor(() => expect(transcribe).toHaveBeenCalledTimes(2));
+  expect(transcribe.mock.calls[1]?.[2]).toBe("auto");
 });
