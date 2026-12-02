@@ -47,15 +47,20 @@ windowsTest("首次语音输入会创建尚不存在的数据目录", async () =
   }
 });
 
-windowsTest("中文语音输入将语言选择传给本地识别程序", async () => {
+windowsTest("默认使用 small 模型，并将中文选择传给本地识别程序", async () => {
   const root = mkdtempSync(join(tmpdir(), "codexlike-voice-test-"));
   const voiceDir = join(root, "voice");
   const engineDir = join(voiceDir, "whisper-b5454");
   mkdirSync(engineDir, { recursive: true });
   writeFileSync(join(engineDir, "whisper-cli.exe"), "");
-  const modelPath = join(voiceDir, "ggml-base.bin");
-  writeFileSync(modelPath, "");
-  truncateSync(modelPath, 147_951_465);
+  for (const [name, bytes] of [
+    ["ggml-base.bin", 147_951_465],
+    ["ggml-small.bin", 487_601_967],
+  ] as const) {
+    const modelPath = join(voiceDir, name);
+    writeFileSync(modelPath, "");
+    truncateSync(modelPath, bytes);
+  }
   const child = Object.assign(new EventEmitter(), {
     stderr: new EventEmitter(),
     kill: vi.fn(),
@@ -80,6 +85,9 @@ windowsTest("中文语音输入将语言选择传给本地识别程序", async (
         onProgress: () => {},
       })
     ).resolves.toBe("React 项目");
+    expect(vi.mocked(spawn).mock.calls[0]?.[1]).toContain(
+      join(voiceDir, "ggml-small.bin")
+    );
     expect(vi.mocked(spawn).mock.calls[0]?.[1]).toContain("zh");
   } finally {
     vi.mocked(spawn).mockReset();
