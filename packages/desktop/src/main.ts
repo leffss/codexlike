@@ -216,18 +216,19 @@ function createMainWindow(
     (contents, permission, callback, details) => {
       callback(
         contents === win.webContents &&
-          permission === "media" &&
-          "mediaTypes" in details &&
-          details.mediaTypes?.includes("audio") === true &&
-          details.mediaTypes?.includes("video") !== true
+          (permission === "clipboard-sanitized-write" ||
+            (permission === "media" &&
+              "mediaTypes" in details &&
+              details.mediaTypes?.includes("audio") === true &&
+              details.mediaTypes?.includes("video") !== true))
       );
     }
   );
   win.webContents.session.setPermissionCheckHandler(
     (contents, permission, _origin, details) =>
       contents === win.webContents &&
-      permission === "media" &&
-      details.mediaType === "audio"
+      (permission === "clipboard-sanitized-write" ||
+        (permission === "media" && details.mediaType === "audio"))
   );
   // maximized 为真：先按正常态 bounds 建窗再 maximize（取消最大化可回到现场 bounds）。
   // 静默驻留启动（--hidden）例外：maximize() 会强制显示窗口，改由托盘在
