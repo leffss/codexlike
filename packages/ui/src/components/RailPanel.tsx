@@ -328,7 +328,7 @@ export function RailPanel(props: {
         aria-selected={tab === "changes"}
         data-testid="rail-tab-changes"
         onClick={() => setTab("changes")}
-        className={`shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
           tab === "changes"
             ? "bg-surface-muted font-semibold text-fg"
             : "text-fg-muted hover:bg-hover hover:text-fg"
@@ -354,7 +354,7 @@ export function RailPanel(props: {
         aria-selected={tab === "resources"}
         data-testid="rail-tab-resources"
         onClick={() => setTab("resources")}
-        className={`shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
           tab === "resources"
             ? "bg-surface-muted font-semibold text-fg"
             : "text-fg-muted hover:bg-hover hover:text-fg"
@@ -368,7 +368,7 @@ export function RailPanel(props: {
         aria-selected={tab === "subagents"}
         data-testid="rail-tab-subagents"
         onClick={() => setTab("subagents")}
-        className={`shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
           tab === "subagents"
             ? "bg-surface-muted font-semibold text-fg"
             : "text-fg-muted hover:bg-hover hover:text-fg"
@@ -391,7 +391,7 @@ export function RailPanel(props: {
         aria-selected={tab === "terminals"}
         data-testid="rail-tab-terminals"
         onClick={() => setTab("terminals")}
-        className={`shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
           tab === "terminals"
             ? "bg-surface-muted font-semibold text-fg"
             : "text-fg-muted hover:bg-hover hover:text-fg"
@@ -445,11 +445,11 @@ export function RailPanel(props: {
             按钮在两行之间平移，垂直中心与左右内距完全一致，不发生跳动。
             行内不换行——tab 区自己横向滚动，窗口按钮 shrink-0 钉在最右，
             右栏再窄也留在第一行。 */}
-        <div className="relative flex h-10 shrink-0 items-center border-b border-line px-3">
+        <div className="window-titlebar-drag relative flex h-10 shrink-0 items-center border-b border-line px-3">
           {/* 「改动」之前的 tab 下拉入口：窄右栏下 tab 行横向滚动，
               从这里可直接切到被遮挡的 tab。弹层锚在整行下方（top-full），
               不覆盖 tab 行本身；切换后由下方 effect 把激活 tab 滚进可视区。 */}
-          <div ref={tabMenuRef} className="shrink-0">
+          <div ref={tabMenuRef} className="window-no-drag shrink-0">
             <button
               type="button"
               data-testid="rail-tab-menu"

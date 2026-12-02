@@ -779,7 +779,7 @@ export function TaskSidebar(props: {
           ]}
         />
       )}
-      <div className="relative flex items-center justify-between pl-3 pr-2 py-2.5">
+      <div className="window-titlebar-drag relative flex items-center justify-between pl-3 pr-2 py-2.5">
         {/* A 修订版：程序图标 + 品牌名取代「任务列表」标题（品牌迁入左栏，
             窗口标题栏在 A 里不再渲染） */}
         <div className="flex min-w-0 items-center gap-2">
@@ -794,7 +794,7 @@ export function TaskSidebar(props: {
             CodexLike
           </span>
         </div>
-        <div className="flex items-center gap-1">
+        <div className="window-no-drag flex items-center gap-1">
           {/* 任务搜索（ADR 0018 迁入，原标题栏入口）：添加项目之前；
               弹层 fixed 贴视口，从侧栏头部下方展开 */}
           <TaskSearch

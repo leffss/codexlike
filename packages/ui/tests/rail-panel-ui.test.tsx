@@ -80,6 +80,11 @@ describe("RailPanel（SSR 静态结构）", () => {
     expect(html).toMatch(/data-testid="rail-separator"[^>]*tabindex="0"/);
     // 右栏容器
     expect(html).toMatch(/data-testid="rail-panel"/);
+    expect(html).toMatch(/class="window-titlebar-drag[^"]*"/);
+    expect(html).toMatch(/class="window-no-drag shrink-0"/);
+    expect(
+      html.match(/class="window-no-drag shrink-0 rounded-md/g)
+    ).toHaveLength(4);
     // tab：改动默认选中、规范与技能/子代理/终端未选中（描边按钮非胶囊分段；
     // SSR 属性序 aria-selected 在 data-testid 之前）
     expect(html).toMatch(

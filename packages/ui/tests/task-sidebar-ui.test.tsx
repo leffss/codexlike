@@ -181,6 +181,10 @@ it("顶栏图标化：单一「新建任务」按钮（无菜单语义），独�
   );
   // 标题文案与整行按钮移除（原型 prototype/sidebar-buttons 变体 A 定稿）
   expect(html).toContain("任务列表");
+  expect(html).toMatch(
+    /class="window-titlebar-drag relative flex items-center/
+  );
+  expect(html).toMatch(/class="window-no-drag flex items-center gap-1"/);
   expect(html).not.toContain("+ 新建独立任务");
   // 单一新建入口：图标按钮直达，不再挂 menu 语义（票 03：菜单退役）
   expect(html).toMatch(
