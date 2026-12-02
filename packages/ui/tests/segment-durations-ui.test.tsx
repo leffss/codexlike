@@ -287,3 +287,32 @@ describe("流式指示唯一性（多转圈回归的呈现侧）", () => {
     expect(html).toContain('data-testid="compacting-indicator"');
   });
 });
+
+describe("拟议方案的审阅入口", () => {
+  it("同一响应的多个正文段保留历史方案，只给最后完整方案实施入口", () => {
+    const markup = renderToStaticMarkup(
+      createElement(MessageStream, {
+        items: [
+          userSeg(),
+          textSeg("old-plan", {
+            collaborationMode: "plan",
+            content: "<proposed_plan>\n早期方案\n</proposed_plan>\n",
+          }),
+          toolSeg("investigate"),
+          textSeg("latest-plan", {
+            collaborationMode: "plan",
+            content: "<proposed_plan>\n最终方案\n</proposed_plan>",
+            completedAt: 4000,
+          }),
+        ],
+        canImplementPlan: true,
+        onImplementPlan: () => {},
+      })
+    );
+    expect(markup.match(/data-testid="proposed-plan"/g)).toHaveLength(2);
+    expect(markup.match(/data-testid="implement-plan"/g)).toHaveLength(1);
+    expect(markup.indexOf('data-testid="implement-plan"')).toBeGreaterThan(
+      markup.indexOf("最终方案")
+    );
+  });
+});

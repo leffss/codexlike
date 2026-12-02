@@ -30,7 +30,21 @@ const { server, port, seenBodies } = await startMockProvider((ctx) => {
         },
       ],
     });
-  return ctx.textRound("调查完成，方案已准备。");
+  if (seenBodies.length === 2)
+    return ctx.textChunksRound(
+      [
+        "调查完成。\n```xml\n<proposed_plan>\n代码示例\n</proposed_plan>\n```\n<proposed_",
+        "plan>\n# 方案初稿\n- 验证初稿\n",
+        "</proposed_plan>",
+      ],
+      100
+    );
+  if (seenBodies.length === 3)
+    return ctx.textChunksRound(
+      ["<proposed_plan>\n# 修订方案\n- 运行修订测试\n", "</proposed_plan>"],
+      500
+    );
+  return ctx.textRound("已按修订方案实施。");
 });
 let app;
 try {
@@ -56,6 +70,25 @@ try {
     .getByTestId("message-assistant")
     .filter({ hasText: "调查完成" })
     .waitFor({ timeout: 15000 });
+  await window.getByTestId("composer-send").waitFor();
+  await window
+    .getByTestId("proposed-plan")
+    .filter({ hasText: "方案初稿" })
+    .waitFor();
+  assert(
+    (await window.getByTestId("proposed-plan").count()) === 1,
+    "代码围栏中的标签不是方案"
+  );
+  await composer.fill("修订方案");
+  await composer.press("Enter");
+  await window
+    .getByTestId("proposed-plan")
+    .filter({ hasText: "修订方案" })
+    .waitFor();
+  assert(
+    (await window.getByTestId("implement-plan").count()) === 0,
+    "修订流尚未完成时不能实施历史方案"
+  );
   await window.getByTestId("composer-send").waitFor();
   const taskId = await window.evaluate(
     async () => (await window.codexlike.tasks.list())[0].id
@@ -105,9 +138,13 @@ try {
         .querySelector('[data-testid="collaboration-mode-select"]')
         ?.getAttribute("data-value") === "plan"
   );
-  await selectComposerOption(window, "collaboration-mode-select", "default");
-  await window.getByTestId("composer-input").fill("开始下一轮");
-  await window.getByTestId("composer-input").press("Enter");
+  assert(
+    (await window.getByTestId("proposed-plan").count()) === 2,
+    "重启恢复新旧方案"
+  );
+  const implement = window.getByTestId("implement-plan");
+  assert((await implement.count()) === 1, "仅最新方案可以实施");
+  await implement.click({ clickCount: 2 });
   await window.getByTestId("composer-send").waitFor({ timeout: 15000 });
   messages = await window.evaluate(
     async (id) => window.codexlike.tasks.messages(id),
@@ -116,11 +153,25 @@ try {
   assert(
     messages.filter((item) => item.kind === "message").at(-1).message
       .collaborationMode === "default",
-    "显式切回默认模式发送"
+    "实施计划固定默认模式发送"
+  );
+  assert(seenBodies.length === 4, "双击只启动一次实施");
+  const implemented = messages
+    .filter((item) => item.kind === "message" && item.message.role === "user")
+    .at(-1).message.content;
+  assert(
+    implemented.includes("运行修订测试") && !implemented.includes("验证初稿"),
+    "实施最新审阅方案"
+  );
+  assert(
+    (await window
+      .getByTestId("collaboration-mode-select")
+      .getAttribute("data-value")) === "default",
+    "实施后切回默认模式"
   );
   await closeApp(app);
   app = undefined;
-  console.log("[e2e] 计划模式入口、问答、模式留存及重启通过");
+  console.log("[e2e] 计划模式入口、问答、流式方案修订、重启及双击实施通过");
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

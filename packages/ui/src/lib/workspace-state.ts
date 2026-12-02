@@ -45,6 +45,7 @@ const idleSubmission: SubmissionState = { busy: false, error: null };
 export function createWorkspaceState(port?: WorkbenchPort) {
   const persisted = createPersistentWorkbench(port, notify);
   const preferences = new Map<string, TaskPreferences>();
+  const modeEdits = new Map<string, number>();
   const positions = new Map<string, ReadingPosition | null>();
   const loaded = new Set<string>();
   const removedTasks = new Set<string>();
@@ -173,8 +174,24 @@ export function createWorkspaceState(port?: WorkbenchPort) {
     },
     preferences: (taskId: string) =>
       preferences.get(taskId) ?? defaultPreferences,
+    async updatePreferencesFromHost(
+      taskId: string,
+      update: () => Promise<import("@codexlike/agent-core").WorkbenchEntry>
+    ) {
+      const modeEdit = modeEdits.get(taskId);
+      const entry = await persisted.updateFromHost(taskTarget(taskId), update);
+      if (!removedTasks.has(taskId) && modeEdits.get(taskId) === modeEdit) {
+        preferences.set(taskId, {
+          ...(preferences.get(taskId) ?? defaultPreferences),
+          collaborationMode: entry.value.preferences.collaborationMode,
+        });
+        notify();
+      }
+    },
     setPreferences(taskId: string, patch: Partial<TaskPreferences>) {
       if (removedTasks.has(taskId)) return;
+      if (patch.collaborationMode !== undefined)
+        modeEdits.set(taskId, (modeEdits.get(taskId) ?? 0) + 1);
       preferences.set(taskId, {
         ...(preferences.get(taskId) ?? defaultPreferences),
         ...patch,

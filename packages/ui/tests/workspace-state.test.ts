@@ -473,3 +473,74 @@ describe("工作台页面之上的状态", () => {
     expect(reopened.newDraft("p1").workspaceMode).toBe("worktree");
   });
 });
+
+it.each([false, true])(
+  "实施切换与持久编辑串行，保留发送期间的新输入与模式选择（重新选计划=%s）",
+  async (choosePlan) => {
+    let saved: import("@codexlike/agent-core").WorkbenchEntry = {
+      revision: 1,
+      value: {
+        text: "",
+        requestId: "implement",
+        questionDrafts: {},
+        readingPosition: null,
+        preferences: {
+          providerProfileId: "p",
+          thinkingEffort: "auto",
+          approvalMode: "assist",
+          collaborationMode: "plan",
+        },
+      },
+    };
+    const port = {
+      read: async () => structuredClone(saved),
+      write: async (_target: unknown, entry: typeof saved) => {
+        if (entry.revision <= saved.revision)
+          return { accepted: false, entry: structuredClone(saved) };
+        saved = structuredClone(entry);
+        return { accepted: true, entry: structuredClone(saved) };
+      },
+    };
+    const state = createWorkspaceState(port);
+    await state.loadTask("task");
+    let release!: () => void;
+    let entered = false;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const implementation = state.updatePreferencesFromHost("task", async () => {
+      entered = true;
+      await gate;
+      saved = {
+        revision: saved.revision + 1,
+        value: {
+          ...saved.value,
+          preferences: {
+            ...saved.value.preferences,
+            collaborationMode: "default",
+          },
+        },
+      };
+      return structuredClone(saved);
+    });
+    await vi.waitFor(() => expect(entered).toBe(true));
+    state.setComposer("task", "下一步问题");
+    state.setPreferences("task", { thinkingEffort: "high" });
+    if (choosePlan) state.setPreferences("task", { collaborationMode: "plan" });
+    state.setReadingPosition("task", { scrollTop: 123, atBottom: false });
+    release();
+    await implementation;
+    await state.flush();
+    const restored = createWorkspaceState(port);
+    await restored.loadTask("task");
+    expect(restored.composer("task")).toBe("下一步问题");
+    expect(restored.preferences("task")).toMatchObject({
+      collaborationMode: choosePlan ? "plan" : "default",
+      thinkingEffort: "high",
+    });
+    expect(state.preferences("task").collaborationMode).toBe(
+      choosePlan ? "plan" : "default"
+    );
+    expect(restored.readingPosition("task")?.scrollTop).toBe(123);
+  }
+);

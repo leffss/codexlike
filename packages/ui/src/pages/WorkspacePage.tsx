@@ -1111,6 +1111,31 @@ export function WorkspacePage(props: {
     await sendFirst(text, [], true);
   }
 
+  const implementingPlan = useRef(false);
+  async function implementPlan(messageId: string) {
+    if (currentId === null || implementingPlan.current) return;
+    const taskId = currentId;
+    implementingPlan.current = true;
+    setStreaming(true);
+    setRunStartedAt(Date.now());
+    try {
+      await workspaceState.updatePreferencesFromHost(taskId, () =>
+        window.codexlike.tasks.implementPlan(taskId, messageId)
+      );
+    } catch (error) {
+      if (currentIdRef.current === taskId) {
+        setStreaming(false);
+        setRunStartedAt(null);
+        pushCommandFeedback(
+          "error",
+          `实施计划失败：${error instanceof Error ? error.message : String(error)}`
+        );
+      }
+    } finally {
+      implementingPlan.current = false;
+    }
+  }
+
   async function send(text: string, mentionPaths: string[]) {
     // 回复进行中不再拦截（票 01 输入队列）：主进程忙时入队、空闲时直接发送；
     // 等待用户交互（pending）期间仍禁用（spec 用户故事 17）。
@@ -2262,6 +2287,16 @@ export function WorkspacePage(props: {
                         workspaceState.setReadingPosition(currentId, position);
                     }}
                     items={displayMessages}
+                    canImplementPlan={
+                      collaborationMode === "plan" &&
+                      !loading &&
+                      !compacting &&
+                      !queueState.queue.length &&
+                      workspaceState.pending(currentId ?? "").length === 0
+                    }
+                    onImplementPlan={(messageId) =>
+                      void implementPlan(messageId)
+                    }
                     streaming={streaming}
                     runStartedAt={runStartedAt}
                     compacting={compacting}

@@ -1,4 +1,11 @@
 import {
+  latestProposedPlan,
+  parseProposedPlan,
+  type StoredMessage,
+} from "@codexlike/agent-core";
+import {
+  createContext,
+  useContext,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -74,6 +81,63 @@ import { ToolCallCard } from "./ToolCallCard";
 import { ToolGroupView } from "./ToolSequence";
 import { PlanMarkerRow } from "./WorkPlanCard";
 
+const ProposedPlanContext = createContext<{
+  segmentId: string | null;
+  onImplement?: (messageId: string) => void;
+}>({ segmentId: null });
+
+function ProposedPlanContent({ segment }: { segment: AssistantSegment }) {
+  const action = useContext(ProposedPlanContext);
+  if (segment.collaborationMode !== "plan")
+    return (
+      <StreamingMarkdownContent
+        content={segment.content}
+        streaming={segment.streaming === true}
+      />
+    );
+  const parts = parseProposedPlan(segment.content);
+  const lastPlan = parts.map((part) => part.kind).lastIndexOf("plan");
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.kind === "text" ? (
+          <StreamingMarkdownContent
+            key={index}
+            content={part.content}
+            streaming={segment.streaming === true}
+          />
+        ) : (
+          <section
+            key={index}
+            data-testid="proposed-plan"
+            className="my-3 rounded-xl border border-line bg-surface px-4 py-3"
+          >
+            <div className="mb-2 text-xs font-medium text-fg-muted">
+              {part.complete ? "拟议方案" : "正在拟定方案…"}
+            </div>
+            <StreamingMarkdownContent
+              content={part.content}
+              streaming={segment.streaming === true}
+            />
+            {index === lastPlan &&
+              part.complete &&
+              action.segmentId === segment.id &&
+              action.onImplement && (
+                <button
+                  type="button"
+                  data-testid="implement-plan"
+                  className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-sm text-white hover:opacity-90"
+                  onClick={() => action.onImplement?.(segment.responseId!)}
+                >
+                  实施计划
+                </button>
+              )}
+          </section>
+        )
+      )}
+    </>
+  );
+}
 /**
  * 中栏上部：消息流（GLOSSARY「消息流」「消息段」「轮次」「过程段」「跟随」）。
  * 渲染三层（ADR 0011 呈现分层、ADR 0015 逐段呈现）：单段视图按类型分派 →
@@ -88,6 +152,8 @@ import { PlanMarkerRow } from "./WorkPlanCard";
  */
 export function MessageStream(props: {
   items: MessageSegment[];
+  canImplementPlan?: boolean;
+  onImplementPlan?: (messageId: string) => void;
   /** 宿主执行态：最后一轮在执行期间视为运行中（操作栏不提前出现，工具间隙不闪断） */
   streaming?: boolean;
   /**
@@ -118,6 +184,54 @@ export function MessageStream(props: {
   /** /status 报告块关闭（ADR 0031）：按段 id 从消息列表移除该报告 */
   onDismissStatus?: (id: string) => void;
 }) {
+  const proposalMessages: Pick<
+    StoredMessage,
+    "id" | "role" | "content" | "collaborationMode" | "aborted"
+  >[] = [];
+  for (const item of props.items) {
+    if (item.kind === "user" || item.kind === "error")
+      proposalMessages.push({
+        id: item.id,
+        role: item.kind,
+        content: item.content,
+      });
+    if (item.kind !== "assistant") continue;
+    const previous = proposalMessages.at(-1);
+    if (previous?.id === item.responseId) {
+      previous.content += item.content;
+      previous.aborted =
+        item.interrupted || item.streaming || !item.completedAt;
+    } else
+      proposalMessages.push({
+        id: item.responseId ?? item.id,
+        role: "assistant",
+        content: item.content,
+        collaborationMode: item.collaborationMode,
+        aborted: item.interrupted || item.streaming || !item.completedAt,
+      });
+  }
+  const proposal =
+    props.canImplementPlan &&
+    !props.streaming &&
+    !props.loading &&
+    !props.compacting
+      ? latestProposedPlan(proposalMessages)
+      : null;
+  const proposalSegment = proposal
+    ? [...props.items]
+        .reverse()
+        .find(
+          (item) =>
+            item.kind === "assistant" &&
+            item.responseId === proposal.messageId &&
+            parseProposedPlan(item.content).some(
+              (part) =>
+                part.kind === "plan" &&
+                part.complete &&
+                part.content.trim() === proposal.content
+            )
+        )
+    : undefined;
   const now = useLocalDay();
   const contentWidthClass = props.contentWidthClass ?? TASK_CONTENT_WIDTH_CLASS;
   const container = useRef<HTMLDivElement>(null);
@@ -366,25 +480,32 @@ export function MessageStream(props: {
               data-testid="message-list"
               className={`${contentWidthClass} flex flex-col gap-6`}
             >
-              <ContentCommitContext.Provider
-                key={props.taskId}
-                value={followContentCommit}
+              <ProposedPlanContext.Provider
+                value={{
+                  segmentId: proposalSegment?.id ?? null,
+                  onImplement: props.onImplementPlan,
+                }}
               >
-                {turns.map((turn) => (
-                  <TurnGroupItem
-                    key={turn.turnId}
-                    turn={turn}
-                    now={now}
-                    questionDraft={props.questionDraft}
-                    taskTitle={props.taskTitle}
-                    planIndexById={planIndexById}
-                    terminalNames={terminalNames}
-                    onOpenSubagent={props.onOpenSubagent}
-                    onOpenTerminal={props.onOpenTerminal}
-                    onDismissStatus={props.onDismissStatus}
-                  />
-                ))}
-              </ContentCommitContext.Provider>
+                <ContentCommitContext.Provider
+                  key={props.taskId}
+                  value={followContentCommit}
+                >
+                  {turns.map((turn) => (
+                    <TurnGroupItem
+                      key={turn.turnId}
+                      turn={turn}
+                      now={now}
+                      questionDraft={props.questionDraft}
+                      taskTitle={props.taskTitle}
+                      planIndexById={planIndexById}
+                      terminalNames={terminalNames}
+                      onOpenSubagent={props.onOpenSubagent}
+                      onOpenTerminal={props.onOpenTerminal}
+                      onDismissStatus={props.onDismissStatus}
+                    />
+                  ))}
+                </ContentCommitContext.Provider>
+              </ProposedPlanContext.Provider>
               {props.compacting === true && (
                 <li
                   data-testid="compacting-indicator"
@@ -639,7 +760,14 @@ function SegmentView(props: {
   if (segment.kind === "thinking") {
     return <ThinkingBlock segment={segment} />;
   }
-  if (segment.kind === "assistant" && props.processAssistant === true) {
+  if (
+    segment.kind === "assistant" &&
+    props.processAssistant === true &&
+    !(
+      segment.collaborationMode === "plan" &&
+      parseProposedPlan(segment.content).some((part) => part.kind === "plan")
+    )
+  ) {
     return <ProcessTextBlock segment={segment} />;
   }
   return (
@@ -907,10 +1035,7 @@ function MessageBubble(props: {
           D 设计语言：正文 15px + 行高 1.75（组件级规则，原型 message-assistant 段） */}
       <div className="markdown text-[0.9375rem] leading-[1.75]">
         <div data-testid="assistant-content">
-          <StreamingMarkdownContent
-            content={segment.content}
-            streaming={segment.streaming === true}
-          />
+          <ProposedPlanContent segment={segment} />
         </div>
         {/* 流式指示已统一到消息流底部「运行中」行（running-indicator），
             气泡内不再内联转圈 */}

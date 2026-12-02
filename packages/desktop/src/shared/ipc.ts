@@ -147,6 +147,7 @@ export const IPC = {
     messages: "tasks:messages",
     /** 发送消息；流式事件经 taskEvents 推送 */
     send: "tasks:send",
+    implementPlan: "tasks:implementPlan",
     /** 停止按钮：打断指定任务运行中的本轮（流式输出或工具执行）；空闲返回 false */
     interrupt: "tasks:interrupt",
     /** 输入队列（票 02）：手动恢复——清暂停标志并立即从队首继续逐条消费 */
@@ -690,6 +691,8 @@ export interface CodexLikeApi {
 
 /** 任务域 API：`window.codexlike.tasks` 的形状。 */
 export interface TaskApi {
+  /** Host validates the latest complete proposal and starts it once in default mode. */
+  implementPlan(taskId: string, messageId: string): Promise<WorkbenchEntry>;
   start(input: StartTaskInput): Promise<TaskRecord>;
   /** 仅调整归属；null 移出项目，移入由宿主校验实际目录及活动状态。 */
   setProject(

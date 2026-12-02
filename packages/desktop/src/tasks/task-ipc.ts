@@ -1,3 +1,4 @@
+import { latestProposedPlan } from "@codexlike/agent-core/node";
 import { parseCollaborationMode } from "@codexlike/agent-core";
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
@@ -803,7 +804,8 @@ export function registerTaskHandlers(options: {
    *   （消息流不产生用户气泡）；发送参数取任务当前的发送偏好。
    */
   async function deliverMessage(input: {
-    source: "user" | "queue" | "goal";
+    source: "user" | "queue" | "goal" | "implementation";
+    planMessageId?: string;
     taskId: unknown;
     text: unknown;
     profileId?: unknown;
@@ -956,6 +958,7 @@ export function registerTaskHandlers(options: {
     } else if (taskQueue.isFull()) {
       throw new Error("任务并发已满，等待空位后自动重试");
     }
+    if (input.planMessageId) assertImplementable(taskId, input.planMessageId);
     // 宿主原子占位，第二次 send 不得覆盖第一轮的中断通道。
     const { executionId, controller, rollbackLive, end } = beginExecution(
       taskId,
@@ -989,6 +992,21 @@ export function registerTaskHandlers(options: {
       const iterator = execution[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (first.done !== true) {
+        if (input.planMessageId) {
+          const key = workbenchKey({ kind: "task", taskId });
+          const entry = manager.readWorkbench(key);
+          if (entry)
+            manager.writeWorkbench(key, {
+              revision: entry.revision + 1,
+              value: {
+                ...entry.value,
+                preferences: {
+                  ...entry.value.preferences,
+                  collaborationMode: "default",
+                },
+              },
+            });
+        }
         manager.markUsed(taskId);
         // 目标进行中：循环自此在本进程存活——终态事件下发时任务不会呈现为空闲
         goals.turnStarted(taskId);
@@ -1037,6 +1055,52 @@ export function registerTaskHandlers(options: {
       throw error;
     }
   }
+
+  const implementing = new Set<string>();
+  function assertImplementable(taskId: string, messageId: string) {
+    assertOpen();
+    const record = manager.list().find((task) => task.id === taskId);
+    const entry = manager.readWorkbench(workbenchKey({ kind: "task", taskId }));
+    if (
+      !record ||
+      record.archivedAt ||
+      entry?.value.preferences.collaborationMode !== "plan"
+    )
+      throw new Error("任务不在计划模式或已不可用");
+    if (
+      management.execution(taskId)?.running ||
+      taskQueue.isQueued(taskId) ||
+      queues.snapshot(taskId).length ||
+      goals.isRunning(taskId)
+    )
+      throw new Error("请等待任务空闲后实施计划");
+    const proposal = latestProposedPlan(manager.messages(taskId));
+    if (!proposal || proposal.messageId !== messageId)
+      throw new Error("方案已修订或尚未完整，请审阅最新方案");
+    return proposal;
+  }
+  ipcMain.handle(
+    IPC.tasks.implementPlan,
+    async (_e, taskId: unknown, messageId: unknown) => {
+      if (typeof taskId !== "string" || typeof messageId !== "string")
+        throw new Error("实施计划参数不合法");
+      if (implementing.has(taskId)) throw new Error("实施计划正在发送");
+      const proposal = assertImplementable(taskId, messageId);
+      implementing.add(taskId);
+      try {
+        await deliverMessage({
+          source: "implementation",
+          taskId,
+          planMessageId: messageId,
+          collaborationMode: "default",
+          text: `请实施以下已审阅的计划，保留当前任务上下文：\n\n${proposal.content}`,
+        });
+        return manager.readWorkbench(workbenchKey({ kind: "task", taskId }))!;
+      } finally {
+        implementing.delete(taskId);
+      }
+    }
+  );
 
   /** 渲染层发送入口（tasks.send IPC）：忙时入队、等待用户交互时拒绝、空闲直发。 */
   async function send(

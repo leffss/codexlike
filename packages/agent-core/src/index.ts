@@ -248,3 +248,5 @@ export type {
   ToolResultSnapshot,
   ToolResultPage,
 } from "./tools/types";
+
+export { parseProposedPlan, latestProposedPlan } from "./task/proposed-plan";

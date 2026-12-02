@@ -8,6 +8,8 @@ import { IPC, type CodexLikeApi, type TaskApi } from "./shared/ipc";
 /** 任务域命名空间工厂：转发到 tasks:* channel。 */
 function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
   return {
+    implementPlan: (taskId, messageId) =>
+      ipcRenderer.invoke(channels.implementPlan, taskId, messageId),
     start: (input) => ipcRenderer.invoke(channels.start, input),
     setProject: (id, projectId) =>
       ipcRenderer.invoke(channels.setProject, id, projectId),

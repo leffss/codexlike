@@ -30,6 +30,7 @@ import { subagentSegmentState } from "./subagent-status";
 
 /** 消息段公共底座：稳定序号 + 轮次标签 + 共享响应 id 关联 */
 interface SegmentBase {
+  collaborationMode?: import("@codexlike/agent-core").CollaborationMode;
   /** 段稳定 id（渲染 key；按 id 整段替换时不变） */
   id: string;
   /** 任务内单调稳定序号：仅随尾部追加递增，永不复用；整段替换保持原值 */
@@ -678,6 +679,7 @@ function messageSegments(
         ...base,
         seq: nextSeq([...segments, ...restored]),
         kind: "assistant",
+        collaborationMode: message.collaborationMode,
         content: message.content,
         // 完成时间沿用终态落库时刻，不取打开历史的当前时间。
         completedAt: message.aborted === true ? undefined : base.at,
@@ -758,8 +760,23 @@ export function applyTaskEvent(
       return items;
 
     case "assistant-start":
-      // 段由首个 delta / reasoning / 终态事件惰性建立：start 只是响应开始的标记
-      return items;
+      // Plan responses need their mode before the first streamed delimiter arrives.
+      if (
+        event.collaborationMode !== "plan" ||
+        items.some((item) => item.responseId === event.messageId)
+      )
+        return items;
+      return append(settleStreamingSegments(items, nowEpoch()), {
+        kind: "assistant",
+        id: segmentId("text", event.messageId, items),
+        seq: nextSeq(items),
+        turnId: deriveTurnId(items, event.messageId),
+        responseId: event.messageId,
+        collaborationMode: "plan",
+        content: "",
+        streaming: true,
+        at: nowEpoch(),
+      });
 
     case "assistant-delta":
     case "assistant-reasoning": {
@@ -767,6 +784,23 @@ export function applyTaskEvent(
       const messageId = event.messageId;
       const delta = event.delta;
       const last = items[items.length - 1];
+      if (
+        !isText &&
+        last?.kind === "assistant" &&
+        last.streaming &&
+        last.content === "" &&
+        last.responseId === messageId
+      ) {
+        return [
+          ...items.slice(0, -1),
+          {
+            ...last,
+            kind: "thinking",
+            id: segmentId("thinking", messageId, items),
+            content: delta,
+          },
+        ];
+      }
       // 流式文本追加（封闭集操作四）：只追加到末尾的流态段；
       // 任何隔断（工具卡、终态、其他响应的段）之后新起段，时序保真
       if (
@@ -790,6 +824,8 @@ export function applyTaskEvent(
         responseId: messageId,
         at: nowEpoch(),
         content: delta,
+        collaborationMode: items.find((item) => item.responseId === messageId)
+          ?.collaborationMode,
         streaming: true,
       });
     }
@@ -1050,6 +1086,11 @@ function finalizeResponse(
     items,
     parseIso(message.createdAt) ?? nowEpoch()
   );
+  next = next.map((item) =>
+    item.responseId === message.id
+      ? { ...item, collaborationMode: message.collaborationMode }
+      : item
+  );
   const hasTextSegments = next.some(
     (item) => item.kind === "assistant" && item.responseId === message.id
   );
@@ -1063,6 +1104,7 @@ function finalizeResponse(
       responseId: message.id,
       at: parseIso(message.createdAt),
       content: message.content,
+      collaborationMode: message.collaborationMode,
       completedAt: interrupted ? undefined : parseIso(message.createdAt),
       interrupted: interrupted || undefined,
     });
