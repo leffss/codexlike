@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable, Transform } from "node:stream";
@@ -144,6 +144,25 @@ async function ensureModel(
   return model;
 }
 
+function shortRecordingContextArgs(wav: Uint8Array): string[] {
+  // 仅对 UI 生成的 16 kHz 单声道 PCM WAV 使用缩短的上下文。
+  // 更长的录音保持完整上下文，否则后半段可能被截断。
+  if (wav.length < 44 || wav.length > 44 + 10 * 32_000) return [];
+  const header = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  if (
+    header.getUint32(16, true) !== 16 ||
+    header.getUint16(20, true) !== 1 ||
+    header.getUint16(22, true) !== 1 ||
+    header.getUint32(24, true) !== 16_000 ||
+    header.getUint16(34, true) !== 16 ||
+    header.getUint32(40, true) !== wav.length - 44 ||
+    Buffer.from(wav.subarray(36, 40)).toString() !== "data"
+  ) {
+    return [];
+  }
+  return ["-ac", "768"];
+}
+
 async function runWhisper(
   exe: string,
   model: string,
@@ -167,6 +186,9 @@ async function runWhisper(
           input,
           "-l",
           language,
+          "-t",
+          String(Math.min(8, availableParallelism())),
+          ...shortRecordingContextArgs(wav),
           "-otxt",
           "-of",
           output,
