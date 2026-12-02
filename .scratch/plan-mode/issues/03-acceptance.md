@@ -1,6 +1,6 @@
 # 03 完整验收
 
-Status: ready-for-agent
+Status: done
 
 Blocked by: 01, 02
 
@@ -8,8 +8,8 @@ Blocked by: 01, 02
 
 - [x] desktop e2e 覆盖新建和已有任务模式选择、调查问答、方案展示修订、显式实施和历史恢复。
 - [x] 验证模式队列快照、旧数据兼容、目标互锁与重复实施防护。
-- [ ] 构建、类型检查、相关测试和新增 e2e 实跑通过，直接检查退出码。
-- [ ] 更新 GLOSSARY 与必要 ADR，逐条记录验收结果并关闭各票。
+- [x] 构建、类型检查、相关测试和新增 e2e 实跑通过，直接检查退出码。
+- [x] 更新 GLOSSARY 与必要 ADR，逐条记录验收结果并关闭各票。
 
 ## Comments
 
@@ -31,4 +31,6 @@ Blocked by: 01, 02
 - 构建后串行执行 `pnpm --filter @codexlike/desktop run test:e2e:plan-mode`、`test:e2e:commands`、设置 `CODEXLIKE_E2E_INTERACTION_CASE=questions` 的 `test:e2e:interactions`、`test:e2e:goal-controls`，均退出码 0。plan-mode 包含新建初始态、已有任务选择器与 /plan、真实问答、流式标签、代码示例、修订、重启新旧方案及双击只发一次默认模式实施；目标控制包含暂停/恢复/编辑/清除及重启。
 - 模式输入队列提交快照、两类队列 SQLite 重开与缺省字段兼容、目标互锁、宿主实施校验和失败重试由已有真实 IPC/存储测试验证。本轮未重复添加等价测试。
 - 将 `plan-mode.mjs` 加入 desktop 的 `test:e2e:all` 固定列表，核对并补充 GLOSSARY 的 /plan 入口与计划模式定义、ADR 0037 的方案失效和宿主实施重试语义。
-- 待合入双轴审查修复（跨过程段方案呈现）后重建并最终复跑计划模式，再关闭本票。
+- 已合入双轴审查修复 `e9ba4e9`。扩展真实 `plan-mode.mjs` mock 响应，使普通代码示例的围栏与实际方案均跨思考过程段，并保留标签分片；断言初稿正文与验证步骤均可读、围栏示例不被认作方案，重启前即存在唯一实施入口。修复前以等待「方案初稿」超时实跑报红（退出码 1），修复后重建实跑通过（退出码 0）。
+- 合入修复后先遇到绕过包 test 前置构建导致的旧 core dist 假红（`parseProposedPlanRanges is not a function`）；执行 `pnpm typecheck` 重建 core 后，完整 `pnpm -r exec vitest run --maxWorkers=4 --testTimeout=30000` 再次退出码 0：core 63 文件 / 817 通过，desktop 79 文件 / 702 通过 / 1 跳过，UI 76 文件 / 876 通过，总计 2395 通过 / 1 跳过。
+- 最终 `pnpm typecheck`、`pnpm build`、`pnpm lint`、`pnpm check:adr`、`pnpm check:e2e-locators` 均退出码 0；lint 仍为相同的 9 项警告。最终构建后 `pnpm --filter @codexlike/desktop run test:e2e:plan-mode` 退出码 0，完整覆盖跨段方案、修订、重启与双击实施。其余三个相关 Electron 回归沿用上述已通过结果。票01/02已 done，本票全部验收完成。

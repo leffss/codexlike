@@ -30,15 +30,29 @@ const { server, port, seenBodies } = await startMockProvider((ctx) => {
         },
       ],
     });
-  if (seenBodies.length === 2)
-    return ctx.textChunksRound(
-      [
-        "调查完成。\n```xml\n<proposed_plan>\n代码示例\n</proposed_plan>\n```\n<proposed_",
-        "plan>\n# 方案初稿\n- 验证初稿\n",
-        "</proposed_plan>",
-      ],
-      100
-    );
+  if (seenBodies.length === 2) {
+    ctx.send({
+      delta: { content: "调查完成。\n```xml\n<proposed_plan>\n代码示例\n" },
+      finish_reason: null,
+    });
+    ctx.send({
+      delta: { reasoning_content: "核对代码示例与实际方案的区别" },
+      finish_reason: null,
+    });
+    ctx.send({
+      delta: { content: "</proposed_plan>\n```\n<proposed_" },
+      finish_reason: null,
+    });
+    ctx.send({
+      delta: { content: "plan>\n# 方案初稿\n" },
+      finish_reason: null,
+    });
+    ctx.send({
+      delta: { reasoning_content: "补齐方案验证步骤" },
+      finish_reason: null,
+    });
+    return ctx.textChunksRound(["- 验证初稿\n", "</proposed_plan>"], 100);
+  }
   if (seenBodies.length === 3)
     return ctx.textChunksRound(
       ["<proposed_plan>\n# 修订方案\n- 运行修订测试\n", "</proposed_plan>"],
@@ -76,8 +90,19 @@ try {
     .filter({ hasText: "方案初稿" })
     .waitFor();
   assert(
-    (await window.getByTestId("proposed-plan").count()) === 1,
-    "代码围栏中的标签不是方案"
+    (await window
+      .getByTestId("proposed-plan")
+      .filter({ hasText: "代码示例" })
+      .count()) === 0,
+    "跨过程段的代码围栏中的标签不是方案"
+  );
+  await window
+    .getByTestId("proposed-plan")
+    .filter({ hasText: "验证初稿" })
+    .waitFor();
+  assert(
+    (await window.getByTestId("implement-plan").count()) === 1,
+    "跨过程段的完整方案在重启前即可实施"
   );
   await composer.fill("修订方案");
   await composer.press("Enter");
