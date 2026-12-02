@@ -14,6 +14,11 @@ const configurations = [
   { name: "base-auto", model: "ggml-base.bin", language: "auto" },
   { name: "base-zh", model: "ggml-base.bin", language: "zh" },
   { name: "small-zh", model: "ggml-small.bin", language: "zh" },
+  {
+    name: "turbo-q5-zh",
+    model: "ggml-large-v3-turbo-q5_0.bin",
+    language: "zh",
+  },
 ];
 
 function normalized(text) {
@@ -144,12 +149,21 @@ const smallZhErrors = summary.find(
 const smallReductionVsBaseZh = baseZhErrors
   ? Math.round(((baseZhErrors - smallZhErrors) / baseZhErrors) * 1000) / 10
   : null;
+const turboZhErrors = summary.find(
+  (row) => row.configuration === "turbo-q5-zh"
+).charErrors;
+const turboReductionVsSmallZh = smallZhErrors
+  ? Math.round(((smallZhErrors - turboZhErrors) / smallZhErrors) * 1000) / 10
+  : null;
 await writeFile(
   join(samplesDir, "results.json"),
-  `${JSON.stringify({ summary, smallReductionVsBaseZh, results }, null, 2)}\n`
+  `${JSON.stringify({ summary, smallReductionVsBaseZh, turboReductionVsSmallZh, results }, null, 2)}\n`
 );
 console.table(summary);
 console.log(
   `small 相对 base + 中文的错误字符数下降：${smallReductionVsBaseZh === null ? "基线无错误，无法计算" : `${smallReductionVsBaseZh}%`}`
+);
+console.log(
+  `turbo-q5 相对 small + 中文的错误字符数下降：${turboReductionVsSmallZh === null ? "基线无错误，无法计算" : `${turboReductionVsSmallZh}%`}`
 );
 console.log(`逐条结果已保存到 ${join(samplesDir, "results.json")}`);

@@ -23,10 +23,10 @@ const ENGINE_URL =
 const ENGINE_SHA256 =
   "6ba69e3482d7826214f90a6a9c84ca07782aec1e1d0c6a7c30c994fd5d816ccb";
 const MODEL_URL =
-  "https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-small.bin";
+  "https://huggingface.co/ggerganov/whisper.cpp/resolve/fb5ed9369c26eaf08392504d8446da431e0fffb9/ggml-large-v3-turbo-q5_0.bin";
 const MODEL_SHA256 =
-  "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b";
-const MODEL_BYTES = 487_601_967;
+  "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2";
+const MODEL_BYTES = 574_041_195;
 export const MAX_VOICE_WAV_BYTES = 4_000_000;
 
 function aborted(signal: AbortSignal): void {
@@ -131,7 +131,7 @@ async function ensureModel(
   signal: AbortSignal,
   report: (stage: VoiceProgress["stage"], percent: number | null) => void
 ): Promise<string> {
-  const model = join(root, "ggml-small.bin");
+  const model = join(root, "ggml-large-v3-turbo-q5_0.bin");
   if ((await stat(model).catch(() => null))?.size === MODEL_BYTES) return model;
   await downloadVerified(
     MODEL_URL,
