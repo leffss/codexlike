@@ -22,7 +22,7 @@ export function OriginalToolDetails({
       >
         {label}
         <span className="shrink-0">
-          {open ? "收起原次工具详情" : "查看原次工具详情"}
+          {open ? "收起原始工作详情" : "查看原始工作详情"}
         </span>
       </button>
       {open && (
