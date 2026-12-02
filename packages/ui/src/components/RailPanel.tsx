@@ -69,6 +69,7 @@ const RAIL_TAB_ITEMS = [
   { key: "subagents", label: "子代理" },
   { key: "terminals", label: "终端" },
 ] as const;
+type RailTab = (typeof RAIL_TAB_ITEMS)[number]["key"];
 
 /**
  * 宽度夹取（拖拽与方向键共用）：右栏最小宽 RAIL_MIN_WIDTH、上限 max
@@ -102,6 +103,8 @@ const EMPTY_SNAPSHOT_TEXT: Record<SnapshotKey, string> = {
 export function RailPanel(props: {
   /** 右栏展开态（状态在 WorkspacePage，标题栏开关驱动）；关闭时不渲染节点 */
   open: boolean;
+  /** 关闭最后一个 tab 时收起右栏 */
+  onClose: () => void;
   /** 当前任务 ID；null（草稿/未选任务）改动 tab 显示提示、不拉 git 状态 */
   taskId: string | null;
   taskTitle: string | null;
@@ -142,9 +145,10 @@ export function RailPanel(props: {
 }) {
   const taskId = props.taskId;
   const hasTask = taskId !== null;
-  const [tab, setTab] = useState<
-    "changes" | "resources" | "subagents" | "terminals"
-  >("changes");
+  const [tab, setTab] = useState<RailTab>("changes");
+  const [closedTabs, setClosedTabs] = useState<ReadonlySet<RailTab>>(
+    () => new Set()
+  );
   const [selected, setSelected] = useState<GitFileChange | null>(null);
   const [snapshot, setSnapshot] = useState<SnapshotKey>("preview");
   /** 「被遮挡 tab」下拉：窄右栏下 tab 行横向滚动，靠这个菜单直达任意 tab */
@@ -177,6 +181,38 @@ export function RailPanel(props: {
   useEffect(() => {
     if (!props.open) setTabMenuOpen(false);
   }, [props.open]);
+  const previousOpen = useRef(props.open);
+  useEffect(() => {
+    if (props.open && !previousOpen.current) {
+      setClosedTabs(new Set());
+    }
+    previousOpen.current = props.open;
+  }, [props.open]);
+  function selectTab(next: RailTab) {
+    setClosedTabs((closed) => {
+      if (!closed.has(next)) return closed;
+      const updated = new Set(closed);
+      updated.delete(next);
+      return updated;
+    });
+    setTab(next);
+  }
+  function closeTab(closing: RailTab) {
+    const remaining = RAIL_TAB_ITEMS.map((item) => item.key).filter(
+      (key) => key !== closing && !closedTabs.has(key)
+    );
+    setClosedTabs((closed) => new Set([...closed, closing]));
+    if (remaining.length === 0) {
+      props.onClose();
+    } else if (tab === closing) {
+      const index = RAIL_TAB_ITEMS.findIndex((item) => item.key === closing);
+      const next =
+        remaining.find(
+          (key) => RAIL_TAB_ITEMS.findIndex((item) => item.key === key) > index
+        ) ?? remaining.at(-1);
+      if (next !== undefined) setTab(next);
+    }
+  }
   // 切 tab 后把当前激活 tab 滚进可视区（含从下拉切到被遮挡的 tab）：
   // 保证「当前 focus 的 tab」始终可见，不被横向滚动区裁掉。
   useEffect(() => {
@@ -274,14 +310,14 @@ export function RailPanel(props: {
   // WorkspacePage 侧完成；选中与滚动到项在 SubagentRailPanelBody 内）
   const subagentFocus = props.subagentFocus;
   useEffect(() => {
-    if (subagentFocus !== null) setTab("subagents");
+    if (subagentFocus !== null) selectTab("subagents");
   }, [subagentFocus]);
 
   // 消息流终端标记行点击定位（ADR 0033 票 06）：切到终端 tab（开右栏由
   // WorkspacePage 侧完成；直跳详情页与幂等守卫在 TerminalRailPanelBody 内）
   const terminalFocus = props.terminalFocus;
   useEffect(() => {
-    if (terminalFocus !== null) setTab("terminals");
+    if (terminalFocus !== null) selectTab("terminals");
   }, [terminalFocus]);
 
   // tab 徽章：运行中/排队中的子代理数（已完成不计数，title 说明语义）
@@ -322,92 +358,148 @@ export function RailPanel(props: {
   // tab 按钮组（两种行结构共用：默认自动换行；带行尾插槽时单行滚动）
   const tabButtons = (
     <>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "changes"}
-        data-testid="rail-tab-changes"
-        onClick={() => setTab("changes")}
-        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
-          tab === "changes"
-            ? "bg-surface-muted font-semibold text-fg"
-            : "text-fg-muted hover:bg-hover hover:text-fg"
-        }`}
-      >
-        改动
-        {/* 具体修改数紧跟标题（不截断；标题栏开关角标才有 99+ 限制） */}
-        <span
-          className={`ml-1 rounded-full px-1.5 py-0.5 text-xs ${
-            files.length > 0
-              ? tab === "changes"
-                ? "bg-accent/15 text-accent"
-                : "bg-accent/10 text-fg-muted"
-              : "bg-surface-muted text-fg-subtle"
-          }`}
-        >
-          {files.length}
-        </span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "resources"}
-        data-testid="rail-tab-resources"
-        onClick={() => setTab("resources")}
-        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
-          tab === "resources"
-            ? "bg-surface-muted font-semibold text-fg"
-            : "text-fg-muted hover:bg-hover hover:text-fg"
-        }`}
-      >
-        规范与技能
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "subagents"}
-        data-testid="rail-tab-subagents"
-        onClick={() => setTab("subagents")}
-        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
-          tab === "subagents"
-            ? "bg-surface-muted font-semibold text-fg"
-            : "text-fg-muted hover:bg-hover hover:text-fg"
-        }`}
-      >
-        子代理
-        {runningSubagents > 0 && (
-          <span
-            data-testid="subagent-rail-badge"
-            title={`${runningSubagents} 个子代理运行中或排队（不含已完成）`}
-            className="ml-1 rounded-full bg-warn-bg px-1.5 py-0.5 text-xs text-warn-fg"
+      {!closedTabs.has("changes") && (
+        <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "changes"}
+            data-testid="rail-tab-changes"
+            onClick={() => selectTab("changes")}
+            className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+              tab === "changes"
+                ? "bg-surface-muted font-semibold text-fg"
+                : "text-fg-muted hover:bg-hover hover:text-fg"
+            }`}
           >
-            {runningSubagents}
-          </span>
-        )}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={tab === "terminals"}
-        data-testid="rail-tab-terminals"
-        onClick={() => setTab("terminals")}
-        className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
-          tab === "terminals"
-            ? "bg-surface-muted font-semibold text-fg"
-            : "text-fg-muted hover:bg-hover hover:text-fg"
-        }`}
-      >
-        终端
-        {runningTerminals > 0 && (
-          <span
-            data-testid="terminal-rail-badge"
-            title={`${runningTerminals} 个终端会话运行中（不含已退出）`}
-            className="ml-1 rounded-full bg-warn-bg px-1.5 py-0.5 text-xs text-warn-fg"
+            改动
+            {/* 具体修改数紧跟标题（不截断；标题栏开关角标才有 99+ 限制） */}
+            <span
+              className={`ml-1 rounded-full px-1.5 py-0.5 text-xs ${
+                files.length > 0
+                  ? tab === "changes"
+                    ? "bg-accent/15 text-accent"
+                    : "bg-accent/10 text-fg-muted"
+                  : "bg-surface-muted text-fg-subtle"
+              }`}
+            >
+              {files.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            data-testid="rail-tab-close-changes"
+            aria-label="关闭改动"
+            title="关闭改动"
+            onClick={() => closeTab("changes")}
+            className="rounded p-1 text-fg-subtle hover:text-fg"
           >
-            {runningTerminals}
-          </span>
-        )}
-      </button>
+            ×
+          </button>
+        </div>
+      )}
+      {!closedTabs.has("resources") && (
+        <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "resources"}
+            data-testid="rail-tab-resources"
+            onClick={() => selectTab("resources")}
+            className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+              tab === "resources"
+                ? "bg-surface-muted font-semibold text-fg"
+                : "text-fg-muted hover:bg-hover hover:text-fg"
+            }`}
+          >
+            规范与技能
+          </button>
+          <button
+            type="button"
+            data-testid="rail-tab-close-resources"
+            aria-label="关闭规范与技能"
+            title="关闭规范与技能"
+            onClick={() => closeTab("resources")}
+            className="rounded p-1 text-fg-subtle hover:text-fg"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {!closedTabs.has("subagents") && (
+        <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "subagents"}
+            data-testid="rail-tab-subagents"
+            onClick={() => selectTab("subagents")}
+            className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+              tab === "subagents"
+                ? "bg-surface-muted font-semibold text-fg"
+                : "text-fg-muted hover:bg-hover hover:text-fg"
+            }`}
+          >
+            子代理
+            {runningSubagents > 0 && (
+              <span
+                data-testid="subagent-rail-badge"
+                title={`${runningSubagents} 个子代理运行中或排队（不含已完成）`}
+                className="ml-1 rounded-full bg-warn-bg px-1.5 py-0.5 text-xs text-warn-fg"
+              >
+                {runningSubagents}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="rail-tab-close-subagents"
+            aria-label="关闭子代理"
+            title="关闭子代理"
+            onClick={() => closeTab("subagents")}
+            className="rounded p-1 text-fg-subtle hover:text-fg"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      {!closedTabs.has("terminals") && (
+        <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "terminals"}
+            data-testid="rail-tab-terminals"
+            onClick={() => selectTab("terminals")}
+            className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
+              tab === "terminals"
+                ? "bg-surface-muted font-semibold text-fg"
+                : "text-fg-muted hover:bg-hover hover:text-fg"
+            }`}
+          >
+            终端
+            {runningTerminals > 0 && (
+              <span
+                data-testid="terminal-rail-badge"
+                title={`${runningTerminals} 个终端会话运行中（不含已退出）`}
+                className="ml-1 rounded-full bg-warn-bg px-1.5 py-0.5 text-xs text-warn-fg"
+              >
+                {runningTerminals}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            data-testid="rail-tab-close-terminals"
+            aria-label="关闭终端"
+            title="关闭终端"
+            onClick={() => closeTab("terminals")}
+            className="rounded p-1 text-fg-subtle hover:text-fg"
+          >
+            ×
+          </button>
+        </div>
+      )}
     </>
   );
 
@@ -493,7 +585,7 @@ export function RailPanel(props: {
                     aria-checked={tab === item.key}
                     data-testid={`rail-tab-menu-item-${item.key}`}
                     onClick={() => {
-                      setTab(item.key);
+                      selectTab(item.key);
                       setTabMenuOpen(false);
                     }}
                     className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
@@ -503,6 +595,9 @@ export function RailPanel(props: {
                     }`}
                   >
                     <span className="flex-1">{item.label}</span>
+                    {closedTabs.has(item.key) && (
+                      <span className="text-fg-subtle">已关闭</span>
+                    )}
                     {tab === item.key && (
                       <span aria-hidden="true" className="text-accent">
                         ✓

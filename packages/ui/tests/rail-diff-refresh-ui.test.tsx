@@ -32,6 +32,7 @@ function props(
 ): ComponentProps<typeof RailPanel> {
   return {
     open: true,
+    onClose() {},
     taskId: "a",
     taskTitle: "检视",
     selectedProfileId: "profile",

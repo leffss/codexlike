@@ -498,6 +498,22 @@ async function main() {
       );
     }
 
+    await openRailPanel(window, "changes");
+    for (const tab of ["changes", "resources", "subagents", "terminals"]) {
+      await window.getByTestId(`rail-tab-close-${tab}`).click();
+      assert(
+        (await window.getByTestId(`rail-tab-${tab}`).count()) === 0,
+        `${tab} tab 关闭后应从 tab 行消失`
+      );
+    }
+    await window.getByTestId("rail-panel").waitFor({ state: "hidden" });
+    await openRailPanel(window, "terminals");
+    assert(
+      (await window.getByTestId("rail-tab-changes").count()) === 1,
+      "右栏重新展开后恢复全部 tab"
+    );
+    await closeRailPanel(window);
+
     // 默认与窄窗口下右栏 tab 互斥切换：右栏宽受容器夹取（默认 400 与
     // 「行宽 − 正文最小宽 480」取小），消息流保底不低于正文最小宽；
     // 标题栏控件仍可见、不越出窗口。
@@ -579,10 +595,12 @@ async function main() {
       );
       // 桌面双卡（A）：窄右栏下 tab 行横向滚动（被遮挡 tab 由行首下拉菜单
       // 直达），tab 按钮会被滚动容器裁切——边界断言只覆盖非滚动控件
-      // （行首菜单、刷新、提交等），排除 role="tab" 的滚动按钮。
+      // （行首菜单、刷新、提交等），排除横向滚动的 tab 与关闭按钮。
       for (const button of await window
         .getByTestId("rail-panel")
-        .locator("button:not([role='tab'])")
+        .locator(
+          "button:not([role='tab']):not([data-testid^='rail-tab-close-'])"
+        )
         .all()) {
         const box = await button.boundingBox();
         assert(

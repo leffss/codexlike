@@ -2480,6 +2480,7 @@ export function WorkspacePage(props: {
             </div>
             <RailPanel
               open={railOpen}
+              onClose={() => setRailOpen(false)}
               taskId={currentId}
               taskTitle={current?.title ?? null}
               selectedProfileId={selectedProfileId}

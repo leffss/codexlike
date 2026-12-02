@@ -827,6 +827,7 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
   ): Parameters<typeof RailPanel>[0] {
     return {
       open: true,
+      onClose() {},
       taskId: "task-1",
       taskTitle: "重构主窗口布局",
       selectedProfileId: "prof-1",

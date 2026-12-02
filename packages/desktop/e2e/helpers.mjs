@@ -206,6 +206,7 @@ const RAIL_PANEL_TESTIDS = {
   changes: "changes-panel",
   resources: "resources-panel",
   subagents: "subagents-panel",
+  terminals: "terminals-panel",
 };
 
 export async function openRailPanel(window, tab = "changes") {
