@@ -29,10 +29,13 @@ function toolResult(body, callId) {
 }
 
 /** 计划清单（三步：a/b/c），status 覆盖生成各版本 */
+const longActiveStep =
+  "读 renderer 侧实现：useComposerAttachments、attachmentUpload、工具栏按钮、drop/paste 路由";
+
 function plan(statuses) {
   const names = [
     "调研布局代码" + "中文计划🧭证据".repeat(23),
-    "梳理分区清单",
+    longActiveStep,
     "输出布局方案" + "中文计划📋证据".repeat(23),
   ];
   return {
@@ -128,8 +131,33 @@ async function main() {
     assert(
       (await window
         .getByTestId("process-pill-popover-plan-state")
-        .textContent()) === "梳理分区清单",
+        .textContent()) === longActiveStep,
       "浮层头部应预览当前步骤"
+    );
+    const headerLayout = await window.evaluate(() => {
+      const popover = document.querySelector(
+        '[data-testid="process-pill-popover-plan"]'
+      );
+      const title = [...popover.querySelectorAll("span")].find((span) =>
+        span.textContent?.startsWith("工作计划 ·")
+      );
+      const preview = popover.querySelector(
+        '[data-testid="process-pill-popover-plan-state"]'
+      );
+      return {
+        titleHeight: title.getBoundingClientRect().height,
+        titleRight: title.getBoundingClientRect().right,
+        previewLeft: preview.getBoundingClientRect().left,
+        previewHeight: preview.getBoundingClientRect().height,
+        previewClipped: preview.scrollWidth > preview.clientWidth,
+      };
+    });
+    assert(
+      headerLayout.titleHeight <= 20 &&
+        headerLayout.previewHeight <= 20 &&
+        headerLayout.titleRight <= headerLayout.previewLeft &&
+        headerLayout.previewClipped,
+      `长步骤应在头部单行省略，标题保持完整：${JSON.stringify(headerLayout)}`
     );
     await window.getByTestId("process-pill-plan").click();
     assert(

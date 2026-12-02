@@ -361,14 +361,19 @@ export function ProcessPillsBar(props: {
               kind={openKey}
               className="size-3.5 shrink-0 text-accent"
             />
-            {openKey === "plan"
-              ? `工作计划 · ${steps.length} 步`
-              : openKey === "subagents"
-                ? `子代理 · ${subagents.length} 个`
-                : `终端 · ${sessions.length} 个`}
+            <span className="shrink-0 whitespace-nowrap">
+              {openKey === "plan"
+                ? `工作计划 · ${steps.length} 步`
+                : openKey === "subagents"
+                  ? `子代理 · ${subagents.length} 个`
+                  : `终端 · ${sessions.length} 个`}
+            </span>
             <span
               data-testid={`process-pill-popover-${openKey}-state`}
-              className="ml-auto font-mono text-[10px] text-fg-subtle"
+              title={
+                openKey === "plan" && !allDone ? active?.content : undefined
+              }
+              className="ml-auto min-w-0 flex-1 truncate text-right font-mono text-[10px] text-fg-subtle"
             >
               {openKey === "plan" && allDone
                 ? "全部完成"
