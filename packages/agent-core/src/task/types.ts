@@ -1,3 +1,4 @@
+import type { CollaborationMode } from "./collaboration-mode";
 /**
  * 任务域类型（见 GLOSSARY.md「任务」「工作区」「工具注册表」）。
  * 全部可 JSON 序列化：TaskEvent 经 Electron IPC 转发到渲染进程，
@@ -131,6 +132,7 @@ export type MessageRole =
 
 /** 消息记录（messages 表一行） */
 export interface StoredMessage {
+  collaborationMode?: CollaborationMode;
   id: string;
   taskId: string;
   role: MessageRole;
@@ -310,7 +312,11 @@ export type TaskEvent =
    * 上下文），但消息流不呈现为用户消息。轮内的其余事件与普通回合相同。
    */
   | { type: "goal-continuation"; message: StoredMessage }
-  | { type: "assistant-start"; messageId: string }
+  | {
+      type: "assistant-start";
+      messageId: string;
+      collaborationMode?: CollaborationMode;
+    }
   | { type: "assistant-delta"; messageId: string; delta: string }
   /**
    * 模型思考过程的流式增量（GLOSSARY「思考档位」，OpenAI 兼容端点的 reasoning_content）。

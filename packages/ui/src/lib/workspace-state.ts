@@ -28,6 +28,7 @@ export interface NewTaskDraft {
   providerProfileId: string;
   /** 首条消息所用具体模型（票 02 二元组）；空串 = 未显式选（回退第一项） */
   model: string;
+  collaborationMode?: import("@codexlike/agent-core").CollaborationMode;
   thinkingEffort: ThinkingEffort;
   approvalMode: ApprovalMode;
   busy: boolean;
@@ -214,6 +215,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
           preferences: {
             providerProfileId: snapshot.providerProfileId,
             model: snapshot.model,
+            collaborationMode: snapshot.collaborationMode ?? "default",
             thinkingEffort: snapshot.thinkingEffort,
             approvalMode: snapshot.approvalMode,
           },

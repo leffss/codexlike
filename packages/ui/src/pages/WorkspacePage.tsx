@@ -1,3 +1,4 @@
+import type { CollaborationMode } from "@codexlike/agent-core";
 import {
   useCallback,
   useEffect,
@@ -307,6 +308,17 @@ export function WorkspacePage(props: {
   const creating = draft?.busy ?? false;
   const preferences =
     currentId === null ? null : workspaceState.preferences(currentId);
+  const collaborationMode = preferences?.collaborationMode ?? "default";
+  function setCollaborationMode(mode: CollaborationMode) {
+    if (mode === "plan" && goal?.status === "active") {
+      pushCommandFeedback("info", "请先暂停活跃目标，再进入计划模式");
+      return;
+    }
+    if (currentId !== null)
+      workspaceState.setPreferences(currentId, { collaborationMode: mode });
+    else if (draft)
+      workspaceState.editNewDraft(draft.projectId, { collaborationMode: mode });
+  }
   const thinkingEffort = preferences?.thinkingEffort ?? "auto";
   function setThinkingEffort(thinkingEffort: ThinkingEffort) {
     if (currentId !== null)
@@ -1067,6 +1079,7 @@ export function WorkspacePage(props: {
       mentionPaths,
       providerProfileId: draft.providerProfileId || undefined,
       model: draft.model || undefined,
+      collaborationMode: draft.collaborationMode ?? "default",
       thinkingEffort: draft.thinkingEffort,
       approvalMode: draft.approvalMode,
       goal: goal || undefined,
@@ -1124,7 +1137,8 @@ export function WorkspacePage(props: {
         mentionPaths.length === 0 ? undefined : mentionPaths,
         thinkingEffort,
         preferences?.approvalMode,
-        selectedModel || undefined
+        selectedModel || undefined,
+        collaborationMode
       );
       if (workspaceState.composer(currentId) === composerSnapshot)
         workspaceState.setComposer(currentId, "");
@@ -1466,6 +1480,7 @@ export function WorkspacePage(props: {
         providerProfileId: selectedProfileId,
         model: selectedModel || undefined,
         thinkingEffort,
+        collaborationMode,
         approvalMode: preferences?.approvalMode,
       });
       if (!isCurrent()) return;
@@ -1604,6 +1619,12 @@ export function WorkspacePage(props: {
   /** 斜杠命令执行（与等效 UI 操作走同一 IPC 通道，见 slash-command-actions） */
   async function runCommand(action: SlashCommandAction) {
     switch (action.type) {
+      case "enter-plan-mode":
+        setCollaborationMode("plan");
+        return;
+      case "plan-unexpected-argument":
+        pushCommandFeedback("info", "用法：/plan（不接受参数）");
+        return;
       case "needs-task":
         pushCommandFeedback("info", "该命令需要先选择一个任务");
         return;
@@ -1760,11 +1781,18 @@ export function WorkspacePage(props: {
       return;
     }
     if (submission.kind === "slash-command") {
+      if (submission.name === "plan" && goal?.status === "active") {
+        pushCommandFeedback(
+          "info",
+          "请先暂停活跃目标，再进入计划模式（输入已保留）"
+        );
+        return;
+      }
       // 忙时命令不入队不执行（spec 用户故事 16，票 05）：命令在错误的时机被
       // 延迟执行没有意义；提示后保留输入，回复结束后原样重发即可执行。
       // 目标进行中（ADR 0035）时任务恒为执行中，同一条规则照常生效——文案按
       // 目标状态说准（/compact 提示先暂停目标，见 busyCommandFeedback）。
-      if (streaming) {
+      if (streaming && submission.name !== "plan") {
         pushCommandFeedback(
           "info",
           busyCommandFeedback(submission.name, {
@@ -2467,6 +2495,8 @@ export function WorkspacePage(props: {
                       onSelectApprovalMode={(mode) =>
                         void selectApprovalMode(mode)
                       }
+                      collaborationMode={collaborationMode}
+                      onSelectCollaborationMode={setCollaborationMode}
                       thinkingEffort={
                         currentId === null ? null : thinkingEffort
                       }

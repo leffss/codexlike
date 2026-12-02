@@ -1706,3 +1706,48 @@ it("空的非 Git 项目显式持久存在；规范路径重复添加不创建�
   expect(await invoke("projects:list")).toEqual([project]);
   expect(await invoke("tasks:list")).toEqual([]);
 });
+
+it("计划模式与活跃目标互锁，暂停后可切入且重启保留", async () => {
+  const app = setup();
+  const model = await provider(app);
+  const task = app.manager.create({
+    workspacePath: app.workspace,
+    approvalMode: "assist",
+  });
+  const target = { kind: "task", taskId: task.id };
+  const saved = await invoke("workbench:read", target);
+  app.manager.setGoal(task.id, "调查目标");
+  const planned = {
+    revision: saved.revision + 1,
+    value: {
+      ...saved.value,
+      preferences: { ...saved.value.preferences, collaborationMode: "plan" },
+    },
+  };
+  expect(() => invoke("workbench:write", target, planned)).toThrow("先暂停");
+  await expect(
+    invoke(
+      "tasks:send",
+      task.id,
+      "讨论",
+      model.profile.id,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      "plan"
+    )
+  ).rejects.toThrow("先暂停");
+  app.manager.transitionGoal(task.id, "pause");
+  expect(invoke("workbench:write", target, planned).accepted).toBe(true);
+  await expect(invoke("tasks:goal-resume", task.id)).rejects.toThrow(
+    "默认模式"
+  );
+  await expect(invoke("tasks:goal-set", task.id, "新目标")).rejects.toThrow(
+    "默认模式"
+  );
+  app.reopen();
+  expect(
+    (await invoke("workbench:read", target)).value.preferences.collaborationMode
+  ).toBe("plan");
+});

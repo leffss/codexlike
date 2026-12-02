@@ -126,3 +126,25 @@ it("损坏的 mention_paths JSON 视作无引用，不阻塞队列恢复", () =>
   expect(entry.taskId).toBe("task-a");
   expect(entry.mentionPaths).toEqual([]);
 });
+
+it("两类队列重开后保留提交时的计划模式", () => {
+  const dbPath = tempDbPath("plan-mode-queues-");
+  const tasks = createSqliteTaskQueueStore(dbPath);
+  const inputs = createSqliteInputQueueStore(dbPath);
+  tasks.append({ ...ENTRY, collaborationMode: "plan" });
+  inputs.append("task-a", {
+    ...ENTRY,
+    id: "queued-message",
+    collaborationMode: "plan",
+  });
+  tasks.close();
+  inputs.close();
+  const restoredTasks = createSqliteTaskQueueStore(dbPath);
+  const restoredInputs = createSqliteInputQueueStore(dbPath);
+  cleanup.push(
+    () => restoredTasks.close(),
+    () => restoredInputs.close()
+  );
+  expect(restoredTasks.list()[0]?.collaborationMode).toBe("plan");
+  expect(restoredInputs.list("task-a")[0]?.collaborationMode).toBe("plan");
+});

@@ -493,3 +493,58 @@ it("等待用户交互（审批/问答）期间直调 send：明确中文报错�
     expect(invoke("view", task.id).queueState.queue).toEqual([])
   );
 }, 30_000);
+
+it("计划消息入队后按提交模式执行，后续默认消息不改变它", async () => {
+  const app = await setup();
+  const task = await invoke("start", {
+    requestId: "plan-snapshot",
+    projectId: null,
+    text: "初始",
+    collaborationMode: "plan",
+  });
+  await app.reply("初始", "调查", null);
+  await invoke(
+    "send",
+    task.id,
+    "计划队列",
+    app.profile.id,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "plan"
+  );
+  await invoke(
+    "send",
+    task.id,
+    "默认队列",
+    app.profile.id,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    "default"
+  );
+  expect(
+    invoke("view", task.id).queueState.queue.map(
+      (item: any) => item.collaborationMode
+    )
+  ).toEqual(["plan", "default"]);
+  await app.finish("初始");
+  await app.reply("计划队列");
+  await app.reply("默认队列");
+  await waitFor(() => expect(invoke("execution", task.id).running).toBe(false));
+  const messages = invoke("messages", task.id)
+    .filter((item: any) => item.kind === "message")
+    .map((item: any) => item.message);
+  expect(
+    messages
+      .filter((message: any) => message.role === "user")
+      .map((message: any) => message.collaborationMode)
+  ).toEqual(["plan", "plan", "default"]);
+  expect(
+    messages
+      .filter((message: any) => message.role === "assistant")
+      .map((message: any) => message.collaborationMode)
+  ).toEqual(["plan", "plan", "default"]);
+});

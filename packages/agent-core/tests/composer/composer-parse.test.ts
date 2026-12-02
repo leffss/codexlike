@@ -11,6 +11,7 @@ import {
 describe("SLASH_COMMANDS 命令表", () => {
   it("包含 /new /compact /rename /archive /model /status /goal 七个命令", () => {
     expect(SLASH_COMMANDS.map((command) => command.name)).toEqual([
+      "plan",
       "new",
       "compact",
       "rename",

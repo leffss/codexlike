@@ -1,3 +1,4 @@
+import { parseCollaborationMode } from "@codexlike/agent-core";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,6 +44,7 @@ interface QueueRow {
   mention_paths: string | null;
   provider_profile_id: string;
   model: string | null;
+  collaboration_mode: string | null;
   thinking_effort: string;
   approval_mode: string;
   created_at: string;
@@ -67,6 +69,9 @@ function toQueuedMessage(row: QueueRow): QueuedMessage {
     providerProfileId: row.provider_profile_id,
     // 存量行无 model 列值（票 02 前入队）：NULL 读回 null = 未显式选模型
     model: row.model,
+    ...(row.collaboration_mode == null
+      ? {}
+      : { collaborationMode: parseCollaborationMode(row.collaboration_mode) }),
     thinkingEffort: row.thinking_effort as QueuedMessage["thinkingEffort"],
     approvalMode: row.approval_mode as QueuedMessage["approvalMode"],
     createdAt: row.created_at,
@@ -83,8 +88,13 @@ export function createSqliteInputQueueStore(dbPath: string): InputQueueStore {
   } catch {
     // 列已存在
   }
+  const columns = db.prepare("PRAGMA table_info(input_queue)").all() as {
+    name: string;
+  }[];
+  if (!columns.some((column) => column.name === "collaboration_mode"))
+    db.exec("ALTER TABLE input_queue ADD COLUMN collaboration_mode TEXT");
   const appendStmt = db.prepare(
-    "INSERT INTO input_queue (id, task_id, position, text, mention_paths, provider_profile_id, model, thinking_effort, approval_mode, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO input_queue (id, task_id, position, text, mention_paths, provider_profile_id, model, thinking_effort, approval_mode, created_at, collaboration_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listStmt = db.prepare(
     "SELECT * FROM input_queue WHERE task_id = ? ORDER BY position, rowid"
@@ -134,7 +144,8 @@ export function createSqliteInputQueueStore(dbPath: string): InputQueueStore {
         entry.model,
         entry.thinkingEffort,
         entry.approvalMode,
-        entry.createdAt
+        entry.createdAt,
+        entry.collaborationMode ?? null
       );
       return { ...entry, taskId, position };
     },

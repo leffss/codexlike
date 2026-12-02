@@ -5,7 +5,14 @@
 
 /** 内置命令名（spec：/new /compact /rename /archive /model /status；ADR 0035：/goal） */
 export type SlashCommandName =
-  "new" | "compact" | "rename" | "archive" | "model" | "status" | "goal";
+  | "new"
+  | "compact"
+  | "rename"
+  | "archive"
+  | "model"
+  | "status"
+  | "goal"
+  | "plan";
 
 export interface SlashCommandDef {
   readonly name: SlashCommandName;
@@ -16,6 +23,11 @@ export interface SlashCommandDef {
 }
 
 export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
+  {
+    name: "plan",
+    description: "进入计划模式，讨论实施方案",
+    argumentHint: null,
+  },
   {
     name: "new",
     description: "在当前工作区新建任务",

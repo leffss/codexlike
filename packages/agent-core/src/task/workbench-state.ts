@@ -1,3 +1,4 @@
+import type { CollaborationMode } from "./collaboration-mode";
 import type { ApprovalMode } from "./approval";
 import type { ThinkingEffort } from "../provider/language-model";
 
@@ -6,6 +7,7 @@ export type WorkbenchTarget =
   { kind: "new"; projectId: string | null } | { kind: "task"; taskId: string };
 
 export interface TaskPreferences {
+  collaborationMode?: CollaborationMode;
   providerProfileId: string;
   /**
    * 对下一条消息生效的具体模型（票 02，ADR 0024 二元组）：与

@@ -1,3 +1,4 @@
+import type { CollaborationMode } from "@codexlike/agent-core";
 import type {
   ApprovalDecision,
   ApprovalMode,
@@ -462,6 +463,7 @@ export interface GoalSendOptions {
   providerProfileId?: string;
   /** 本条消息使用的具体模型（票 02 二元组）；缺省回退 Profile 列表第一项 */
   model?: string;
+  collaborationMode?: CollaborationMode;
   thinkingEffort?: ThinkingEffort;
   approvalMode?: ApprovalMode;
 }
@@ -500,6 +502,7 @@ export interface StartTaskInput {
   providerProfileId?: string;
   /** 首条消息使用的具体模型（票 02 二元组）；缺省回退 Profile 列表第一项 */
   model?: string;
+  collaborationMode?: CollaborationMode;
   thinkingEffort?: ThinkingEffort;
   approvalMode?: ApprovalMode;
   mentionPaths?: string[];
@@ -729,7 +732,8 @@ export interface TaskApi {
     thinkingEffort?: ThinkingEffort,
     approvalMode?: ApprovalMode,
     /** 本条消息使用的具体模型（票 02 二元组）；缺省回退 Profile 列表第一项 */
-    model?: string
+    model?: string,
+    collaborationMode?: CollaborationMode
   ): Promise<void>;
   /**
    * 打断指定任务运行中的本轮（停止按钮）：

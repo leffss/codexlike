@@ -3,6 +3,7 @@ import { ipcMain } from "electron";
 import {
   APPROVAL_MODES,
   parseThinkingEffort,
+  parseCollaborationMode,
   workbenchKey,
   type TaskManager,
   type WorkbenchTarget,
@@ -80,6 +81,15 @@ export function registerWorkbenchHandlers(
       !APPROVAL_MODES.includes(entry.value.preferences.approvalMode)
     )
       throw new Error("持久工作现场内容不合法");
+    const collaborationMode = parseCollaborationMode(
+      entry.value.preferences.collaborationMode
+    );
+    if (
+      checked.kind === "task" &&
+      collaborationMode === "plan" &&
+      manager.goal(checked.taskId)?.status === "active"
+    )
+      throw new Error("请先暂停活跃目标，再进入计划模式");
     parseThinkingEffort(entry.value.preferences.thinkingEffort);
     const position = entry.value.readingPosition;
     if (
@@ -153,6 +163,9 @@ export function registerWorkbenchHandlers(
           entry.value.preferences.model !== ""
             ? entry.value.preferences.model
             : undefined,
+        ...(entry.value.preferences.collaborationMode === undefined
+          ? {}
+          : { collaborationMode }),
         thinkingEffort: entry.value.preferences.thinkingEffort,
         approvalMode: entry.value.preferences.approvalMode,
       },

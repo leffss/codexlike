@@ -1,3 +1,4 @@
+import { CollaborationModeSelect } from "./CollaborationModeSelect";
 import { type KeyboardEvent } from "react";
 import {
   type ApprovalMode,
@@ -205,6 +206,13 @@ export function NewTaskStart(props: NewTaskStartProps) {
               （技能不入一级——输入框 `$` 直调，placeholder 承载发现性）。
               min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
           <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
+            <CollaborationModeSelect
+              value={draft.collaborationMode ?? "default"}
+              disabled={draft.busy}
+              onSelect={(collaborationMode) =>
+                props.onEditDraft({ collaborationMode })
+              }
+            />
             <ComposerSelect
               testId="approval-mode-select"
               label="审批模式"

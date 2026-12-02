@@ -42,6 +42,7 @@ export interface ToolExecutionContext {
    * 与 profile 同一通道由主任务工具执行入口转发；spawn_subagent 委派入队时
    * 以此捕获快照（排队/运行/全部工具轮次均用它），其余工具可忽略。
    */
+  collaborationMode?: import("../task/collaboration-mode").CollaborationMode;
   thinkingEffort?: ThinkingEffort;
   /**
    * 宿主为本次调用生成的独立 ID：绑定记录、交互、委派报告及截图文件名。

@@ -1,3 +1,4 @@
+import { PLAN_MODE_POLICY, type CollaborationMode } from "./collaboration-mode";
 /**
  * 子代理编排（GLOSSARY「子代理」；spec「subagents」；工单 13）。
  *
@@ -215,6 +216,7 @@ interface SubagentEntry {
    * 委派入队时从工具执行上下文捕获，排队等待、出队启动与全部
    * 模型/工具轮次均用它，不读 UI 当前值；缺省 auto。
    */
+  collaborationMode: CollaborationMode;
   thinkingEffort: ThinkingEffort;
   /** 最终报告（成功）或中文失败/中断原因 */
   output: string;
@@ -341,6 +343,11 @@ export function createSubagentOrchestrator(
   ): Promise<ToolResult> {
     if (signal?.aborted)
       return { output: "工具调用已取消，未执行", isError: true };
+    if (entry.collaborationMode === "plan" && definition.name === "update_plan")
+      return {
+        output: "计划模式禁止使用 update_plan，请继续调查并提出方案",
+        isError: true,
+      };
     const command = commandOfToolInput(input);
     const approvalMode = port.approvalMode();
     // 审批门按真实档位判定，不含 autoApprove（与主任务门同构，反馈2留痕）：
@@ -458,7 +465,9 @@ export function createSubagentOrchestrator(
         // 常量随 SUBAGENT_SYSTEM_PROMPT 一次性组装，不随轮次重复；终端会话
         // 策略（ADR 0033）同层条件注入，仅当工具表含终端四工具；风格条款
         // 殿后统摄表达方式（与主任务注入顺序同构）
-        PLAN_USAGE_POLICY,
+        entry.collaborationMode === "plan"
+          ? PLAN_MODE_POLICY
+          : PLAN_USAGE_POLICY,
         hasTerminalSessionTools ? TERMINAL_USAGE_POLICY : "",
         TOOL_STYLE_POLICY,
       ]
@@ -818,6 +827,7 @@ export function createSubagentOrchestrator(
         state: "queued",
         // 档位快照在入队时捕获（spec：排队任务不读出队时的新值）
         thinkingEffort: context.thinkingEffort ?? "auto",
+        collaborationMode: context.collaborationMode ?? "default",
         output: "",
         isError: false,
       };

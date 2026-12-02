@@ -8,6 +8,7 @@ import type { ApprovalMode, ThinkingEffort } from "@codexlike/agent-core/node";
  * 思考档位、审批模式）、入队时间（票 05 接真实存储，语义与输入队列同构）。
  */
 export interface QueuedTaskStart {
+  collaborationMode?: import("@codexlike/agent-core").CollaborationMode;
   taskId: string;
   /** 顺序位置：按入队顺序递增，开跑从最小 position 开始（严格 FIFO）。 */
   position: number;

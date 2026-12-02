@@ -1,3 +1,4 @@
+import { parseCollaborationMode } from "./collaboration-mode";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -425,6 +426,7 @@ interface MessageRow {
   mentions: string | null;
   aborted: number | null;
   question_answers: string | null;
+  collaboration_mode?: string | null;
   reasoning: string | null;
 }
 
@@ -445,6 +447,7 @@ interface ToolCallRow {
   snapshot: string | null;
   result_save_status: string | null;
   is_error: number;
+  collaboration_mode?: string | null;
   reasoning: string | null;
   created_at: string;
 }
@@ -465,6 +468,7 @@ interface SubagentMessageRow {
   task_id: string;
   subagent_id: string;
   content: string;
+  collaboration_mode?: string | null;
   reasoning: string | null;
   created_at: string;
 }
@@ -603,6 +607,9 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   }
   // 旧库迁移（票 02，ADR 0011）：messages 无 reasoning 列——思考随终态消息落库，
   // 旧数据自然缺失（读回 undefined），不做补录迁移
+  if (!messageColumns.some((column) => column.name === "collaboration_mode")) {
+    db.exec("ALTER TABLE messages ADD COLUMN collaboration_mode TEXT");
+  }
   if (!messageColumns.some((column) => column.name === "reasoning")) {
     db.exec("ALTER TABLE messages ADD COLUMN reasoning TEXT");
   }
@@ -721,7 +728,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "UPDATE tasks SET title = ?, workspace_path = ?, provider_profile_id = ?, model = ?, status = ?, approval_mode = ?, workspace_mode = ?, workspace_origin_path = ?, archived_at = ?, updated_at = ?, pinned = ?, last_used_at = ?, project_id = ?, auto_approve = ? WHERE id = ?"
   );
   const insertMessageStmt = db.prepare(
-    "INSERT INTO messages (id, task_id, role, content, created_at, mentions, aborted, question_answers, reasoning) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO messages (id, task_id, role, content, created_at, mentions, aborted, question_answers, reasoning, collaboration_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listTasksStmt = db.prepare(
     "SELECT * FROM tasks ORDER BY pinned DESC, COALESCE(last_used_at, created_at) DESC, created_at DESC, id DESC"
@@ -845,7 +852,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
       message.questionAnswers?.length
         ? JSON.stringify(message.questionAnswers)
         : null,
-      message.reasoning || null
+      message.reasoning || null,
+      message.collaborationMode === undefined
+        ? null
+        : parseCollaborationMode(message.collaborationMode)
     );
   }
 
@@ -1254,6 +1264,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
             message.aborted = true;
           }
           // 思考全文（票 02）：空串归一为缺失（恢复侧不产生空思考段）
+          if (row.collaboration_mode != null)
+            message.collaborationMode = parseCollaborationMode(
+              row.collaboration_mode
+            );
           if (row.reasoning) {
             message.reasoning = row.reasoning;
           }

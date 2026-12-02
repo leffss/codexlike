@@ -1,3 +1,4 @@
+import { parseCollaborationMode } from "@codexlike/agent-core";
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -615,6 +616,11 @@ export function registerTaskHandlers(options: {
     }
     if (previous) manager.removeUnstarted(previous.id);
     const task = (async () => {
+      const collaborationMode = parseCollaborationMode(
+        request.collaborationMode
+      );
+      if (request.goal && collaborationMode === "plan")
+        throw new Error("请先切回默认模式再发起目标");
       const effort = parseThinkingEffort(request.thinkingEffort);
       const approval = request.approvalMode ?? "ask";
       if (!(APPROVAL_MODES as readonly unknown[]).includes(approval))
@@ -702,7 +708,8 @@ export function registerTaskHandlers(options: {
           request.mentionPaths,
           effort,
           undefined,
-          request.model
+          request.model,
+          collaborationMode
         );
         workbench.started(
           request.projectId,
@@ -712,6 +719,9 @@ export function registerTaskHandlers(options: {
             providerProfileId: profile.id,
             model: request.model,
             thinkingEffort: effort,
+            ...(request.collaborationMode === undefined
+              ? {}
+              : { collaborationMode }),
             approvalMode: approval,
           },
           available[0]?.id ?? ""
@@ -799,6 +809,7 @@ export function registerTaskHandlers(options: {
     profileId?: unknown;
     model?: unknown;
     mentionPaths?: unknown;
+    collaborationMode?: unknown;
     thinkingEffort?: unknown;
     approvalMode?: unknown;
     /** 任务排队的准备意图；执行占位后改由 interrupts 接管取消。 */
@@ -849,6 +860,17 @@ export function registerTaskHandlers(options: {
     // 思考档位（GLOSSARY「思考档位」）：IPC 边界不信任渲染进程，只接受五档枚举；
     // 校验走 agent-core 统一入口（未传等价 auto，非法值以中文异常抛回渲染进程；
     // agent-core 发送入口同样校验，双保险）
+    const collaborationMode = parseCollaborationMode(
+      fromGoalLoop
+        ? "default"
+        : (input.collaborationMode ??
+            saved?.value.preferences.collaborationMode)
+    );
+    if (
+      collaborationMode === "plan" &&
+      manager.goal(taskId)?.status === "active"
+    )
+      throw new Error("请先暂停活跃目标，再进入计划模式");
     const effortSnapshot = parseThinkingEffort(thinkingEffort);
     const task = manager.get(taskId);
     if (task === null) {
@@ -886,6 +908,7 @@ export function registerTaskHandlers(options: {
           providerProfileId: profile.id,
           model: modelName,
           thinkingEffort: effortSnapshot,
+          collaborationMode,
           approvalMode: approvalSnapshot as ApprovalMode,
         });
         return;
@@ -920,6 +943,7 @@ export function registerTaskHandlers(options: {
         providerProfileId: profile.id,
         model: modelName,
         thinkingEffort: effortSnapshot,
+        collaborationMode,
         approvalMode: approvalSnapshot as ApprovalMode,
       });
       if (gated === "queued") {
@@ -956,6 +980,7 @@ export function registerTaskHandlers(options: {
         model: modelName ?? undefined,
         mentions,
         thinkingEffort: effortSnapshot,
+        collaborationMode,
         approvalMode: approvalSnapshot as ApprovalMode,
         // 续跑轮是内部输入：不发 user-message（不产生用户气泡）
         goalContinuation: fromGoalLoop ? true : undefined,
@@ -1021,10 +1046,12 @@ export function registerTaskHandlers(options: {
     mentionPaths?: unknown,
     thinkingEffort?: unknown,
     approvalMode?: unknown,
-    model?: unknown
+    model?: unknown,
+    collaborationMode?: unknown
   ) {
     await deliverMessage({
       source: "user",
+      collaborationMode,
       taskId,
       text,
       profileId,
@@ -1050,6 +1077,7 @@ export function registerTaskHandlers(options: {
       | "mentionPaths"
       | "providerProfileId"
       | "model"
+      | "collaborationMode"
       | "thinkingEffort"
       | "approvalMode"
     >,
@@ -1063,6 +1091,7 @@ export function registerTaskHandlers(options: {
       model: snapshot.model,
       mentionPaths: snapshot.mentionPaths,
       thinkingEffort: snapshot.thinkingEffort,
+      collaborationMode: snapshot.collaborationMode ?? "default",
       approvalMode: snapshot.approvalMode,
       preparationSignal,
     });
@@ -1081,7 +1110,8 @@ export function registerTaskHandlers(options: {
   function backfillQueuedStart(
     taskId: string,
     text: string,
-    mentionPaths: string[]
+    mentionPaths: string[],
+    collaborationMode?: import("@codexlike/agent-core").CollaborationMode
   ) {
     const record = manager.list().find((item) => item.id === taskId);
     if (!record) return;
@@ -1094,6 +1124,7 @@ export function registerTaskHandlers(options: {
     const stored = manager.appendUserMessage(taskId, {
       content: text,
       mentions,
+      collaborationMode,
     });
     if (!stored) return;
     // 补落消息经 user-message 事件推送（排在 remove 信封之后到达：
@@ -1136,7 +1167,12 @@ export function registerTaskHandlers(options: {
         // 首条补落只补「从未真正发出」的（无活跃流 = user message 未落库）；
         // 活跃流中断（含开跑窗口的复查出队）首条已随 sendMessage 落库，不补
         if (entry !== undefined && !interrupted) {
-          backfillQueuedStart(taskId, entry.text, entry.mentionPaths);
+          backfillQueuedStart(
+            taskId,
+            entry.text,
+            entry.mentionPaths,
+            entry.collaborationMode
+          );
         }
         runQueuePump();
       }
@@ -1686,6 +1722,7 @@ export function registerTaskHandlers(options: {
             throw new Error("设定目标：发送参数不合法");
           const sendOptions = options as GoalSendOptions | undefined;
           // 首个 await 之前是同一同步段：检查通过到目标落库之间无交错窗口
+          assertDefaultModeForGoal(taskId, sendOptions?.collaborationMode);
           assertGoalSettable(taskId);
           setGoalAndNotify(taskId, text);
           try {
@@ -1696,7 +1733,8 @@ export function registerTaskHandlers(options: {
               undefined,
               sendOptions?.thinkingEffort,
               sendOptions?.approvalMode,
-              sendOptions?.model
+              sendOptions?.model,
+              "default"
             );
           } catch (error) {
             discardGoalAndNotify(taskId);
@@ -1723,7 +1761,18 @@ export function registerTaskHandlers(options: {
    * 恢复目标的前置（ADR 0035 控制面）：与下方的状态机恢复之间不得 await——
    * 检查通过到目标转回进行中是同一同步段。
    */
+  function assertDefaultModeForGoal(taskId: string, requested?: unknown): void {
+    const saved = manager.readWorkbench(workbenchKey({ kind: "task", taskId }));
+    if (
+      parseCollaborationMode(saved?.value.preferences.collaborationMode) ===
+        "plan" ||
+      parseCollaborationMode(requested) === "plan"
+    )
+      throw new Error("请先切回默认模式再发起或恢复目标");
+  }
+
   function assertGoalResumable(taskId: string): void {
+    assertDefaultModeForGoal(taskId);
     assertGoalTask(taskId, "恢复");
     const goal = manager.goal(taskId);
     if (goal === null) throw new Error("任务尚未设定目标");

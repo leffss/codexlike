@@ -43,6 +43,7 @@
     "test:e2e:goal-idle": "node e2e/goal-idle.mjs",
     "test:e2e:goal-restart": "node e2e/goal-restart-paused.mjs",
     "test:e2e:goal-evidence": "node e2e/goal-evidence.mjs",
+    "test:e2e:plan-mode": "node e2e/plan-mode.mjs",
     "test:e2e:goal-new-task": "node e2e/goal-new-task.mjs",
     "test:e2e:subagents": "node e2e/subagents.mjs",
     "test:e2e:subagent-thinking": "node e2e/subagent-thinking.mjs",

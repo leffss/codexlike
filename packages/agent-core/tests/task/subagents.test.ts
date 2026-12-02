@@ -3674,3 +3674,55 @@ describe("子代理模型级选择（票 02，ADR 0024：null 跟随主任务当
     expect(subCalls).toEqual([{ profileId: "main-profile", model: "glm-4.6" }]);
   });
 });
+
+it("计划模式调查子代理继承提示并拒绝工作计划，默认模式仍可更新", async () => {
+  for (const collaborationMode of ["plan", "default"] as const) {
+    const { task, subModel, persistence } = makeSubagentTask({
+      workspacePath: "C:/work/demo",
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "delegate",
+              toolName: "spawn_subagent",
+              input: { task: "调查方案" },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["调查完成"] },
+      ],
+      sub: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "work-plan",
+              toolName: "update_plan",
+              input: { steps: [{ content: "检查", status: "in_progress" }] },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["调查报告"] },
+      ],
+    });
+    const events = await collect(
+      task.sendMessage({ text: "调查", profile, collaborationMode })
+    );
+    const result = events.find(
+      (event) =>
+        event.type === "subagent-tool" &&
+        event.phase === "result" &&
+        event.call.toolName === "update_plan"
+    );
+    expect(result).toMatchObject({
+      call: { isError: collaborationMode === "plan" },
+    });
+    const prompt = JSON.stringify(subModel.doStreamCalls[0]!.prompt);
+    expect(prompt.includes("## 计划模式")).toBe(collaborationMode === "plan");
+    expect(prompt.includes("## 工作计划策略")).toBe(
+      collaborationMode === "default"
+    );
+    persistence.close();
+  }
+});

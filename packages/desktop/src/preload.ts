@@ -32,7 +32,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
       mentionPaths,
       thinkingEffort,
       approvalMode,
-      model
+      model,
+      collaborationMode
     ) =>
       ipcRenderer.invoke(
         channels.send,
@@ -42,7 +43,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
         mentionPaths,
         thinkingEffort,
         approvalMode,
-        model
+        model,
+        collaborationMode
       ),
     interrupt: (taskId) => ipcRenderer.invoke(channels.interrupt, taskId),
     queueResume: (taskId) => ipcRenderer.invoke(channels.queueResume, taskId),

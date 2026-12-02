@@ -9,6 +9,7 @@ import type { ApprovalMode, ThinkingEffort } from "@codexlike/agent-core/node";
  * Provider Profile、思考档位、审批模式、入队时间。
  */
 export interface QueuedMessage {
+  collaborationMode?: import("@codexlike/agent-core").CollaborationMode;
   id: string;
   taskId: string;
   /** 顺序位置：按入队顺序递增，消费从最小 position 开始。 */

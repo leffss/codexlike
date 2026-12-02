@@ -14,6 +14,8 @@ import type { TaskStatusInfo } from "@codexlike/desktop/ipc";
  */
 
 export type SlashCommandAction =
+  | { type: "enter-plan-mode" }
+  | { type: "plan-unexpected-argument" }
   | { type: "new-task" }
   | { type: "compact" }
   | { type: "rename"; title: string }
@@ -36,6 +38,10 @@ export function planSlashCommand(
   command: { name: SlashCommandName; argument: string },
   context: { hasTask: boolean; hasDraft: boolean }
 ): SlashCommandAction {
+  if (command.name === "plan")
+    return command.argument
+      ? { type: "plan-unexpected-argument" }
+      : { type: "enter-plan-mode" };
   if (command.name === "new") return { type: "new-task" };
   if (command.name === "goal") {
     // 既没有任务也没有新建任务页：与其余命令同一兜底（正常入口不会停在这个态）
@@ -73,6 +79,8 @@ export function planSlashCommand(
  *   文本并轮换请求标识），提交入口另写一笔会与轮换后的标识撞 CAS。
  */
 const CLEARS_INPUT: Record<SlashCommandAction["type"], boolean> = {
+  "enter-plan-mode": true,
+  "plan-unexpected-argument": false,
   "new-task": true,
   compact: true,
   rename: true,

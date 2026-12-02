@@ -187,7 +187,11 @@ export interface TaskManager {
    */
   appendUserMessage(
     taskId: string,
-    message: { content: string; mentions?: MentionAttachment[] }
+    message: {
+      content: string;
+      mentions?: MentionAttachment[];
+      collaborationMode?: import("./collaboration-mode").CollaborationMode;
+    }
   ): StoredMessage | null;
   /** 持久交互记录不随上下文压缩消失；仅用于历史与草稿归属校验，不恢复等待。 */
   interactions(
@@ -641,6 +645,9 @@ export function createTaskManager(
         taskId,
         role: "user",
         content: message.content,
+        ...(message.collaborationMode === undefined
+          ? {}
+          : { collaborationMode: message.collaborationMode }),
         mentions:
           message.mentions !== undefined && message.mentions.length > 0
             ? message.mentions

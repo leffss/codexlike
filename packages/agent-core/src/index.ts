@@ -37,6 +37,8 @@ export type {
   ReadingPosition,
   SavedQuestionDraft,
 } from "./task/workbench-state";
+export type { CollaborationMode } from "./task/collaboration-mode";
+export { parseCollaborationMode } from "./task/collaboration-mode";
 export { workbenchKey } from "./task/workbench-state";
 
 // 任务域类型：type-only 再导出，浏览器侧 import type 会被完全擦除

@@ -2226,3 +2226,40 @@ describe("用户交互公开 seam", () => {
     persistence.close();
   });
 });
+
+it("计划模式回答问答后继续方案讨论并保存答案", async () => {
+  const store = createSqliteTaskStore(":memory:");
+  const model = modelFor([ask], "<proposed_plan>完整实施方案</proposed_plan>");
+  const manager = createTaskManager({
+    persistence: store,
+    languageModelFor: () => model,
+  });
+  const task = manager.create({
+    workspacePath: "C:/work",
+    approvalMode: "assist",
+  });
+  const events: TaskEvent[] = [];
+  for await (const event of task.sendMessage({
+    text: "讨论方案",
+    profile,
+    collaborationMode: "plan",
+  })) {
+    events.push(event);
+    if (event.type === "interaction-request")
+      expect(
+        task.respondInteraction(event.interaction.request.id, answer)
+      ).toBe(true);
+  }
+  expect(events.at(-1)).toMatchObject({
+    type: "assistant-done",
+    message: {
+      collaborationMode: "plan",
+      content: "<proposed_plan>完整实施方案</proposed_plan>",
+    },
+  });
+  expect(manager.messages(task.id)[0]?.questionAnswers).toHaveLength(1);
+  expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt)).toContain(
+    "仅本地"
+  );
+  store.close();
+});

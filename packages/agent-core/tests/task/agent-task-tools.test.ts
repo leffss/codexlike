@@ -1558,3 +1558,36 @@ describe("AgentTask 工具循环（六件工具默认放行）", () => {
     );
   });
 });
+
+it("计划模式拒绝工作计划并持久保存用户和助手的模式", async () => {
+  const model = scriptedModel([
+    {
+      kind: "tool",
+      calls: [
+        {
+          toolCallId: "plan",
+          toolName: "update_plan",
+          input: { steps: [{ content: "实施", status: "in_progress" }] },
+        },
+      ],
+    },
+    { kind: "text", deltas: ["拟议方案"] },
+  ]);
+  const { task, persistence } = makeTask(model, process.cwd());
+  const events = await collect(
+    task.sendMessage({ text: "立即实施", profile, collaborationMode: "plan" })
+  );
+  const result = events.find((event) => event.type === "tool-result");
+  expect(result).toMatchObject({
+    call: { isError: true, output: expect.stringContaining("计划模式") },
+    executed: false,
+  });
+  expect(
+    persistence
+      .listMessages(task.record.id)
+      .map((message) => message.collaborationMode)
+  ).toEqual(["plan", "plan"]);
+  expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).toContain(
+    "proposed_plan"
+  );
+});

@@ -1,3 +1,4 @@
+import { CollaborationModeSelect } from "./CollaborationModeSelect";
 import { useState, type KeyboardEvent } from "react";
 
 import {
@@ -69,6 +70,10 @@ export function MessageComposer(props: {
    * 整个统一选择器禁用（与审批/技能同源，见下方接线）。回复运行中允许改选
    * （为下一条消息预置）。
    */
+  collaborationMode?: import("@codexlike/agent-core").CollaborationMode;
+  onSelectCollaborationMode?: (
+    mode: import("@codexlike/agent-core").CollaborationMode
+  ) => void;
   thinkingEffort: ThinkingEffort | null;
   onSelectThinkingEffort: (effort: ThinkingEffort) => void;
   /**
@@ -263,6 +268,11 @@ export function MessageComposer(props: {
               （审批独占一行、右组右对齐起点更靠右），流式才整齐。 */}
         <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5 @min-[560px]:justify-between">
           <div className="flex w-full min-w-0 items-center gap-2 @min-[560px]:w-auto">
+            <CollaborationModeSelect
+              value={props.collaborationMode ?? "default"}
+              disabled={props.readOnly || props.approvalMode === null}
+              onSelect={(mode) => props.onSelectCollaborationMode?.(mode)}
+            />
             <ComposerSelect
               testId="approval-mode-select"
               label="审批模式"

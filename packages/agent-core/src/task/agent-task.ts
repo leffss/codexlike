@@ -1,3 +1,8 @@
+import {
+  parseCollaborationMode,
+  PLAN_MODE_POLICY,
+  type CollaborationMode,
+} from "./collaboration-mode";
 import { randomUUID } from "node:crypto";
 
 import {
@@ -102,6 +107,7 @@ export interface SendMessageOptions {
    * 思考档位（GLOSSARY「思考档位」）：发送入口固定快照，本条消息的全部工具轮次
    * 复用同一档位；缺省按 auto 处理（未传该字段的既有调用方不受影响）。
    */
+  collaborationMode?: CollaborationMode;
   thinkingEffort?: ThinkingEffort;
   /** 宿主在接收发送时固定；缺省取任务的下次发送偏好。 */
   approvalMode?: ApprovalMode;
@@ -511,6 +517,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       profile,
       model: requestedModel,
       mentions,
+      collaborationMode: requestedCollaborationMode,
       thinkingEffort,
       approvalMode: requestedApprovalMode,
       goalContinuation = false,
@@ -525,6 +532,9 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       const model = resolveModelOf(profile, requestedModel);
       // 思考档位快照（spec「生效边界」）：发送入口一次性固定，未传等价 auto；
       // 枚举外的值在此拒绝——不把伪造控制值发往服务端（与 provider 工厂同一校验）
+      const collaborationMode = parseCollaborationMode(
+        requestedCollaborationMode
+      );
       const effort = parseThinkingEffort(thinkingEffort);
       // 工具轮次上限快照（执行设置 ADR 0017）：回合开始时读取一次——进行中回合
       // 不受中途调小影响，下一次发送按当时值重新解析；未注入用默认 200
@@ -574,7 +584,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           explicitBody,
           // 工作计划策略（ADR 0016）：update_plan 无条件并入工具表，
           // 策略随之常驻主任务每轮提示；子代理侧由 subagent.ts 静态注入（ADR 0023）
-          PLAN_USAGE_POLICY,
+          collaborationMode === "plan" ? PLAN_MODE_POLICY : PLAN_USAGE_POLICY,
           // 终端会话策略（ADR 0033）：条件注入——宿主注入 manager（终端四工具
           // 在表）才有；子代理侧由 subagent.ts 按其工具表同口径静态注入
           toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
@@ -608,6 +618,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           taskId: record.id,
           role: goalContinuation ? "goal-continuation" : "user",
           content: text,
+          collaborationMode,
           // @引用 随消息持久化：重启恢复后重组进模型上下文（快照等价性）
           mentions:
             mentions !== undefined && mentions.length > 0
@@ -625,7 +636,11 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           : { type: "user-message", message: userMessage };
 
         const assistantMessageId = generateId();
-        yield { type: "assistant-start", messageId: assistantMessageId };
+        yield {
+          type: "assistant-start",
+          messageId: assistantMessageId,
+          collaborationMode,
+        };
 
         let accumulated = "";
         // 思考与正文分离累积（票 02）：随终态 assistant 消息落库（reasoning 字段），
@@ -780,6 +795,12 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               } else if (definition === undefined) {
                 output = `工具 ${call.toolName} 未注册，可用工具：${[...toolsByName.keys()].join("、")}`;
                 isError = true;
+              } else if (
+                collaborationMode === "plan" &&
+                call.toolName === "update_plan"
+              ) {
+                output = "计划模式禁止使用 update_plan，请继续调查并提出方案";
+                isError = true;
               } else if (call.invalid) {
                 // SDK 解析/校验失败的调用不得进入审批，更不能执行副作用。
                 const reason =
@@ -838,6 +859,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         profile,
                         // 档位快照与模型随 profile 同一通道转发（spawn_subagent 入队捕获）
                         thinkingEffort: effort,
+                        collaborationMode,
                         model,
                       })
                     );
@@ -854,6 +876,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       signal,
                       profile,
                       thinkingEffort: effort,
+                      collaborationMode,
                       model,
                     })
                   );
@@ -974,6 +997,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           id: assistantMessageId,
           taskId: record.id,
           role: "assistant",
+          collaborationMode,
           content: accumulated,
           // 思考全文随终态消息落库（票 02，ADR 0011）：重启/切回后重建思考段；
           // 模型上下文仍只 push 正文（思考不回传 provider 的行为不变）
