@@ -105,8 +105,22 @@ async function main() {
     );
     console.log("[e2e] 新建任务页 /status 被拦：提示可见、输入保留、不建任务");
 
-    // ---- 1) /goal 在新建任务页：建任务即设目标，目标原文作首条用户消息 ----
-    await composer.fill(`/goal ${GOAL_TEXT}`);
+    // ---- 1) 新建任务页开启目标模式，直接提交目标正文 ----
+    await composer.fill(GOAL_TEXT);
+    await window.getByTestId("composer-shortcuts").click();
+    await window
+      .getByTestId("composer-shortcuts-menu")
+      .getByRole("menuitem", { name: "目标模式" })
+      .click();
+    assert(
+      (await window.getByTestId("composer-mode").getAttribute("data-value")) ===
+        "goal",
+      "应显示目标模式标签"
+    );
+    assert(
+      (await composer.inputValue()) === GOAL_TEXT,
+      "开启目标模式后应保留草稿正文，输入框不显示 /goal"
+    );
     await composer.press("Enter");
     await window
       .getByTestId("message-user")

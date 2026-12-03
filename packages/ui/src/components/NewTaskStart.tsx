@@ -216,12 +216,11 @@ export function NewTaskStart(props: NewTaskStartProps) {
 /** 新建起点页专属输入卡（票 01）：菜单交互与 MessageComposer 同构（useComposerMenu 共享），行为差异只有三处——textarea 更高、placeholder 承载 `$ 技能` 发现性、无队列/停止等任务态控件。 */
 function StartComposer(props: NewTaskStartProps) {
   const { draft } = props;
-  const value = draft.text;
-  const canSend = value.trim() !== "" && !draft.busy;
 
   // `/`·`@`·`$` 菜单宿主：状态机与键盘导航收拢在 useComposerMenu
   //（与 MessageComposer 共用），本组件只保留提交与新建态键处理。
   const {
+    inputValue: value,
     menu,
     textareaRef,
     syncMenu,
@@ -236,7 +235,7 @@ function StartComposer(props: NewTaskStartProps) {
     handleMenuKeyDown,
     resetMenu,
   } = useComposerMenu({
-    value,
+    value: draft.text,
     onTextCommit: (next) => props.onEditDraft({ text: next }),
     onSend: props.onSend,
     canSubmit: !draft.busy,
@@ -246,14 +245,15 @@ function StartComposer(props: NewTaskStartProps) {
     skills: props.skills,
     onOpenSkills: props.onOpenSkills,
   });
+  const canSend = value.trim() !== "" && !draft.busy;
   const mode =
     draft.collaborationMode === "plan" ? "plan" : goalDraft ? "goal" : null;
 
   function submit() {
     // 空白检查不改原文；提交解析（斜杠命令/首条消息）由上层统一分发
-    if (value.trim() === "" || draft.busy) return;
-    if (expandComputerUseCommand(value)) return;
-    props.onSend(value);
+    if (draft.text.trim() === "" || draft.busy) return;
+    if (expandComputerUseCommand(draft.text)) return;
+    props.onSend(draft.text);
     resetMenu();
   }
 

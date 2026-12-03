@@ -369,7 +369,7 @@ describe("WorkspacePage 目标模式接线（ADR 0035）", () => {
         "设定目标失败：任务已有未结束的目标，请先清除当前目标"
       )
     );
-    expect(composer().value).toBe("/goal 第二个目标");
+    expect(composer().value).toBe("第二个目标");
     // 原目标不受影响
     expect(statusText()).toBe("已完成");
   });

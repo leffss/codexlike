@@ -107,7 +107,7 @@ export function MessageComposer(props: {
   onQueueCancelEdit?: () => void;
 }) {
   const [localValue, setLocalValue] = useState("");
-  const value = props.draftValue ?? localValue;
+  const draftValue = props.draftValue ?? localValue;
   function setValue(next: string) {
     setLocalValue(next);
     props.onDraftChange?.(next);
@@ -115,6 +115,7 @@ export function MessageComposer(props: {
   // `/`·`@`·`$` 菜单宿主：状态机与键盘导航收拢在 useComposerMenu
   //（与 NewTaskStart StartComposer 共用），本组件只保留任务态键处理与提交。
   const {
+    inputValue: value,
     menu,
     textareaRef,
     syncMenu,
@@ -130,7 +131,7 @@ export function MessageComposer(props: {
     reopenMenu,
     resetMenu,
   } = useComposerMenu({
-    value,
+    value: draftValue,
     onTextCommit: setValue,
     onSend: props.onSend,
     canSubmit: !props.disabled,
@@ -158,7 +159,7 @@ export function MessageComposer(props: {
 
   function submit() {
     // 空白检查不改原文；提交解析层决定 trim，避免破坏 Markdown 代码缩进。
-    const text = value;
+    const text = draftValue;
     if (text.trim() === "" || props.disabled) {
       return;
     }

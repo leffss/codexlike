@@ -30,7 +30,7 @@ const shortcutPrefixes = {
 
 export type ComposerDraftShortcut = keyof typeof shortcutPrefixes;
 const computerUseCommand = /^\s*\/computer-use(?:\s+|$)/i;
-const goalCommand = /^\s*\/goal(?:\s+|$)/i;
+const goalCommand = /^\s*\/goal\s/i;
 const pluginPrefixes = [shortcutPrefixes.browser, shortcutPrefixes.desktop];
 
 /**
@@ -62,6 +62,7 @@ export interface UseComposerMenuOptions {
 
 /** 菜单宿主句柄：textarea 接线（onChange/onClick/onKeyDown）与菜单渲染所需的最小面 */
 export interface ComposerMenuController {
+  inputValue: string;
   menu: ComposerMenuState | null;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   /** 显式重算菜单；Esc 关闭签名匹配时不重开 */
@@ -111,9 +112,12 @@ export function useComposerMenu(
   const dismissedRef = useRef<string | null>(null);
   const skillMenuOpenRef = useRef(false);
   const goalPrefix = goalCommand.exec(value)?.[0];
+  // 草稿和提交沿用 /goal 命令格式，输入框和菜单光标只使用可编辑的正文。
+  const goalDraft = goalPrefix !== undefined;
+  const inputValue = value.slice(goalPrefix?.length ?? 0);
 
   const syncMenu = useCallback(
-    (text: string, caretIndex: number) => {
+    (text: string, caretIndex: number, inGoalMode = goalDraft) => {
       const signature = `${text.length}:${caretIndex}:${text}`;
       if (dismissedRef.current === signature) {
         return;
@@ -123,48 +127,51 @@ export function useComposerMenu(
         draft.menu === "skills" && !skillMenuOpenRef.current;
       skillMenuOpenRef.current = draft.menu === "skills";
       setMenu(
-        computeMenu(draft, {
-          files: workspaceFiles,
-          skills,
-          computerUseAvailable,
-        })
+        inGoalMode && draft.menu === "slash-commands"
+          ? null
+          : computeMenu(draft, {
+              files: workspaceFiles,
+              skills,
+              computerUseAvailable,
+            })
       );
       if (openingSkills) onOpenSkills?.();
     },
-    [workspaceFiles, skills, onOpenSkills, computerUseAvailable]
+    [workspaceFiles, skills, onOpenSkills, computerUseAvailable, goalDraft]
   );
 
   // 异步候选到达时重算；Esc 关闭后不因刷新而重开。
   useEffect(() => {
-    const caret = textareaRef.current?.selectionStart ?? value.length;
-    syncMenu(value, caret);
+    const caret = textareaRef.current?.selectionStart ?? inputValue.length;
+    syncMenu(inputValue, caret);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 只监听候选集到达：value/光标变化由 handleTyping/commitText 显式 syncMenu，补全 value 会让每次按键都重算菜单
   }, [workspaceFiles, skills]);
 
-  function commitText(next: string, caretIndex: number) {
-    onTextCommit(next);
+  function commitInput(next: string, caretIndex: number, inGoalMode: boolean) {
+    onTextCommit(inGoalMode ? shortcutPrefixes.goal + next : next);
     dismissedRef.current = null;
-    syncMenu(next, caretIndex);
+    syncMenu(next, caretIndex, inGoalMode);
     requestAnimationFrame(() => {
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(caretIndex, caretIndex);
     });
   }
 
+  function commitText(next: string, caretIndex: number) {
+    commitInput(next, caretIndex, goalDraft);
+  }
+
   function insertShortcut(shortcut: ComposerDraftShortcut) {
     if (readOnly || (shortcut === "desktop" && !computerUseAvailable)) return;
-    const draft = value.slice(goalPrefix?.length ?? 0);
     if (shortcut === "goal") {
-      selectGoalMode(draft);
+      selectGoalMode(inputValue);
       return;
     }
     const currentPlugin = pluginPrefixes.find((prefix) =>
-      draft.startsWith(prefix)
+      inputValue.startsWith(prefix)
     );
     const next =
-      (goalPrefix ? shortcutPrefixes.goal : "") +
-      shortcutPrefixes[shortcut] +
-      draft.slice(currentPlugin?.length ?? 0);
+      shortcutPrefixes[shortcut] + inputValue.slice(currentPlugin?.length ?? 0);
     commitText(next, next.length);
   }
 
@@ -174,14 +181,12 @@ export function useComposerMenu(
       setMenu(null);
       return;
     }
-    const next = shortcutPrefixes.goal + draft;
-    commitText(next, next.length);
+    commitInput(draft, draft.length, true);
   }
 
   function clearGoalDraft() {
-    if (goalPrefix === undefined) return;
-    const next = value.slice(goalPrefix.length);
-    commitText(next, next.length);
+    if (!goalDraft) return;
+    commitInput(inputValue, inputValue.length, false);
   }
 
   function expandComputerUseCommand(text: string) {
@@ -194,9 +199,19 @@ export function useComposerMenu(
   }
 
   function handleTyping(text: string, caretIndex: number) {
-    onTextCommit(text);
+    const typedPrefix = goalCommand.exec(text)?.[0];
+    const body = text.slice(typedPrefix?.length ?? 0);
+    onTextCommit(
+      typedPrefix === undefined && goalDraft
+        ? shortcutPrefixes.goal + text
+        : text
+    );
     dismissedRef.current = null;
-    syncMenu(text, caretIndex);
+    syncMenu(
+      body,
+      Math.max(0, caretIndex - (typedPrefix?.length ?? 0)),
+      goalDraft || typedPrefix !== undefined
+    );
   }
 
   function selectItem(
@@ -206,7 +221,7 @@ export function useComposerMenu(
     if (menu === null) return;
     if (menu.kind === "skills") {
       const applied = applySkillSelection({
-        text: value,
+        text: inputValue,
         skillStart: menu.skillStart ?? 0,
         selectedName: (item as SkillDescriptor).name,
         caretIndex,
@@ -214,7 +229,7 @@ export function useComposerMenu(
       commitText(applied.text, applied.caretIndex);
     } else if (menu.kind === "mentions") {
       const applied = applyMentionSelection({
-        text: value,
+        text: inputValue,
         mentionStart: menu.mentionStart ?? 0,
         selectedPath: item as string,
         caretIndex,
@@ -227,7 +242,7 @@ export function useComposerMenu(
         return;
       }
       if (command.name === COMPUTER_USE_SHORTCUT.name) {
-        const args = value.trimStart().replace(/^\/\S*\s*/, "");
+        const args = inputValue.trimStart().replace(/^\/\S*\s*/, "");
         expandComputerUseCommand(`/${command.name} ${args}`);
         return;
       }
@@ -257,8 +272,8 @@ export function useComposerMenu(
     }
     if (result.action === "close") {
       event.preventDefault();
-      const caret = event.currentTarget.selectionStart ?? value.length;
-      dismissedRef.current = `${value.length}:${caret}:${value}`;
+      const caret = event.currentTarget.selectionStart ?? inputValue.length;
+      dismissedRef.current = `${inputValue.length}:${caret}:${inputValue}`;
       skillMenuOpenRef.current = false;
       setMenu(null);
       return true;
@@ -267,7 +282,7 @@ export function useComposerMenu(
       event.preventDefault();
       selectItem(
         result.item,
-        event.currentTarget.selectionStart ?? value.length
+        event.currentTarget.selectionStart ?? inputValue.length
       );
       return true;
     }
@@ -286,13 +301,14 @@ export function useComposerMenu(
   }
 
   return {
+    inputValue,
     menu,
     textareaRef,
     syncMenu,
     commitText,
     computerUseAvailable,
     insertShortcut,
-    goalDraft: goalPrefix !== undefined,
+    goalDraft,
     clearGoalDraft,
     expandComputerUseCommand,
     handleTyping,

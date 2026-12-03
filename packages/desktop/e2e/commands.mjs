@@ -122,8 +122,8 @@ async function main() {
     await menu.getByRole("option", { name: /\/goal/ }).click();
     assert(
       (await mode.getAttribute("data-value")) === "goal" &&
-        (await composer.inputValue()) === "/goal ",
-      "选中 /goal 应显示目标模式并等待输入描述"
+        (await composer.inputValue()) === "",
+      "选中 /goal 应显示目标模式并留空输入框"
     );
     assert(
       await mode.evaluate(
@@ -133,7 +133,7 @@ async function main() {
       ),
       "模式标签应紧跟权限选择框"
     );
-    await composer.fill("/goal 命令验收初始任务");
+    await composer.fill("命令验收初始任务");
     await mode.click();
     await mode.waitFor({ state: "hidden" });
     assert(
@@ -143,16 +143,16 @@ async function main() {
     await shortcuts.click();
     await shortcutMenu.getByRole("menuitem", { name: "目标模式" }).click();
     assert(
-      (await composer.inputValue()) === "/goal 命令验收初始任务",
-      "目标菜单应预填命令"
+      (await composer.inputValue()) === "命令验收初始任务",
+      "开启目标模式应保留草稿正文"
     );
     await shortcuts.click();
     await shortcutMenu.getByRole("menuitem", { name: "浏览器控制" }).click();
     const goalWithBrowser = await composer.inputValue();
     assert(
-      goalWithBrowser.startsWith("/goal 请使用浏览器控制工具") &&
+      goalWithBrowser.startsWith("请使用浏览器控制工具") &&
         goalWithBrowser.endsWith("命令验收初始任务"),
-      "选择插件后应保留 /goal 和目标内容"
+      "选择插件后应保留目标内容"
     );
     await composer.fill("命令验收初始任务");
     await shortcuts.click();
@@ -164,6 +164,7 @@ async function main() {
       "两种选择顺序应生成同一条草稿"
     );
     assert(seenBodies.length === 0, "快捷入口本身不应发送消息");
+    await mode.click();
     await composer.fill("/");
     await menu.getByRole("option", { name: /\/plan/ }).waitFor();
     await menu.getByRole("option", { name: /\/goal/ }).waitFor();
