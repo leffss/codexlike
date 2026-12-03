@@ -78,6 +78,7 @@ import {
   ProjectRemovalDialog,
 } from "../components/MembershipDialogs";
 import { ArchiveTerminalDialog } from "../components/ArchiveTerminalDialog";
+import { TaskDeletionDialog } from "../components/TaskDeletionDialog";
 import { TASK_CONTENT_WIDTH_CLASS } from "../lib/content-width";
 import { reportLaunchState } from "../lib/launch-state";
 import { useWorkspaceSharing } from "../lib/workspace-sharing";
@@ -288,6 +289,12 @@ export function WorkspacePage(props: {
     id: string;
     title: string;
     aliveCount: number;
+  } | null>(null);
+  // 永久删除确认（ADR 0040）：null = 无挂起；非 null 时渲染 TaskDeletionDialog。
+  // 实际删除由宿主 tasks:delete 执行，取消时代码路径不发起 IPC。
+  const [deletionTask, setDeletionTask] = useState<{
+    id: string;
+    title: string;
   } | null>(null);
   const [draftProjectId, setDraftProjectId] = useState<
     string | null | undefined
@@ -1506,6 +1513,60 @@ export function WorkspacePage(props: {
   }
 
   /**
+   * 永久删除成功后的本地面（ADR 0040）：先作废本地状态与迟到数据入口，
+   * 再刷新列表；删的正是当前任务时回落到下一个未归档任务，没有则进新建态。
+   * 与项目移除同一收尾口径，范围收窄到单个 taskId。
+   */
+  async function taskDeleted(taskId: string) {
+    const affected = currentIdRef.current === taskId;
+    workspaceState.removeTask(taskId);
+    setTasks((previous) => previous.filter((item) => item.id !== taskId));
+    setRecordsRevision((value) => value + 1);
+    if (affected) {
+      // 先同步断开删除目标并递增请求代数：迟到的消息/视图返回不能复活它。
+      taskRequestRef.current += 1;
+      resourceRequestRef.current += 1;
+      currentIdRef.current = null;
+      workspaceState.activeTaskId = null;
+      resetRail();
+      clearRailSelection();
+      setCurrentId(null);
+      loadingRef.current = null;
+      liveRef.current = null;
+      setMessages([]);
+      setQueuedStart(null);
+      setGoal(null);
+      setGoalVerifying(false);
+      setGoalPauseNote(null);
+      setGoalBusy(false);
+      setWorkspaceFiles([]);
+      setResources(null);
+      setStreaming(false);
+      setRunStartedAt(null);
+      setLoading(false);
+      setCompacting(false);
+      toastState.retract("context-warning");
+      setFullAccessPending(false);
+    }
+    const generation = taskRequestRef.current;
+    try {
+      const list = await refreshTasks();
+      if (affected && taskRequestRef.current === generation) {
+        const next = list.find((task) => task.archivedAt === null);
+        if (next) await openTask(next.id);
+        else await startCreateTask();
+      }
+      pushCommandFeedback("info", "任务已删除");
+    } catch (error) {
+      // 记录已删除，刷新失败不能误报成删除失败并让用户重复确认。
+      pushCommandFeedback(
+        "error",
+        `任务记录已删除，刷新列表失败：${String(error)}`
+      );
+    }
+  }
+
+  /**
    * /goal <目标>（ADR 0035，GLOSSARY「目标」）：为当前任务设定目标并进入目标
    * 模式——宿主把目标原文作为首条用户消息发出（首轮），目标落库为「进行中」，
    * 回合结束后自动进行完成判定。发送参数与直发消息同一组快照（首轮按它发出）。
@@ -2133,6 +2194,15 @@ export function WorkspacePage(props: {
           onCancel={() => setArchiveTerminalConfirm(null)}
         />
       )}
+      {deletionTask && (
+        <TaskDeletionDialog
+          key={deletionTask.id}
+          taskId={deletionTask.id}
+          taskTitle={deletionTask.title}
+          onClose={() => setDeletionTask(null)}
+          onDeleted={taskDeleted}
+        />
+      )}
       <TaskSidebar
         projects={projects}
         searchRecordsRevision={recordsRevision}
@@ -2148,6 +2218,10 @@ export function WorkspacePage(props: {
         creating={creating}
         onRename={(id, title) => void renameTask(id, title)}
         onArchive={(id, archived) => void archiveTask(id, archived)}
+        onDelete={(id) => {
+          const task = tasks.find((item) => item.id === id);
+          if (task) setDeletionTask({ id, title: task.title });
+        }}
         onMembership={(id) =>
           setMembershipTask(tasks.find((task) => task.id === id) ?? null)
         }

@@ -136,6 +136,11 @@ export interface TaskManager {
   addProject(workspacePath: string): ProjectRecord;
   projects(): ProjectRecord[];
   removeProject(projectId: string): string[];
+  /**
+   * 单事务删除给定任务的应用内记录（ADR 0040：只删记录，不访问文件系统）；
+   * 返回实际存在并删除的任务 id，未知 id 静默忽略。
+   */
+  removeTasks(taskIds: readonly string[]): string[];
   isRemovedCreationRequest(requestId: string): boolean;
   setProjectCollapsed(
     projectId: string,
@@ -553,6 +558,12 @@ export function createTaskManager(
     isRemovedCreationRequest: (id) => persistence.isRemovedCreationRequest(id),
     removeProject(projectId) {
       const removed = persistence.removeProject(projectId);
+      for (const id of removed) cache.delete(id);
+      return removed;
+    },
+    removeTasks(taskIds) {
+      const removed = persistence.removeTasks(taskIds);
+      // 已恢复的任务对象随记录一并丢弃，避免残留上下文被后续读取复用。
       for (const id of removed) cache.delete(id);
       return removed;
     },

@@ -441,6 +441,20 @@ export function registerTaskHandlers(options: {
     runQueuePump();
   }
 
+  /**
+   * 删除类操作的宿主收尾（项目移除与单任务永久删除共用，ADR 0040）：
+   * 丢弃活动态与浏览器会话，清输入队列、暂停标志与任务排队条目。
+   * 输入队列与排队条目存在独立连接的三张无外键表里，不随任务记录级联删除；
+   * 只清 input_queue 会留下 input_queue_state 孤儿行，故一并清暂停标志。
+   */
+  function dropRemovedTask(taskId: string) {
+    liveTasks.forget(taskId);
+    queueStore.clear(taskId);
+    queueStore.setPaused(taskId, false);
+    taskQueue.remove(taskId);
+    void browserManager?.closeTask(taskId).catch(() => {});
+  }
+
   ipcMain.handle(IPC.projects.list, () => manager.projects());
   ipcMain.handle(IPC.projects.add, (_e: IpcMainInvokeEvent, path: unknown) => {
     if (typeof path !== "string" || !path.trim())
@@ -452,11 +466,8 @@ export function registerTaskHandlers(options: {
       throw new Error("移除项目：需要项目标识和明确确认");
     const result = membership.removeProject(id, confirmed);
     for (const taskId of result?.taskIds ?? []) {
-      liveTasks.forget(taskId);
-      queueStore.clear(taskId);
       // 项目移除出队（票 02）：排队条目随之清除，避免开跑重试堵住 FIFO 队列
-      taskQueue.remove(taskId);
-      void browserManager?.closeTask(taskId).catch(() => {});
+      dropRemovedTask(taskId);
     }
     return result;
   });
@@ -1394,6 +1405,30 @@ export function registerTaskHandlers(options: {
       }
       // 归档只整理记录，不触发磁盘回收（包括新模型隔离保留的旧 Worktree）。
       return result;
+    }
+  );
+
+  ipcMain.handle(
+    IPC.tasks.remove,
+    async (_e: IpcMainInvokeEvent, taskId: unknown, confirmed: unknown) => {
+      if (typeof taskId !== "string" || typeof confirmed !== "boolean") {
+        throw new Error("remove：需要任务标识和明确确认");
+      }
+      // 未确认不做检查也不产生副作用（与项目移除同语义）。
+      if (!confirmed) return null;
+      // 先做活动检查再收会话：执行中被拒绝时不得先杀掉用户的终端。
+      management.assertRemovable(taskId);
+      // 删除前关闭该任务全部存活终端会话（与归档「先杀后整理」同口径，
+      // ADR 0033 票 07）：会话行随记录清理，残留 PTY 进程删除后无处停止。
+      // 无存活会话时立即返回；仅登记在库的历史会话不构成存活进程。
+      if (terminalSessions !== undefined) {
+        await closeTaskSessions(terminalSessions, taskId);
+      }
+      const removed = management.removeTask(taskId, true);
+      if (removed !== null) dropRemovedTask(removed);
+      // 永久删除只删应用内记录，不触发磁盘回收（ADR 0040）：
+      // 工作区目录、tasks/<id>/workspace 与托管 Worktree 一律保留。
+      return removed;
     }
   );
 

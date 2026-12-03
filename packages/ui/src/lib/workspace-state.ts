@@ -128,6 +128,27 @@ export function createWorkspaceState(port?: WorkbenchPort) {
       drafts.set(id, createQuestionDraft(record.request));
     notify();
   }
+  /**
+   * 单任务本地状态作废（项目移除与永久删除共用，ADR 0040）：记墓碑并清掉
+   * 该任务的持久草稿、组合器文本、发送设置、阅读位置与交互记录——
+   * 迟到的事件与视图返回都不能把已删任务的记录复活。
+   */
+  function forgetTask(taskId: string) {
+    removedTasks.add(taskId);
+    persisted.remove(taskTarget(taskId));
+    composers.delete(taskId);
+    preferences.delete(taskId);
+    positions.delete(taskId);
+    loaded.delete(taskId);
+    for (const [id, record] of records) {
+      if (record.request.taskId !== taskId) continue;
+      records.delete(id);
+      drafts.delete(id);
+      submissions.delete(id);
+      hidden.delete(id);
+      observedAt.delete(id);
+    }
+  }
   return {
     flush: persisted.flush,
     persistenceError: persisted.error,
@@ -245,23 +266,12 @@ export function createWorkspaceState(port?: WorkbenchPort) {
       removedProjects.add(projectId);
       persisted.remove({ kind: "new", projectId });
       newDrafts.delete(projectId);
-      const removed = new Set(taskIds);
-      for (const taskId of removed) {
-        removedTasks.add(taskId);
-        persisted.remove(taskTarget(taskId));
-        composers.delete(taskId);
-        preferences.delete(taskId);
-        positions.delete(taskId);
-        loaded.delete(taskId);
-      }
-      for (const [id, record] of records) {
-        if (!removed.has(record.request.taskId)) continue;
-        records.delete(id);
-        drafts.delete(id);
-        submissions.delete(id);
-        hidden.delete(id);
-        observedAt.delete(id);
-      }
+      for (const taskId of new Set(taskIds)) forgetTask(taskId);
+      notify();
+    },
+    /** 单任务永久删除（ADR 0040）：宿主已提交后清掉本地状态与迟到数据入口。 */
+    removeTask(taskId: string) {
+      forgetTask(taskId);
       notify();
     },
     async completeNewDraft(projectId: string | null) {

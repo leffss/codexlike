@@ -162,6 +162,8 @@ export function TaskSidebar(props: {
   onMembership: (id: string) => void;
   onRename: (id: string, title: string) => void;
   onArchive: (id: string, archived: boolean) => void;
+  /** 永久删除入口（ADR 0040）：只打开确认弹窗，实际删除由宿主执行 */
+  onDelete: (id: string) => void;
   onPin: (id: string, pinned: boolean) => void;
   onPinProject: (id: string, pinned: boolean) => void;
   onCollapseProject: (id: string, collapsed: boolean) => void;
@@ -761,6 +763,12 @@ export function TaskSidebar(props: {
               label: menuTask.archivedAt === null ? "归档" : "恢复",
               onSelect: () =>
                 props.onArchive(menuTask.id, menuTask.archivedAt === null),
+            },
+            {
+              testId: "delete-button",
+              label: "删除任务…",
+              danger: true,
+              onSelect: () => props.onDelete(menuTask.id),
             },
           ]}
         />

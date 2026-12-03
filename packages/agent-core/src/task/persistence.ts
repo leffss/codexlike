@@ -49,6 +49,11 @@ export interface TaskPersistence {
   listProjects(): ProjectRecord[];
   /** 单事务删除显式所属任务及关联记录；返回准确影响集合，不访问文件系统。 */
   removeProject(projectId: string): string[];
+  /**
+   * 单事务按 id 永久删除任务及其关联记录（ADR 0040）；返回实际存在并删除的
+   * 任务 id（未知 id 静默忽略），不访问文件系统——删除只删应用内记录。
+   */
+  removeTasks(taskIds: readonly string[]): string[];
   isRemovedCreationRequest(requestId: string): boolean;
   setProjectCollapsed(projectId: string, collapsed: boolean): void;
   setProjectPinned(projectId: string, pinned: boolean): void;
@@ -596,6 +601,25 @@ function verificationOutcomeOf(
  * 单条语句写入即单个事务（SQLite 语义），断电安全。
  * 测试传 `:memory:` 得到内存库。
  */
+/**
+ * 随任务数据一并清理的关联表：显式列出，不依赖 foreign_keys 默认值
+ * （ADR 0021 子代理三表、ADR 0035 目标两表、ADR 0036/0039 快照与压缩记录）。
+ */
+const TASK_RELATED_TABLES = [
+  "messages",
+  "compact_records",
+  "tool_calls",
+  "tool_result_snapshots",
+  "interactions",
+  "approvals",
+  "subagents",
+  "subagent_messages",
+  "subagent_tool_calls",
+  "terminal_sessions",
+  "goals",
+  "goal_verifications",
+] as const;
+
 export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   // 父目录不存在时自建（SQLite 不会创建目录）：打包后首次启动 ~/.codexlike
   // 尚未建立，宿主也未统一 mkdir，这里不自建则 whenReady 链在第一步即断
@@ -952,6 +976,45 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     };
   }
 
+  /**
+   * 事务内的任务级联清理（ADR 0040）：项目移除与单任务删除共用同一收尾，
+   * 避免两条删除路径对同一批表的清理口径分叉。调用方负责 BEGIN / COMMIT。
+   * 返回按入参顺序实际存在并删除的任务 id（未知 id 静默忽略）。
+   */
+  function deleteTaskRows(taskIds: readonly string[]): string[] {
+    const removed: string[] = [];
+    const selectTask = db.prepare(
+      "SELECT creation_request_id FROM tasks WHERE id = ?"
+    );
+    const deleteWorkbench = db.prepare(
+      "DELETE FROM workbench_state WHERE key = ?"
+    );
+    // 成功创建意图保留墓碑，避免移除后重试重建任务（项目移除原有语义；
+    // 单任务删除沿用——同一创建请求的重试不应复活已删记录）。
+    const tombstone = db.prepare(
+      "INSERT OR IGNORE INTO removed_creation_requests (request_id) VALUES (?)"
+    );
+    const deleteTask = db.prepare("DELETE FROM tasks WHERE id = ?");
+    const deleteRelated = TASK_RELATED_TABLES.map((table) =>
+      db.prepare(`DELETE FROM ${table} WHERE task_id = ?`)
+    );
+    for (const taskId of new Set(taskIds)) {
+      const row = selectTask.get(taskId) as
+        { creation_request_id: string | null } | undefined;
+      if (row === undefined) continue;
+      removed.push(taskId);
+      // 显式关联清理，不依赖各运行时 foreign_keys 默认值，不按目录推导集合。
+      // 子代理三表随任务数据同步清理（ADR 0021：生命周期跟随任务数据）；
+      // 目标两表同理（ADR 0035：目标与逐轮验证记录随任务留痕、随任务清理）。
+      for (const statement of deleteRelated) statement.run(taskId);
+      deleteWorkbench.run(workbenchKey({ kind: "task", taskId }));
+      if (row.creation_request_id !== null)
+        tombstone.run(String(row.creation_request_id));
+      deleteTask.run(taskId);
+    }
+    return removed;
+  }
+
   return {
     readWorkbench(key) {
       const row = db
@@ -1002,43 +1065,27 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         const members = db
           .prepare("SELECT id FROM tasks WHERE project_id = ?")
           .all(projectId);
-        const deleteWorkbench = db.prepare(
-          "DELETE FROM workbench_state WHERE key = ?"
+        // 成员任务的应用内记录与单任务删除走同一收尾（ADR 0040）；
+        // 项目自己的新建草稿与项目行在此另外清理。
+        const removed = deleteTaskRows(members.map((row) => String(row.id)));
+        db.prepare("DELETE FROM workbench_state WHERE key = ?").run(
+          workbenchKey({ kind: "new", projectId })
         );
-        deleteWorkbench.run(workbenchKey({ kind: "new", projectId }));
-        for (const member of members)
-          deleteWorkbench.run(
-            workbenchKey({ kind: "task", taskId: String(member.id) })
-          );
-        // 成功创建意图保留墓碑，避免移入后移除的独立草稿因重试重建任务。
-        db.prepare(
-          "INSERT OR IGNORE INTO removed_creation_requests SELECT creation_request_id FROM tasks WHERE project_id = ? AND creation_request_id IS NOT NULL"
-        ).run(projectId);
-        // 显式关联清理，不依赖各运行时 foreign_keys 默认值，不按目录推导集合。
-        // 子代理三表随任务数据同步清理（ADR 0021：生命周期跟随任务数据）；
-        // 目标两表同理（ADR 0035：目标与逐轮验证记录随任务留痕、随任务清理）。
-        for (const table of [
-          "messages",
-          "compact_records",
-          "tool_calls",
-          "tool_result_snapshots",
-          "interactions",
-          "approvals",
-          "subagents",
-          "subagent_messages",
-          "subagent_tool_calls",
-          "terminal_sessions",
-          "goals",
-          "goal_verifications",
-        ]) {
-          db.prepare(
-            `DELETE FROM ${table} WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ?)`
-          ).run(projectId);
-        }
-        db.prepare("DELETE FROM tasks WHERE project_id = ?").run(projectId);
         db.prepare("DELETE FROM projects WHERE id = ?").run(projectId);
         db.exec("COMMIT");
-        return members.map((row) => String(row.id));
+        return removed;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    },
+    removeTasks(taskIds) {
+      if (taskIds.length === 0) return [];
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const removed = deleteTaskRows(taskIds);
+        db.exec("COMMIT");
+        return removed;
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;

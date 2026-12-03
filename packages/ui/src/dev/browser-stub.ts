@@ -122,6 +122,8 @@ function installBrowserStub(): void {
       queueReorder: async (taskId: string) => emptyQueueResult(taskId),
       rename: async () => null,
       archive: async () => null,
+      // 浏览器预览没有宿主记录：删除只回一个 id，供确认卡与回落路径演示
+      remove: async (taskId: string) => taskId,
       status: async () => null,
       resources: async () => RESOURCES,
       // draft 态资源预览（tasks:draft-resources）：与 resources 的 preview 同构

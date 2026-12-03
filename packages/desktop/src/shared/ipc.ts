@@ -163,6 +163,8 @@ export const IPC = {
     rename: "tasks:rename",
     /** /archive 与侧栏归档共用；archived=false 取消归档 */
     archive: "tasks:archive",
+    /** 永久删除单个任务的记录（ADR 0040）；只删记录，不删磁盘文件 */
+    remove: "tasks:delete",
     /** /status：上下文用量估算 + 模型 + 审批模式 */
     status: "tasks:status",
     /** 规范与技能：当前/最近运行摘要及下条消息的磁盘预览。 */
@@ -782,6 +784,15 @@ export interface TaskApi {
   rename(taskId: string, title: string): Promise<TaskRecord | null>;
   /** 归档（/archive 与侧栏等效 UI 操作共用）；archived=false 取消归档 */
   archive(taskId: string, archived: boolean): Promise<TaskRecord | null>;
+  /**
+   * 永久删除单个任务的记录（ADR 0040）：确认由渲染端弹窗给出，
+   * confirmed 必须为 true 才执行，否则返回 null 且无副作用。
+   * 执行中 / 等待回应 / 目标循环在跑时以中文异常抛回，不自动中断任务。
+   * 只删应用内记录（消息、工具调用与快照、交互、子代理、终端记录、目标、
+   * 输入队列、任务排队条目与工作台草稿）；磁盘工作区与 Worktree 保留。
+   * 返回被删任务 id；未知任务以「任务不存在或已移除」抛回。
+   */
+  remove(taskId: string, confirmed: boolean): Promise<string | null>;
   /** /status 数据；任务不存在返回 null */
   status(taskId: string): Promise<TaskStatusInfo | null>;
   /** 只返回资源元数据与加载记录，不返回全部技能正文。 */

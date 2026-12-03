@@ -46,9 +46,17 @@ export function createTaskManagement(
       throw new Error("任务正在执行或等待用户回应，请先停止再整理");
   }
 
+  /** 永久删除前的检查：任务须存在且不在执行中（ADR 0040 与归档同一保护）。 */
+  function assertRemovable(taskId: string): void {
+    if (!manager.list().some((item) => item.id === taskId))
+      throw new Error("任务不存在或已移除");
+    assertInactive(taskId);
+  }
+
   return {
     execution,
     assertInactive,
+    assertRemovable,
     /**
      * 执行前的可执行检查。`forGoalLoop` 供目标循环自己发起续跑轮时使用：
      * 「目标循环在进行」正是它要接续的状态，不构成阻碍；其余阻碍（任务已移除 /
@@ -67,6 +75,16 @@ export function createTaskManagement(
     archive(taskId: string, archived: boolean) {
       assertInactive(taskId);
       return manager.setArchived(taskId, archived);
+    },
+    /**
+     * 永久删除单个任务（ADR 0040）：只删应用内记录，不触碰磁盘文件，
+     * 也不顺手中断执行中任务——活动检查拒绝后再删除（confirmed 由弹窗给出）。
+     */
+    removeTask(taskId: string, confirmed: boolean) {
+      if (!confirmed) return null;
+      assertRemovable(taskId);
+      const removed = manager.removeTasks([taskId]);
+      return removed[0] ?? null;
     },
   };
 }

@@ -68,6 +68,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
       ipcRenderer.invoke(channels.rename, taskId, title),
     archive: (taskId, archived) =>
       ipcRenderer.invoke(channels.archive, taskId, archived),
+    remove: (taskId, confirmed) =>
+      ipcRenderer.invoke(channels.remove, taskId, confirmed),
     status: (taskId) => ipcRenderer.invoke(channels.status, taskId),
     resources: (taskId) => ipcRenderer.invoke(channels.resources, taskId),
     draftResources: (workspacePath) =>

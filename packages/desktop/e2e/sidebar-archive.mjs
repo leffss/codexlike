@@ -528,13 +528,14 @@ async function main() {
     );
     await assertFocused("task-membership");
     await window.keyboard.press("ArrowUp");
-    await assertFocused("archive-button");
+    // 菜单末项是永久删除（ADR 0040），ArrowUp 从首项回绕到它
+    await assertFocused("delete-button");
     await window.keyboard.press("ArrowDown");
     await assertFocused("task-membership");
     await window.keyboard.press("ArrowDown");
     await assertFocused("rename-button");
     await window.keyboard.press("End");
-    await assertFocused("archive-button");
+    await assertFocused("delete-button");
     await window.keyboard.press("Home");
     await assertFocused("task-membership");
     await window.keyboard.press("Escape");

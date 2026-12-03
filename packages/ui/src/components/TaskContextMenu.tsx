@@ -10,6 +10,8 @@ export interface TaskMenuAnchor {
 interface MenuItem {
   testId: string;
   label: string;
+  /** 不可逆操作（如永久删除）：文字取危险色，与普通整理项区分 */
+  danger?: boolean;
   onSelect: () => void;
 }
 
@@ -138,7 +140,9 @@ export function TaskContextMenu(props: {
           role="menuitem"
           tabIndex={-1}
           data-testid={item.testId}
-          className="block w-full rounded px-3 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none"
+          className={`block w-full rounded px-3 py-1.5 text-left hover:bg-hover focus:bg-hover focus:outline-none${
+            item.danger ? " text-danger-fg" : ""
+          }`}
           onClick={() => {
             onClose(false);
             item.onSelect();

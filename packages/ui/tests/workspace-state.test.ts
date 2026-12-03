@@ -78,6 +78,40 @@ describe("工作台页面之上的状态", () => {
     expect(state.composer("kept")).toBe("幸存独立输入");
     expect(state.persistenceError()).toBeNull();
   });
+  it("单任务永久删除清理该任务缓存并拒绝迟到记录与编辑，幸存任务不受影响", async () => {
+    const entry = {
+      revision: 0,
+      value: {
+        text: "旧草稿",
+        requestId: "old",
+        questionDrafts: {},
+        readingPosition: null,
+        preferences: {
+          providerProfileId: "default",
+          thinkingEffort: "auto" as const,
+          approvalMode: "ask" as const,
+        },
+      },
+    };
+    const state = createWorkspaceState({
+      read: async () => structuredClone(entry),
+      write: async (_target, value) => ({ accepted: true, entry: value }),
+    });
+    await state.loadTask("gone");
+    await state.loadTask("kept");
+    state.observe(pending("p1", "gone"));
+    expect(state.records("gone")).toHaveLength(1);
+    state.setComposer("gone", "删除前草稿");
+    state.setComposer("kept", "幸存输入");
+    state.removeTask("gone");
+    // 迟到记录与迟到编辑都不能复活已删任务
+    state.observe(pending("late", "gone"));
+    state.setComposer("gone", "迟到编辑");
+    expect(state.records("gone")).toEqual([]);
+    expect(state.composer("gone")).toBe("");
+    expect(state.composer("kept")).toBe("幸存输入");
+    await state.flush();
+  });
   it("保存按目标串行，flush 等待最新编辑；重建状态从宿主恢复而不复活旧问答", async () => {
     const disk = new Map<string, any>();
     let release!: () => void;

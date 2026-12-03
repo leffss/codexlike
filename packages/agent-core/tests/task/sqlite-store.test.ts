@@ -1669,3 +1669,109 @@ describe("TaskPersistence 目标表（ADR 0035，票 02）", () => {
     store.close();
   });
 });
+
+describe("TaskPersistence 单任务永久删除（ADR 0040）", () => {
+  it("removeTasks 清空该任务全部关联表、工作台草稿与创建请求墓碑", () => {
+    const dbPath = tempDbPath();
+    const store = createSqliteTaskStore(dbPath);
+    store.insertTask(taskRecord({ id: "task-1", creationRequestId: "req-1" }));
+    store.insertTask(taskRecord({ id: "task-2", workspacePath: "/work/b" }));
+    const blankWorkbench = {
+      requestId: "request",
+      text: "",
+      questionDrafts: {},
+      readingPosition: null,
+      preferences: {
+        providerProfileId: "default",
+        thinkingEffort: "auto" as const,
+        approvalMode: "ask" as const,
+      },
+    };
+    store.writeWorkbench(JSON.stringify(["task", "task-1"]), {
+      revision: 1,
+      value: { ...blankWorkbench, text: "草稿" },
+    });
+    store.writeWorkbench(JSON.stringify(["task", "task-2"]), {
+      revision: 1,
+      value: { ...blankWorkbench, text: "保留" },
+    });
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`
+      INSERT INTO messages (id, task_id, role, content, created_at) VALUES
+        ('m-1', 'task-1', 'user', '正文', '2026-01-01'),
+        ('m-2', 'task-2', 'user', '保留', '2026-01-01');
+      INSERT INTO compact_records (id, task_id, summary, messages_compacted, created_at)
+        VALUES ('c-1', 'task-1', '摘要', 1, '2026-01-01');
+      INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, created_at)
+        VALUES ('tc-1', 'task-1', 'read_file', '{}', 'ok', 0, '2026-01-01');
+      INSERT INTO tool_result_snapshots (ref, task_id, tool_call_id, record)
+        VALUES ('r-1', 'task-1', 'tc-1', '{}');
+      INSERT INTO interactions (id, task_id, record, created_at)
+        VALUES ('i-1', 'task-1', '{}', '2026-01-01');
+      INSERT INTO approvals (task_id, command_word, created_at)
+        VALUES ('task-1', 'rm', '2026-01-01');
+      INSERT INTO subagents (id, task_id, task, status, queued_at)
+        VALUES ('s-1', 'task-1', '检查', 'completed', '2026-01-01');
+      INSERT INTO subagent_messages (id, task_id, subagent_id, content, created_at)
+        VALUES ('sm-1', 'task-1', 's-1', '正文', '2026-01-01');
+      INSERT INTO subagent_tool_calls (id, task_id, subagent_id, tool_name, arguments, output, is_error, created_at)
+        VALUES ('st-1', 'task-1', 's-1', 'read_file', '{}', 'ok', 0, '2026-01-01');
+      INSERT INTO terminal_sessions (id, task_id, name, origin, shell, status, created_at)
+        VALUES ('ts-1', 'task-1', '终端', 'user', 'bash', 'exited', '2026-01-01');
+      INSERT INTO goals (id, task_id, text, status, created_at, updated_at)
+        VALUES ('g-1', 'task-1', '目标', 'active', '2026-01-01', '2026-01-01');
+      INSERT INTO goal_verifications (id, task_id, goal_id, round, passed, reason, next_action, created_at)
+        VALUES ('gv-1', 'task-1', 'g-1', 1, 1, '达成', '结束', '2026-01-01');
+    `);
+    raw.close();
+
+    // 未知 id 静默忽略，只返回实际删除的任务
+    expect(store.removeTasks(["task-1", "task-unknown"])).toEqual(["task-1"]);
+    expect(store.listTasks().map((row) => row.id)).toEqual(["task-2"]);
+    // 已删任务的工作台草稿随记录清理，其他任务草稿保留
+    expect(store.readWorkbench(JSON.stringify(["task", "task-1"]))).toBeNull();
+    expect(
+      store.readWorkbench(JSON.stringify(["task", "task-2"]))
+    ).not.toBeNull();
+    // 创建请求留墓碑：同一请求的重试不能复活已删任务
+    expect(store.isRemovedCreationRequest("req-1")).toBe(true);
+
+    const verify = new DatabaseSync(dbPath);
+    const counts = verify
+      .prepare(
+        `SELECT ${[
+          "messages",
+          "compact_records",
+          "tool_calls",
+          "tool_result_snapshots",
+          "interactions",
+          "approvals",
+          "subagents",
+          "subagent_messages",
+          "subagent_tool_calls",
+          "terminal_sessions",
+          "goals",
+          "goal_verifications",
+        ]
+          .map(
+            (table) =>
+              `(SELECT COUNT(*) FROM ${table} WHERE task_id = 'task-1') AS ${table}`
+          )
+          .join(", ")}`
+      )
+      .all() as Record<string, number>[];
+    expect(Object.values(counts[0] ?? {}).every((count) => count === 0)).toBe(
+      true
+    );
+    const survivor = verify
+      .prepare(
+        "SELECT COUNT(*) AS count FROM messages WHERE task_id = 'task-2'"
+      )
+      .get() as { count: number };
+    expect(survivor.count).toBe(1);
+    verify.close();
+    // 重复删除幂等：记录已不存在时返回空数组
+    expect(store.removeTasks(["task-1"])).toEqual([]);
+    store.close();
+  });
+});
