@@ -50,7 +50,7 @@ export {
   GIT_BASH_CANDIDATES,
   filterEnv,
 } from "./tools/terminal";
-// 终端会话四工具（ADR 0033 票05）：createBuiltinTools 注入 terminalSessions
+// 终端会话五工具（ADR 0033 票05）：createBuiltinTools 注入 terminalSessions
 // 时追加；desktop 装配管理器单例后经此注入
 export { createTerminalSessionTools } from "./tools/terminal-sessions";
 export type { TerminalSessionToolsOptions } from "./tools/terminal-sessions";

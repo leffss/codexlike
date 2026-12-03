@@ -510,7 +510,7 @@ void app.whenReady().then(async () => {
    * 各写一份同款 lambda）：设置项优先、CODEXLIKE_SHELL 环境变量兜底（E2E/
    * 自动化兼容），最终默认 Git Bash。逐次解析读 terminalSettings 内存缓存
    * ——设置页保存后无需重启即对下一次命令/会话生效。消费方：终端工具与
-   * 会话四工具（createBuiltinTools）、工作区打开器（registerOpenerHandlers）、
+   * 终端会话工具组（createBuiltinTools）、工作区打开器（registerOpenerHandlers）、
    * 终端 IPC（registerTerminalSessionHandlers）。
    */
   const resolveShellPreference = () =>
@@ -538,7 +538,7 @@ void app.whenReady().then(async () => {
   // 终端会话服务（ADR 0033 票03）：宿主级常驻单例（browser-manager/mcpService
   // 装配先例）。管理器本身即按 sessionId 的会话注册表（状态机与进程树 kill，
   // 02 票适配器保证 kill 后死透）——不再建平行 kill Map（02 票 Comments 设计
-  // 依据，interrupt-registry 形态的类比已由管理器承载）。05 票 agent 四工具
+  // 依据，interrupt-registry 形态的类比已由管理器承载）。05 票 agent 五工具
   // 经 host 注入复用同一单例；会话创建强制 cwd = 任务工作区（终端 IPC 面不
   // 接受任意 cwd 参数——ADR 0004），shell 跟随执行设置（下方 shell resolver）。
   const terminalSessions = createTerminalSessionManager({
@@ -566,7 +566,7 @@ void app.whenReady().then(async () => {
     // 命令超时逐次解析（执行设置票04，与 shell 注入同构）：秒 → 毫秒换算后注入
     defaultTimeoutMs: () => terminalSettings.commandTimeoutSeconds * 1000,
     maxTimeoutMs: () => terminalSettings.maxCommandTimeoutSeconds * 1000,
-    // 终端会话四工具（ADR 0033 票05）：复用上方宿主级单例与 shell resolver，
+    // 终端会话五工具（ADR 0033 票05）：复用上方宿主级单例与 shell resolver，
     // agent spawn 的会话与用户手开的会话共用同一注册表；env 白名单过滤在工具层
     terminalSessions: {
       manager: terminalSessions,

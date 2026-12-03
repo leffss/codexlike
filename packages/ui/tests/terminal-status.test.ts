@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   isExitedTerminalStatus,
   originLabel,
+  sessionCreatorLabel,
   statusDotClassName,
   statusPulses,
   statusText,
@@ -85,6 +86,23 @@ describe("terminal-status：来源标注（列表富行「用户 / agent」）",
   it("user → 用户；agent → agent（agent 侧不翻译，GLOSSARY 专有名词口径）", () => {
     expect(originLabel(termSeg().origin)).toBe("用户");
     expect(originLabel(termSeg({ origin: "agent" }).origin)).toBe("agent");
+  });
+});
+
+describe("terminal-status：rail 创建者细化（主任务 / 子代理，ADR 0033 修订）", () => {
+  it("主任务会话（executorId=null）→「主任务」；子代理会话（id）→「子代理」", () => {
+    expect(
+      sessionCreatorLabel(termSeg({ origin: "agent", executorId: null }))
+    ).toBe("主任务");
+    expect(
+      sessionCreatorLabel(
+        termSeg({ origin: "agent", executorId: "subagent-1" })
+      )
+    ).toBe("子代理");
+  });
+  it("用户手开仍标「用户」；重启恢复的已退出行（executorId 缺省）回退「agent」", () => {
+    expect(sessionCreatorLabel(termSeg({ origin: "user" }))).toBe("用户");
+    expect(sessionCreatorLabel(termSeg({ origin: "agent" }))).toBe("agent");
   });
 });
 

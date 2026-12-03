@@ -585,7 +585,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           // 工作计划策略（ADR 0016）：update_plan 无条件并入工具表，
           // 策略随之常驻主任务每轮提示；子代理侧由 subagent.ts 静态注入（ADR 0023）
           collaborationMode === "plan" ? PLAN_MODE_POLICY : PLAN_USAGE_POLICY,
-          // 终端会话策略（ADR 0033）：条件注入——宿主注入 manager（终端四工具
+          // 终端会话策略（ADR 0033）：条件注入——宿主注入 manager（终端工具
           // 在表）才有；子代理侧由 subagent.ts 按其工具表同口径静态注入
           toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
           orchestrator !== null &&
@@ -854,6 +854,8 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         workspacePath: record.workspacePath,
                         taskId: record.id,
                         approvalMode,
+                        // 主任务执行者身份（终端会话创建者归属，ADR 0033 修订）
+                        executorId: null,
                         toolCallId: call.hostCallId,
                         signal,
                         profile,
@@ -872,6 +874,8 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       workspacePath: record.workspacePath,
                       taskId: record.id,
                       approvalMode,
+                      // 主任务执行者身份（终端会话创建者归属，ADR 0033 修订）
+                      executorId: null,
                       toolCallId: call.hostCallId,
                       signal,
                       profile,

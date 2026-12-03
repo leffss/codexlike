@@ -48,9 +48,22 @@ export function statusPulses(session: TerminalSegment): boolean {
   return session.status === "running";
 }
 
-/** 来源标注（列表富行）：用户手开 / agent 工具启动（ADR 0033 所有权边界） */
+/** 来源标注（消息流标记行 / 过程胶囊）：用户手开 / agent 工具启动 */
 export function originLabel(origin: TerminalSegment["origin"]): string {
   return origin === "agent" ? "agent" : "用户";
+}
+
+/**
+ * 来源标注（rail 列表富行）：用户 / 主任务 / 子代理（ADR 0033 修订）。
+ * 创建者身份只在内存流转——重启恢复的已退出行没有 executorId，回退通用
+ * 「agent」；存活会话按主任务（null）/ 子代理（id）细分。
+ */
+export function sessionCreatorLabel(
+  session: Pick<TerminalSegment, "origin" | "executorId">
+): string {
+  if (session.origin === "user") return "用户";
+  if (session.executorId === undefined) return "agent";
+  return session.executorId === null ? "主任务" : "子代理";
 }
 
 /**

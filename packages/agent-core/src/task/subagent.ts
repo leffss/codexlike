@@ -398,6 +398,8 @@ export function createSubagentOrchestrator(
       approvalMode,
       // 工单 11：子代理与主任务共享同一任务级浏览器 context/Cookie
       taskId: port.taskId,
+      // 终端会话创建者身份（ADR 0033 修订）：子代理写入/终止仅限自己启动的会话
+      executorId: entry.subagentId,
       toolCallId,
       signal,
     });
@@ -451,7 +453,7 @@ export function createSubagentOrchestrator(
     try {
       const snapshot = port.resources?.();
       const execution = snapshot?.createExecution(entry.subagentId);
-      // 子代理工具表先于提示组装解析：终端会话策略按「终端四工具在表」条件
+      // 子代理工具表先于提示组装解析：终端会话策略按「终端工具组在表」条件
       // 注入（下方 questionsTool 强制并入沿用同一份解析结果）
       const subagentTools = resolveSubagentTools();
       const hasTerminalSessionTools = subagentTools.some(
@@ -463,7 +465,7 @@ export function createSubagentOrchestrator(
         // 工作计划策略与通用风格条款静态注入子代理（ADR 0023 修订 ADR 0016
         // 仅主任务边界）：子代理无每轮 turnSystemPrompt 机制，复用主任务同一
         // 常量随 SUBAGENT_SYSTEM_PROMPT 一次性组装，不随轮次重复；终端会话
-        // 策略（ADR 0033）同层条件注入，仅当工具表含终端四工具；风格条款
+        // 策略（ADR 0033）同层条件注入，仅当工具表含终端工具组；风格条款
         // 殿后统摄表达方式（与主任务注入顺序同构）
         entry.collaborationMode === "plan"
           ? PLAN_MODE_POLICY

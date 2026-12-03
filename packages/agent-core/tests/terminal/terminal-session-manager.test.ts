@@ -165,6 +165,7 @@ describe("TerminalSessionManager 会话注册（fake PtyPort 驱动）", () => {
     expect(first.ok && second.ok).toBe(true);
     expect(third).toMatchObject({
       ok: false,
+      code: "capacity",
       reason: expect.stringContaining("上限"),
     });
     expect(third.ok === false && third.reason).toContain("2");
@@ -184,6 +185,50 @@ describe("TerminalSessionManager 会话注册（fake PtyPort 驱动）", () => {
 
     expect(outcomes.slice(0, 5).every((outcome) => outcome.ok)).toBe(true);
     expect(outcomes[5]).toMatchObject({ ok: false });
+  });
+
+  it("spawn 记录创建者 executorId：主任务 null / 子代理 id / 用户手开缺省", () => {
+    const port = new FakePtyPort();
+    const manager = createTerminalSessionManager({ port });
+
+    const main = manager.spawn({
+      ...spawnArgs("task-1"),
+      origin: "agent",
+      executorId: null,
+    });
+    const subagent = manager.spawn({
+      ...spawnArgs("task-1"),
+      origin: "agent",
+      executorId: "subagent-1",
+    });
+    const user = manager.spawn(spawnArgs("task-1"));
+    if (!main.ok || !subagent.ok || !user.ok) {
+      throw new Error("spawn 应成功");
+    }
+
+    expect(manager.session(main.sessionId)?.executorId).toBeNull();
+    expect(manager.session(subagent.sessionId)?.executorId).toBe("subagent-1");
+    expect(manager.session(user.sessionId)?.executorId).toBeUndefined();
+  });
+
+  it("lastOutputAt 随 PTY 输出更新；hasUnreadOutput 读取前为 true、读取后为 false", async () => {
+    const port = new FakePtyPort();
+    const manager = createTerminalSessionManager({ port });
+    const spawned = manager.spawn(spawnArgs("task-1"));
+    if (!spawned.ok) throw new Error("spawn 应成功");
+    const session = port.spawned[0]!;
+
+    expect(manager.session(spawned.sessionId)?.lastOutputAt).toBeUndefined();
+    expect(manager.hasUnreadOutput(spawned.sessionId)).toBe(false);
+
+    session.emitData("hello");
+    expect(manager.session(spawned.sessionId)?.lastOutputAt).toEqual(
+      expect.any(String)
+    );
+    expect(manager.hasUnreadOutput(spawned.sessionId)).toBe(true);
+
+    await manager.read(spawned.sessionId);
+    expect(manager.hasUnreadOutput(spawned.sessionId)).toBe(false);
   });
 
   it("write 转发到端口进程；会话不存在返回明确拒绝", () => {

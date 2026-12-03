@@ -80,8 +80,8 @@ function summarizeByTool(
     }
     case "run_terminal_command":
       return `$ ${asString(args["command"]) ?? "?"}`;
-    // 终端会话四工具（ADR 0033 票 06）：摘要取 command 参数原文或
-    // sessionId 动作——spawn 参数只有可选初始命令（sessionId 在结果里），
+    // 终端会话五工具（ADR 0033 票 06 / 复用与收尾修订）：摘要取 command
+    // 参数原文或 sessionId 动作——spawn 参数只有可选初始命令（sessionId 在结果里），
     // write 摘要含 sessionId 关联（05 票 Comments：command 原文 +
     // sessionId 串起后续调用）；命令单行化（write 以 \n 结尾执行是真实
     // 场景，摘要行不吃换行）；长输出不展开全文（完成态收起 + 详情页看）
@@ -108,6 +108,10 @@ function summarizeByTool(
       const sessionId = asString(args["sessionId"]) ?? "?";
       return `终止 ${sessionId}`;
     }
+    case "terminal_list":
+      return args["includeExited"] === true
+        ? "查看终端会话（含已退出）"
+        : "查看终端会话";
     case "browser_navigate":
       return asString(args["url"]) ?? "?";
     case "browser_click": {

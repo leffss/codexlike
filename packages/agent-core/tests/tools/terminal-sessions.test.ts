@@ -1,19 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import { createTerminalSessionTools } from "../../src/tools/terminal-sessions";
+import {
+  createTerminalSessionTools,
+  TERMINAL_USAGE_POLICY,
+} from "../../src/tools/terminal-sessions";
 import type { TerminalSessionManager } from "../../src/terminal/manager";
 import type { TerminalSessionRecord } from "../../src/terminal/types";
 
 /**
- * TerminalSessionManager 的 fake：只实现四工具用到的面（spawn/write/read/
- * kill/session），记录调用参数、返回脚本化结果。工具级单测经它驱动拒绝
+ * TerminalSessionManager 的 fake：只实现五工具用到的面（spawn/write/read/
+ * kill/session/sessionsFor/hasUnreadOutput），记录调用参数、返回脚本化结果。工具级单测经它驱动拒绝
  * 路径与参数组装（先例：browser-tools 的 fake manager 注入）。
  */
 function fakeManager(
   overrides: Partial<
     Pick<
       TerminalSessionManager,
-      "spawn" | "write" | "read" | "kill" | "session"
+      | "spawn"
+      | "write"
+      | "read"
+      | "kill"
+      | "session"
+      | "sessionsFor"
+      | "hasUnreadOutput"
     >
   > = {}
 ): TerminalSessionManager & {
@@ -49,17 +58,27 @@ function fakeManager(
       void sessionId;
       return undefined;
     },
+    sessionsFor(taskId: string): TerminalSessionRecord[] {
+      void taskId;
+      return [];
+    },
+    hasUnreadOutput(sessionId: string): boolean {
+      void sessionId;
+      return false;
+    },
     ...overrides,
   };
   return manager as TerminalSessionManager & typeof manager;
 }
 
-/** 工具执行上下文（四工具只用到 taskId / workspacePath / signal） */
+/** 工具执行上下文（五工具只用到 taskId / workspacePath / signal / executorId） */
 function context(
   overrides: Partial<{
     taskId: string;
     workspacePath: string;
     signal: AbortSignal;
+    /** 子代理视角（主任务不设，工具层按 null 处理） */
+    executorId: string;
   }> = {}
 ) {
   return {
@@ -86,7 +105,7 @@ function record(
   };
 }
 
-/** 四件工具中的 spawn_terminal（首位）：取不到即测试装配错误 */
+/** 五件工具中的 spawn_terminal（首位）：取不到即测试装配错误 */
 function spawnToolOf(
   tools: ReturnType<typeof createTerminalSessionTools>
 ): (typeof tools)[number] {
@@ -151,6 +170,64 @@ describe("spawn_terminal（工具级，fake 管理器）", () => {
 
     expect(result.isError).toBe(true);
     expect(result.output).toContain("已达上限 5");
+  });
+
+  it("spawn 携带创建者身份：主任务 null、子代理 executorId", async () => {
+    const manager = fakeManager();
+    const spawnTerminal = spawnToolOf(createTerminalSessionTools({ manager }));
+
+    await spawnTerminal.execute({}, context());
+    await spawnTerminal.execute({}, context({ executorId: "subagent-1" }));
+
+    expect(manager.spawned.map((item) => item.executorId)).toEqual([
+      null,
+      "subagent-1",
+    ]);
+  });
+
+  it("任务内已有其他运行中会话：spawn 结果附复用/收尾提醒", async () => {
+    const manager = fakeManager({
+      sessionsFor: () => [
+        record({ sessionId: "existing-1", name: "git-bash · 1" }),
+      ],
+    });
+    const spawnTerminal = spawnToolOf(createTerminalSessionTools({ manager }));
+
+    const result = await spawnTerminal.execute({}, context());
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("另有 1 个运行中会话");
+    expect(result.output).toContain("existing-1");
+    expect(result.output).toContain("复用");
+  });
+
+  it("超上限拒绝：附上全部运行中会话的 id / 名称 / 创建者", async () => {
+    const manager = fakeManager({
+      spawn: () => ({
+        ok: false,
+        code: "capacity",
+        reason:
+          "该任务同时存活的终端会话已达上限 5，请等待现有会话退出，或先终止不再需要的会话再试。",
+      }),
+      sessionsFor: () => [
+        record({ sessionId: "existing-1", name: "git-bash · 1" }),
+        record({
+          sessionId: "existing-2",
+          name: "git-bash · 2",
+          executorId: "subagent-1",
+        }),
+      ],
+    });
+    const spawnTerminal = spawnToolOf(createTerminalSessionTools({ manager }));
+
+    const result = await spawnTerminal.execute({}, context());
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("已达上限 5");
+    expect(result.output).toContain("existing-1");
+    expect(result.output).toContain("existing-2");
+    expect(result.output).toContain("由你启动");
+    expect(result.output).toContain("由子代理启动");
   });
 
   it("env 白名单过滤：宿主完整环境变量只透传基础项（与 run_terminal_command 同款）", async () => {
@@ -230,6 +307,41 @@ describe("terminal_write（工具级，fake 管理器）", () => {
     expect(result.isError).toBe(false);
     expect(manager.written).toEqual([
       { sessionId: "session-1", data: "\u0003" },
+    ]);
+  });
+
+  it("其他代理启动的会话：拒绝写入（write 仅限创建者）", async () => {
+    const manager = fakeManager({
+      session: () => record({ executorId: "subagent-1", name: "git-bash · 2" }),
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalWrite = tools.find((tool) => tool.name === "terminal_write")!;
+
+    const result = await terminalWrite.execute(
+      { sessionId: "session-1", command: "pnpm build" },
+      context()
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("不是你启动的会话");
+    expect(manager.written).toEqual([]);
+  });
+
+  it("子代理写入自己启动的会话：放行", async () => {
+    const manager = fakeManager({
+      session: () => record({ executorId: "subagent-1" }),
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalWrite = tools.find((tool) => tool.name === "terminal_write")!;
+
+    const result = await terminalWrite.execute(
+      { sessionId: "session-1", command: "pnpm test" },
+      context({ executorId: "subagent-1" })
+    );
+
+    expect(result.isError).toBe(false);
+    expect(manager.written).toEqual([
+      { sessionId: "session-1", data: "pnpm test\r" },
     ]);
   });
 
@@ -526,6 +638,119 @@ describe("terminal_read（工具级，fake 管理器）", () => {
   });
 });
 
+describe("terminal_list（工具级，fake 管理器）", () => {
+  function listTool(manager: TerminalSessionManager) {
+    const tool = createTerminalSessionTools({ manager }).find(
+      (item) => item.name === "terminal_list"
+    );
+    if (tool === undefined) throw new Error("terminal_list 应存在");
+    return tool;
+  }
+
+  it("默认只列运行中会话：标注创建者、最近输出与未读", async () => {
+    const manager = fakeManager({
+      sessionsFor: () => [
+        record({
+          sessionId: "own-1",
+          name: "git-bash · 1",
+          executorId: null,
+          lastOutputAt: "2026-12-03T10:00:00.000Z",
+        }),
+        record({
+          sessionId: "sub-1",
+          name: "git-bash · 2",
+          executorId: "subagent-1",
+        }),
+        record({
+          sessionId: "user-1",
+          name: "git-bash · 3",
+          origin: "user",
+        }),
+        record({
+          sessionId: "gone-1",
+          name: "git-bash · 4",
+          status: "exited",
+          exitedAt: "2026-12-03T09:00:00.000Z",
+        }),
+      ],
+      hasUnreadOutput: (sessionId) => sessionId === "own-1",
+    });
+
+    const result = await listTool(manager).execute({}, context());
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("运行中 3 个");
+    expect(result.output).toContain("sessionId=own-1");
+    expect(result.output).toContain("由你启动");
+    expect(result.output).toContain("2026-12-03T10:00:00.000Z");
+    expect(result.output).toContain("未读输出=有");
+    expect(result.output).toContain("由子代理启动");
+    expect(result.output).toContain("用户手开");
+    // 已退出会话默认不入列（回看需 includeExited=true）
+    expect(result.output).not.toContain("gone-1");
+  });
+
+  it("includeExited=true：追加最近 10 条已退出会话（按退出时间倒序）", async () => {
+    const exited = Array.from({ length: 12 }, (_, index) =>
+      record({
+        sessionId: `exited-${index}`,
+        name: `git-bash · ${index + 1}`,
+        status: "exited",
+        exitedAt: `2026-12-03T00:${String(index).padStart(2, "0")}:00.000Z`,
+      })
+    );
+    const manager = fakeManager({ sessionsFor: () => exited });
+
+    const result = await listTool(manager).execute(
+      { includeExited: true },
+      context()
+    );
+
+    expect(result.output).toContain("已退出 10 个");
+    expect(result.output).toContain("sessionId=exited-11");
+    expect(result.output).not.toContain("sessionId=exited-0；");
+    expect(result.output).not.toContain("sessionId=exited-1；");
+    // 倒序：最新的排在前
+    expect(result.output.indexOf("exited-11")).toBeLessThan(
+      result.output.indexOf("exited-10")
+    );
+  });
+
+  it("子代理视角：主任务会话标「由主任务启动」，其他子代理标「由其他子代理启动」", async () => {
+    const manager = fakeManager({
+      sessionsFor: () => [
+        record({ sessionId: "main-1", name: "git-bash · 1", executorId: null }),
+        record({
+          sessionId: "own-1",
+          name: "git-bash · 2",
+          executorId: "subagent-1",
+        }),
+        record({
+          sessionId: "other-1",
+          name: "git-bash · 3",
+          executorId: "subagent-2",
+        }),
+      ],
+    });
+
+    const result = await listTool(manager).execute(
+      {},
+      context({ executorId: "subagent-1" })
+    );
+
+    expect(result.output).toContain("由你启动");
+    expect(result.output).toContain("由主任务启动");
+    expect(result.output).toContain("由其他子代理启动");
+  });
+
+  it("空任务：返回暂无会话", async () => {
+    const result = await listTool(fakeManager()).execute({}, context());
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("暂无终端会话");
+  });
+});
+
 describe("terminal_kill（工具级，fake 管理器）", () => {
   it("本任务 agent 自启会话：调用管理器 kill，输出提示快照可回看", async () => {
     const manager = fakeManager({ session: () => record() });
@@ -540,6 +765,53 @@ describe("terminal_kill（工具级，fake 管理器）", () => {
     expect(result.isError).toBe(false);
     expect(result.output).toContain("已发送终止信号");
     expect(manager.killed).toEqual(["session-1"]);
+  });
+
+  it("主任务兜底终止子代理遗留会话：放行（kill 监督者权限）", async () => {
+    const manager = fakeManager({
+      session: () => record({ executorId: "subagent-1" }),
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalKill = tools.find((tool) => tool.name === "terminal_kill")!;
+
+    const result = await terminalKill.execute(
+      { sessionId: "session-1" },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(manager.killed).toEqual(["session-1"]);
+  });
+
+  it("子代理终止自己启动的会话：放行；终止其他子代理的会话：拒绝", async () => {
+    const ownManager = fakeManager({
+      session: () => record({ executorId: "subagent-1" }),
+    });
+    const ownKill = createTerminalSessionTools({ manager: ownManager }).find(
+      (tool) => tool.name === "terminal_kill"
+    )!;
+    const ownResult = await ownKill.execute(
+      { sessionId: "session-1" },
+      context({ executorId: "subagent-1" })
+    );
+
+    expect(ownResult.isError).toBe(false);
+    expect(ownManager.killed).toEqual(["session-1"]);
+
+    const otherManager = fakeManager({
+      session: () => record({ executorId: "subagent-2" }),
+    });
+    const otherKill = createTerminalSessionTools({
+      manager: otherManager,
+    }).find((tool) => tool.name === "terminal_kill")!;
+    const otherResult = await otherKill.execute(
+      { sessionId: "session-1" },
+      context({ executorId: "subagent-1" })
+    );
+
+    expect(otherResult.isError).toBe(true);
+    expect(otherResult.output).toContain("不是你启动的");
+    expect(otherManager.killed).toEqual([]);
   });
 
   it("用户手开会话：中文拒绝且不触发 kill", async () => {
@@ -628,13 +900,14 @@ describe("中断纪律（abort 不杀会话）", () => {
 });
 
 describe("createTerminalSessionTools 装配形状", () => {
-  it("四件工具名称与权限类别：spawn/write 是 command、read 只读、kill 是 write", () => {
+  it("五件工具名称与权限类别：spawn/write 是 command、read/list 只读、kill 是 write", () => {
     const tools = createTerminalSessionTools({ manager: fakeManager() });
     expect(tools.map((tool) => [tool.name, tool.permission])).toEqual([
       ["spawn_terminal", "command"],
       ["terminal_write", "command"],
       ["terminal_read", "readonly"],
       ["terminal_kill", "write"],
+      ["terminal_list", "readonly"],
     ]);
   });
 
@@ -653,5 +926,12 @@ describe("createTerminalSessionTools 装配形状", () => {
     expect(spawnTerminal.description).toContain("run_terminal_command");
     expect(spawnTerminal.description).toContain("不等待命令完成");
     expect(spawnTerminal.description).toContain("一次性执行");
+  });
+
+  it("终端策略写清复用优先与工作单元收尾（模型行为契约）", () => {
+    expect(TERMINAL_USAGE_POLICY).toContain("terminal_list");
+    expect(TERMINAL_USAGE_POLICY).toContain("复用");
+    expect(TERMINAL_USAGE_POLICY).toContain("terminal_kill");
+    expect(TERMINAL_USAGE_POLICY).toContain("一段终端工作");
   });
 });

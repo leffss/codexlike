@@ -205,6 +205,11 @@ export interface TerminalSegment extends SegmentBase {
   shell: TerminalShell;
   /** 来源（列表富行标注 用户 / agent；ADR 0033 所有权边界） */
   origin: TerminalSessionOrigin;
+  /**
+   * 创建者身份（ADR 0033 修订）：主任务 null / 子代理 id；用户手开与重启
+   * 恢复的已退出行缺省（rail 回退通用「agent」标注）。
+   */
+  executorId?: string | null;
   status: TerminalSessionStatus;
   /** 创建时刻（ISO；已用时的计算基准） */
   createdAt: string;
@@ -1244,6 +1249,9 @@ function terminalSegmentOf(
     origin: record.origin,
     status: record.status,
     createdAt: record.createdAt,
+    ...(record.executorId !== undefined
+      ? { executorId: record.executorId }
+      : {}),
     ...(record.title !== undefined ? { title: record.title } : {}),
   };
   return {

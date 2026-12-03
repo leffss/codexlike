@@ -1393,7 +1393,7 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
     // 子代理无每轮注入机制，随 SUBAGENT_SYSTEM_PROMPT 一次性组装）
     expect(JSON.stringify(child.prompt)).toContain("## 工作计划策略");
     expect(JSON.stringify(child.prompt)).toContain("## 工具使用风格");
-    // 终端会话策略（ADR 0033）条件注入：本 harness 子代理工具表无终端四工具
+    // 终端会话策略（ADR 0033）条件注入：本 harness 子代理工具表无终端工具组
     expect(JSON.stringify(child.prompt)).not.toContain("## 终端会话策略");
     expect(JSON.stringify(child.prompt)).not.toContain("原宿主系统提示");
     expect(JSON.stringify(child.prompt)).not.toContain("ALPHA_PRIVATE_BODY");
@@ -1408,7 +1408,63 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
     persistence.close();
   });
 
-  it("终端会话策略（ADR 0033）：子代理工具表含终端四工具时静态注入，主任务无终端工具则不注入", async () => {
+  it("子代理 spawn 的终端会话记录创建者 executorId（ADR 0033 修订）", async () => {
+    const manager = createTerminalSessionManager({
+      port: {
+        spawn: () => ({
+          pid: 1,
+          write() {},
+          resize() {},
+          kill() {},
+          onData: () => () => {},
+          onExit: () => () => {},
+        }),
+      },
+    });
+    const { task, persistence } = makeSubagentTask({
+      workspacePath: "C:/work/demo",
+      approvalMode: "full-access",
+      main: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "delegate-terminal",
+              toolName: "spawn_subagent",
+              input: { task: "开终端跑测试" },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["收到报告"] },
+      ],
+      sub: [
+        {
+          kind: "tool",
+          calls: [
+            {
+              toolCallId: "spawn-terminal",
+              toolName: "spawn_terminal",
+              input: { command: "pnpm test" },
+            },
+          ],
+        },
+        { kind: "text", deltas: ["已启动"] },
+      ],
+      subTools: createBuiltinTools({ terminalSessions: { manager } }),
+    });
+
+    await collect(task.sendMessage({ text: "委派开终端", profile }));
+
+    const sessions = manager.sessionsFor("task-1");
+    expect(sessions).toHaveLength(1);
+    const subagentId = persistence.listSubagents("task-1")[0]?.id;
+    expect(subagentId).toEqual(expect.any(String));
+    // 创建者必须是子代理 id（不是主任务的 null）——write 归属据此收紧
+    expect(sessions[0]!.executorId).toBe(subagentId);
+    persistence.close();
+  });
+
+  it("终端会话策略（ADR 0033）：子代理工具表含终端工具组时静态注入，主任务无终端工具则不注入", async () => {
     const { task, mainModel, subModel, persistence } = makeSubagentTask({
       workspacePath: "C:/work/demo",
       main: [
@@ -1438,10 +1494,10 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
 
     expect(subModel.doStreamCalls).toHaveLength(1);
     const child = JSON.stringify(subModel.doStreamCalls[0]!.prompt);
-    // 终端四工具在子代理工具表 → 策略随 SUBAGENT_SYSTEM_PROMPT 静态注入恰一次
+    // 终端工具组在子代理工具表 → 策略随 SUBAGENT_SYSTEM_PROMPT 静态注入恰一次
     expect(child).toContain("## 终端会话策略");
     expect(child.match(/## 终端会话策略/g)).toHaveLength(1);
-    // 主任务工具表（createBuiltinTools() 缺省无终端四工具）→ 条件注入不出现
+    // 主任务工具表（createBuiltinTools() 缺省无终端工具组）→ 条件注入不出现
     expect(JSON.stringify(mainModel.doStreamCalls[0]!.prompt)).not.toContain(
       "## 终端会话策略"
     );

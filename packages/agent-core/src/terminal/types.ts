@@ -27,9 +27,16 @@ export interface TerminalSessionRecord {
   name: string;
   shell: TerminalShell;
   origin: TerminalSessionOrigin;
+  /**
+   * 创建者身份（ADR 0033 复用与收尾边界）：主任务为 null、子代理为其 id、
+   * 用户手开缺省。仅内存流转，不落库；重启恢复的已退出行缺省。
+   */
+  executorId?: string | null;
   status: TerminalSessionStatus;
   /** ISO 8601 */
   createdAt: string;
+  /** 最近一次 PTY 输出的 ISO 时间（无输出缺省；仅内存，不落库） */
+  lastOutputAt?: string;
   /** ISO 8601；running 时缺省 */
   exitedAt?: string;
   /** 进程退出码；running 时缺省 */
@@ -65,6 +72,8 @@ export interface TerminalSpawnRequest {
   taskId: string;
   shell: TerminalShell;
   origin: TerminalSessionOrigin;
+  /** 创建者身份：主任务 null、子代理 id；用户手开缺省（ADR 0033 修订） */
+  executorId?: string | null;
   /** 任务工作区（会话起始目录，ADR 0004） */
   cwd: string;
   /** 宿主白名单过滤后的环境变量 */
@@ -79,6 +88,11 @@ export interface TerminalSpawnRequest {
 export interface TerminalActionFailure {
   ok: false;
   reason: string;
+  /**
+   * 失败类别：capacity = 每任务存活会话达上限。工具层据此在拒绝文案后
+   * 附上现有会话清单（模型需要知道可清理的对象，ADR 0033 修订）。
+   */
+  code?: "capacity";
 }
 
 /** 单会话环形缓冲字节上限（spec：1MB，超限淘汰最旧内容） */

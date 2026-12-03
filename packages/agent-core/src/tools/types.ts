@@ -49,8 +49,11 @@ export interface ToolExecutionContext {
    * 不使用 provider 的协议 ID（它可能跨生成轮或任务重复）；协议配对由循环独立维护。
    */
   toolCallId?: string;
-  /** Runtime identity; never taken from model arguments. Main task uses null. */
-  executorId?: string;
+  /**
+   * 运行时身份（绝不取自模型参数）：主任务为 null、子代理为其 id。
+   * 终端会话创建者归属（ADR 0033 修订）与主代理专属工具判定共用。
+   */
+  executorId?: string | null;
   /** Host tools may request explicit, single-use approval from the main task. */
   requestManualApproval?: (description: string) => Promise<boolean>;
 }

@@ -35,8 +35,8 @@ export interface BuiltinToolsOptions {
    */
   webSearch?: WebSearchToolOptions;
   /**
-   * 终端会话管理器（ADR 0033 票05）：传入即在工具表中追加四件终端会话工具
-   * （spawn_terminal / terminal_write / terminal_read / terminal_kill，webSearch
+   * 终端会话管理器（ADR 0033 票05）：传入即在工具表中追加五件终端会话工具
+   * （spawn_terminal / terminal_write / terminal_read / terminal_kill / terminal_list，webSearch
    * 同款可选注入）；缺省不注册——未装配会话服务的宿主（如部分测试环境）模型
    * 看不到这些工具，无从误调。管理器实例由 desktop 装配（宿主级单例）。
    */

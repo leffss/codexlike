@@ -275,7 +275,7 @@ describe("summarizeToolCall（工具卡片参数摘要）", () => {
     expect(summarizeToolCall("browser_read", "{}")).toBe("提取页面正文");
   });
 
-  it("终端四件工具：command 原文或 sessionId 动作（ADR 0033 票 06）", () => {
+  it("终端五件工具：command 原文或 sessionId / list 动作（ADR 0033 票 06）", () => {
     // spawn_terminal：参数只有可选初始命令（sessionId 在结果里）——
     // 有命令取 command 原文（与 run_terminal_command 同款 $ 形态），
     // 无命令（只启动空闲 shell）给动作摘要
@@ -301,6 +301,11 @@ describe("summarizeToolCall（工具卡片参数摘要）", () => {
     // kill：sessionId 动作
     expect(summarizeToolCall("terminal_kill", '{"sessionId":"ts-1"}')).toBe(
       "终止 ts-1"
+    );
+    // list：无参数动作；includeExited 标注回看范围
+    expect(summarizeToolCall("terminal_list", "{}")).toBe("查看终端会话");
+    expect(summarizeToolCall("terminal_list", '{"includeExited":true}')).toBe(
+      "查看终端会话（含已退出）"
     );
   });
 });

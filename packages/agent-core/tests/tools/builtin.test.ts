@@ -44,7 +44,7 @@ describe("内置工具聚合（createBuiltinTools）", () => {
     }
   });
 
-  it("注入终端会话管理器：四件终端会话工具追加进工具表（webSearch 同款可选注入）", () => {
+  it("注入终端会话管理器：五件终端会话工具追加进工具表（webSearch 同款可选注入）", () => {
     const tools = createBuiltinTools({
       terminalSessions: { manager: fakeTerminalManager() },
     });
@@ -53,15 +53,17 @@ describe("内置工具聚合（createBuiltinTools）", () => {
     expect(names).toContain("terminal_write");
     expect(names).toContain("terminal_read");
     expect(names).toContain("terminal_kill");
+    expect(names).toContain("terminal_list");
     expect(names).toContain("run_terminal_command");
   });
 
-  it("不注入终端会话管理器：四件终端会话工具不注册（缺省不出现，模型无从误调）", () => {
+  it("不注入终端会话管理器：五件终端会话工具不注册（缺省不出现，模型无从误调）", () => {
     const names = createBuiltinTools().map((tool) => tool.name);
     expect(names).not.toContain("spawn_terminal");
     expect(names).not.toContain("terminal_write");
     expect(names).not.toContain("terminal_read");
     expect(names).not.toContain("terminal_kill");
+    expect(names).not.toContain("terminal_list");
   });
 
   it("终端超时注入透传给 run_terminal_command（执行设置票04）：注入默认值行为生效，描述不携带快照数字", async () => {

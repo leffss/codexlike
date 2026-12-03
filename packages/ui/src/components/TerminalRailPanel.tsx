@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   isExitedTerminalStatus,
-  originLabel,
+  sessionCreatorLabel,
   statusDotClassName,
   statusPulses,
   statusText,
@@ -208,7 +208,7 @@ export function TerminalRailPanelBody(props: {
                       <span className={terminalStatusClass(item)}>
                         {statusText(item)}
                       </span>
-                      <span>{originLabel(item.origin)}</span>
+                      <span>{sessionCreatorLabel(item)}</span>
                       {/* shell 类型（spec 用户故事 4）：直接展示 shell 标识
                           （git-bash / powershell / cmd），与会话名前缀同源 */}
                       <span data-testid="terminal-shell-type">

@@ -86,6 +86,11 @@ export interface TerminalSessionManager {
   /** 任务内会话记录（rail 列表页数据）：按创建顺序，含已退出会话 */
   sessionsFor(taskId: string): TerminalSessionRecord[];
   /**
+   * 读取水位之后是否还有未读输出（terminal_list 的「未读」标记）。
+   * 会话不存在返回 false。
+   */
+  hasUnreadOutput(sessionId: string): boolean;
+  /**
    * 从注册表移除会话（任务归档 / 重启收尾用，spec「重启后不恢复」）：
    * 仅移除已退出会话；存活会话先经 kill 流程走完终态再清理。
    */
@@ -294,6 +299,7 @@ export function createTerminalSessionManager(
       if (aliveCountOf(request.taskId) >= maxAlivePerTask) {
         return {
           ok: false,
+          code: "capacity",
           reason:
             `该任务同时存活的终端会话已达上限 ${maxAlivePerTask}，` +
             "请等待现有会话退出，或先终止不再需要的会话再试。",
@@ -308,6 +314,9 @@ export function createTerminalSessionManager(
         name: `${request.shell} · ${seq}`,
         shell: request.shell,
         origin: request.origin,
+        ...(request.executorId === undefined
+          ? {}
+          : { executorId: request.executorId }),
         status: "running",
         createdAt: now(),
       };
@@ -343,6 +352,8 @@ export function createTerminalSessionManager(
       // PTY 输出统一进缓冲（水位读取与快照的数据源）+ 高频字节流转发
       process.onData((data) => {
         appendBuffer(entry, data);
+        // 最近输出时间（terminal_list 的空闲判断依据；仅内存，不落库）
+        entry.record = { ...entry.record, lastOutputAt: now() };
         // OSC 0/2 标题动态写入（用户改名后 source=user 不被覆盖）；同值
         // 在 setTitle 内静默（shell 每提示符刷新是常态）
         if (entry.record.titleSource !== "user") {
@@ -504,6 +515,11 @@ export function createTerminalSessionManager(
         }
       }
       return records;
+    },
+
+    hasUnreadOutput(sessionId) {
+      const entry = sessions.get(sessionId);
+      return entry !== undefined && entry.lastSeq > entry.readSeq;
     },
 
     discard(sessionId) {

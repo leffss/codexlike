@@ -125,6 +125,45 @@ describe("TerminalRailPanelBody 列表页（SSR 静态结构，ADR 0032 拆页�
     expect(html).not.toMatch(/data-testid="terminal-xterm-host"/);
   });
 
+  it("创建者细化（ADR 0033 修订）：主任务 / 子代理标注；恢复行缺省回退 agent", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        TerminalRailPanelBody,
+        bodyProps({
+          sessions: [
+            termSeg({
+              sessionId: "main-1",
+              id: "main-1",
+              origin: "agent",
+              executorId: null,
+            }),
+            termSeg({
+              sessionId: "sub-1",
+              id: "sub-1",
+              name: "git-bash · 2",
+              origin: "agent",
+              executorId: "subagent-1",
+            }),
+            termSeg({
+              sessionId: "restored-1",
+              id: "restored-1",
+              name: "git-bash · 3",
+              origin: "agent",
+              status: "exited",
+              exitCode: 0,
+              exitedAt: "2026-11-21T08:02:00.000Z",
+            }),
+          ],
+        })
+      )
+    );
+
+    expect(html).toContain("主任务");
+    expect(html).toContain("子代理");
+    // 重启恢复的已退出行没有创建者身份：回退通用 agent 标注
+    expect(html).toContain("agent");
+  });
+
   it("只有已退出会话：运行中组不渲染（空组不渲染口径）", () => {
     const html = renderToStaticMarkup(
       createElement(

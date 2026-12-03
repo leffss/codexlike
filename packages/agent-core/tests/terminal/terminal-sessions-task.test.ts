@@ -22,7 +22,7 @@ import { createBuiltinTools } from "../../src/tools/builtin";
 import type { ToolResultPage } from "../../src/tools/types";
 
 /**
- * 终端会话四工具 × 真实任务循环（票面「实跑通路」验收口径）：真管理器 +
+ * 终端会话五工具 × 真实任务循环（票面「实跑通路」验收口径）：真管理器 +
  * fake PtyPort（绝不触 node-pty 真件，01 票 fake 先例），mock model 脚本化
  * spawn → read → write → kill 全链，验证接线、审批门、所有权与增量读取。
  */
@@ -256,7 +256,7 @@ function interactionRequests(events: TaskEvent[]) {
   );
 }
 
-describe("终端会话四工具 × 真实任务循环（mock model）", () => {
+describe("终端会话五工具 × 真实任务循环（mock model）", () => {
   it("缓冲覆盖以来源丢失标记并保留退出码，重启归档后仍可分页读取原次增量", async () => {
     const dir = mkdtempSync(join(tmpdir(), "terminal-result-restart-"));
     const dbPath = join(dir, "missing-parent", "tasks.db");
@@ -781,7 +781,7 @@ describe("终端会话四工具 × 真实任务循环（mock model）", () => {
     expect(model.doStreamCalls).toHaveLength(2);
     for (const request of model.doStreamCalls) {
       const prompt = JSON.stringify(request.prompt);
-      // 宿主注入 manager（终端四工具在表）→ 策略逐轮注入且每轮恰一次
+      // 宿主注入 manager（终端工具组在表）→ 策略逐轮注入且每轮恰一次
       expect(prompt).toContain("## 终端会话策略");
       expect(prompt.match(/## 终端会话策略/g)).toHaveLength(1);
     }
