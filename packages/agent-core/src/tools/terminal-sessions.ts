@@ -66,13 +66,26 @@ const READ_WAIT_SLICE_MS = 250;
 export const TERMINAL_USAGE_POLICY = [
   "## 终端会话策略",
   "- 长时间运行的命令（构建、测试、watch、数据迁移）、交互式程序、需要后台存活的命令用 spawn_terminal 启动会话执行；一次性短命令（ls、cat 等拿输出即走）直接 run_terminal_command，不背上会话生命周期；",
-  "- 会话输出用 terminal_read 增量读取（已读内容不重复返回），长命令追进展带 wait=true 一次等待而非反复轮询；交互应答与追加命令用 terminal_write，输入以换行结尾才会被执行；",
+  "- 会话输出用 terminal_read 增量读取（已读内容不重复返回），长命令追进展带 wait=true 一次等待而非反复轮询；交互应答与追加命令用 terminal_write，未以换行结尾的输入会自动补回车（控制字符原样写入）；",
   "- 任务中断不终止会话：中断后命令继续在后台跑，回来用 terminal_read 接着读；会话使命完成用 terminal_kill 收尾（连带结束子进程树），退出后的会话仍可 terminal_read 回看最后输出；",
   "- terminal_write 与 terminal_kill 仅限本任务中由你启动的会话；用户手开的会话只读，可 terminal_read 协助诊断终端问题。",
 ].join("\n");
 
 function fail(message: string): ToolResult {
   return { output: message, isError: true };
+}
+
+/**
+ * terminal_write 的提交语义：模型漏掉结尾换行时命令停在提示符行、永不执行
+ * （主代理随后 terminal_read 只能读到空增量）。工具层补一次回车——PTY 的
+ * Enter 键是 CR（\r），与 desktop 适配器 initialCommand 同口径。
+ * 末字符是控制字符（CR/LF 本身、Ctrl+C \u0003、Tab、ESC 等）的输入视为
+ * 按键操作，原样写入、不补回车。
+ */
+function withSubmitKey(data: string): string {
+  const last = data.charCodeAt(data.length - 1);
+  if (last < 0x20 || last === 0x7f) return data;
+  return `${data}\r`;
 }
 
 function resolveShell(options: TerminalSessionToolsOptions): TerminalShell {
@@ -265,7 +278,8 @@ export function createTerminalSessionTools(
     name: "terminal_write",
     description:
       `向本任务中由你（agent）启动的终端会话写入输入：交互应答（y/n 确认）、追加命令、Ctrl+C（\\u0003）等控制字符。` +
-      `PTY 输入语义与手动键入一致：命令需以换行（\\n）结尾才会被执行，写入不自动回车。` +
+      `写入默认按回车提交：未以 CR/LF 结尾的输入自动补一次回车（Enter 键），命令与交互应答无需自行加换行；` +
+      `控制字符（如 Ctrl+C）原样写入，不追加回车。` +
       `用户手开的会话只读不可写。每次写入按当前审批模式逐次审批（等同于执行一条命令）。`,
     parameters: {
       type: "object",
@@ -293,7 +307,7 @@ export function createTerminalSessionTools(
       const command = expectString(args, "command");
       const owned = requireOwnedSession(manager, sessionId, context);
       if ("output" in owned) return owned;
-      const outcome = manager.write(sessionId, command);
+      const outcome = manager.write(sessionId, withSubmitKey(command));
       if (!outcome.ok) {
         return fail(outcome.reason);
       }

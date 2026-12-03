@@ -172,7 +172,7 @@ describe("spawn_terminal（工具级，fake 管理器）", () => {
 });
 
 describe("terminal_write（工具级，fake 管理器）", () => {
-  it("本任务 agent 自启会话：原样写入（不自动加换行），输出提示读取方式", async () => {
+  it("本任务 agent 自启会话：未以换行结尾的输入自动补回车（Enter）提交", async () => {
     const manager = fakeManager({
       session: (sessionId) =>
         sessionId === "session-1" ? record({ sessionId }) : undefined,
@@ -181,13 +181,56 @@ describe("terminal_write（工具级，fake 管理器）", () => {
     const terminalWrite = tools.find((tool) => tool.name === "terminal_write")!;
 
     const result = await terminalWrite.execute(
-      { sessionId: "session-1", command: "y\n" },
+      { sessionId: "session-1", command: "pnpm test" },
       context()
     );
 
     expect(result.isError).toBe(false);
     expect(result.output).toContain("已写入");
-    expect(manager.written).toEqual([{ sessionId: "session-1", data: "y\n" }]);
+    // 模型漏掉结尾换行是高频手误：工具层补 Enter（PTY 的 Enter 键是 \r），
+    // 否则命令停在提示符行、主代理永远读不到输出
+    expect(manager.written).toEqual([
+      { sessionId: "session-1", data: "pnpm test\r" },
+    ]);
+  });
+
+  it("已以 CR/LF 结尾的输入：不重复补回车（避免一次写入提交两行）", async () => {
+    const manager = fakeManager({
+      session: (sessionId) =>
+        sessionId === "session-1" ? record({ sessionId }) : undefined,
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalWrite = tools.find((tool) => tool.name === "terminal_write")!;
+
+    await terminalWrite.execute(
+      { sessionId: "session-1", command: "y\n" },
+      context()
+    );
+    await terminalWrite.execute(
+      { sessionId: "session-1", command: "y\r" },
+      context()
+    );
+
+    expect(manager.written.map((item) => item.data)).toEqual(["y\n", "y\r"]);
+  });
+
+  it("控制字符（Ctrl+C \\u0003）：原样写入，不追加回车（按键不是一行命令）", async () => {
+    const manager = fakeManager({
+      session: (sessionId) =>
+        sessionId === "session-1" ? record({ sessionId }) : undefined,
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalWrite = tools.find((tool) => tool.name === "terminal_write")!;
+
+    const result = await terminalWrite.execute(
+      { sessionId: "session-1", command: "\u0003" },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(manager.written).toEqual([
+      { sessionId: "session-1", data: "\u0003" },
+    ]);
   });
 
   it("用户手开的会话：中文拒绝且不触碰管理器 write", async () => {
