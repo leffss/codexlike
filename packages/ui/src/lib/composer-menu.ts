@@ -17,10 +17,19 @@ import {
 /** @引用 菜单最多展示的候选条数 */
 const MENTION_MENU_LIMIT = 20;
 
+export const COMPUTER_USE_SHORTCUT = {
+  name: "computer-use",
+  description: "填写桌面控制指令",
+  argumentHint: null,
+} as const;
+
+export type ComposerCommandItem =
+  SlashCommandDef | typeof COMPUTER_USE_SHORTCUT;
+
 export interface ComposerMenuState {
   kind: "slash-commands" | "mentions" | "skills";
   /** 命令、文件相对路径或有效技能元数据。 */
-  items: readonly (SlashCommandDef | string | SkillDescriptor)[];
+  items: readonly (ComposerCommandItem | string | SkillDescriptor)[];
   activeIndex: number;
   /** mentions 菜单：@ 字符在输入框文本中的位置（选中写回用） */
   mentionStart?: number;
@@ -31,13 +40,17 @@ export function computeMenu(
   draft: ReturnType<typeof parseComposerDraft>,
   options: {
     commands?: readonly SlashCommandDef[];
+    computerUseAvailable?: boolean;
     files: readonly string[];
     skills?: readonly SkillDescriptor[];
   }
 ): ComposerMenuState | null {
   const commands = options.commands ?? SLASH_COMMANDS;
   if (draft.menu === "slash-commands") {
-    const items = fuzzyMatch(draft.query, commands, (command) => command.name);
+    const available = options.computerUseAvailable
+      ? [...commands, COMPUTER_USE_SHORTCUT]
+      : commands;
+    const items = fuzzyMatch(draft.query, available, (command) => command.name);
     return items.length === 0
       ? null
       : { kind: "slash-commands", items, activeIndex: 0 };
@@ -71,7 +84,7 @@ export function computeMenu(
 
 export type MenuKeyResult =
   | { action: "move"; activeIndex: number }
-  | { action: "select"; item: SlashCommandDef | string | SkillDescriptor }
+  | { action: "select"; item: ComposerMenuState["items"][number] }
   | { action: "close" }
   | { action: "default" };
 

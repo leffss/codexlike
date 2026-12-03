@@ -19,9 +19,21 @@ import {
 
 async function main() {
   // mock：记录请求体（断言 AGENTS.md / @引用 内容真实进入模型请求），固定回复「收到。」
-  const { server, port, seenBodies } = await startMockProvider((ctx) => {
-    ctx.textRound("收到。");
-  });
+  const { server, port, seenBodies } = await startMockProvider(
+    (ctx, { body }) => {
+      if (
+        process.platform === "win32" &&
+        seenBodies.length === 1 &&
+        body.includes("请使用桌面控制工具")
+      ) {
+        return ctx.toolCallRound("shortcut-notepad", "computer_use", {
+          action: "open",
+          executable: "notepad.exe",
+        });
+      }
+      ctx.textRound("收到。");
+    }
+  );
   const homeDir = mkdtempSync(join(tmpdir(), "codexlike-e2e-cmd-"));
 
   // 预置：全局 + 项目 AGENTS.md（/status 与请求体断言用）、@引用 目标文件
@@ -62,14 +74,100 @@ async function main() {
     await prepareDraft(window);
 
     const composer = window.getByTestId("composer-input");
+    const shortcuts = window.getByTestId("composer-shortcuts");
     await composer.fill("命令验收初始任务");
+    await shortcuts.click();
+    const shortcutMenu = window.getByTestId("composer-shortcuts-menu");
+    await shortcutMenu.getByRole("group", { name: "模式" }).waitFor();
+    await shortcutMenu.getByRole("group", { name: "插件" }).waitFor();
+    await shortcutMenu
+      .getByRole("menuitem", { name: "计划模式" })
+      .press("Escape");
+    assert(
+      await shortcuts.evaluate((button) => button === document.activeElement),
+      "Escape 应关闭菜单并回到加号"
+    );
+    await shortcuts.press("ArrowDown");
+    await shortcutMenu
+      .getByRole("menuitem", { name: "计划模式" })
+      .press("Enter");
+    assert(
+      (await window
+        .getByTestId("collaboration-mode-select")
+        .getAttribute("data-value")) === "plan" &&
+        (await composer.inputValue()) === "命令验收初始任务",
+      "新建页的计划模式快捷入口应保留草稿"
+    );
+    await shortcuts.click();
+    await shortcutMenu.getByRole("menuitem", { name: "目标模式" }).click();
+    assert(
+      (await composer.inputValue()) === "/goal 命令验收初始任务",
+      "目标菜单应预填命令"
+    );
+    await shortcuts.click();
+    await shortcutMenu.getByRole("menuitem", { name: "浏览器控制" }).click();
+    const goalWithBrowser = await composer.inputValue();
+    assert(
+      goalWithBrowser.startsWith("/goal 请使用浏览器控制工具") &&
+        goalWithBrowser.endsWith("命令验收初始任务"),
+      "选择插件后应保留 /goal 和目标内容"
+    );
+    await composer.fill("命令验收初始任务");
+    await shortcuts.click();
+    await shortcutMenu.getByRole("menuitem", { name: "浏览器控制" }).click();
+    await shortcuts.click();
+    await shortcutMenu.getByRole("menuitem", { name: "目标模式" }).click();
+    assert(
+      (await composer.inputValue()) === goalWithBrowser,
+      "两种选择顺序应生成同一条草稿"
+    );
+    assert(seenBodies.length === 0, "快捷入口本身不应发送消息");
+    const menu = window.getByTestId("composer-menu");
+    await composer.fill("/");
+    await menu.getByRole("option", { name: /\/plan/ }).waitFor();
+    await menu.getByRole("option", { name: /\/goal/ }).waitFor();
+    await composer.fill("用记事本查看本机应用授权");
+    await shortcuts.click();
+    await shortcutMenu
+      .getByRole("menuitem", {
+        name: process.platform === "win32" ? "桌面控制" : "浏览器控制",
+      })
+      .click();
     await window.getByTestId("composer-send").click();
+    if (process.platform === "win32") {
+      const approval = window.getByTestId("interaction-panel");
+      await approval.getByText(/notepad\.exe/i).waitFor({ timeout: 12_000 });
+      await approval.getByTestId("approval-reject").click();
+    }
     await window.getByTestId("message-assistant").waitFor();
     await window.getByTestId("composer-send").waitFor();
 
+    const requestsBeforeShortcuts = seenBodies.length;
+    await shortcuts.click();
+    await shortcutMenu.getByRole("menuitem", { name: "浏览器控制" }).click();
+    assert(
+      (await composer.inputValue()).includes("浏览器控制"),
+      "任务输入区应支持浏览器控制"
+    );
+    if (process.platform === "win32") {
+      await shortcuts.click();
+      await shortcutMenu.getByRole("menuitem", { name: "桌面控制" }).click();
+      const fromMenu = await composer.inputValue();
+      await composer.fill("/computer-use");
+      await composer.press("Enter");
+      const fromKeyboard = await composer.inputValue();
+      assert(
+        fromMenu === fromKeyboard && fromKeyboard.includes("桌面控制"),
+        "Windows 的两个入口应共用桌面控制指令"
+      );
+    }
+    assert(
+      seenBodies.length === requestsBeforeShortcuts,
+      "插件快捷入口只应修改草稿"
+    );
+
     // 3) 斜杠命令菜单：输入 /st 弹菜单（模糊匹配 status），Enter 选中无参命令即执行
     await composer.fill("/st");
-    const menu = window.getByTestId("composer-menu");
     await menu.waitFor({ timeout: 5_000 });
     assert(
       (await menu.textContent())?.includes("/status") === true,

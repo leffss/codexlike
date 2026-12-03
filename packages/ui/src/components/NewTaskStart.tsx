@@ -12,6 +12,7 @@ import { APPROVAL_MODE_OPTIONS } from "../lib/composer-options";
 import { WorkspaceModeSelector } from "./WorkspaceModeSelector";
 import { ComposerSelect } from "./ComposerSelect";
 import { ComposerMenuList } from "./ComposerMenuList";
+import { ComposerShortcuts } from "./ComposerShortcuts";
 import { ApprovalModeIcon, ArrowUpIcon } from "./ComposerIcons";
 import { ModelThinkingSelect } from "./ModelThinkingSelect";
 import { VoiceInputButton } from "./VoiceInputButton";
@@ -202,47 +203,6 @@ export function NewTaskStart(props: NewTaskStartProps) {
             </div>
           </div>
 
-          {/* 决策行：审批 + 模型与思考统一选择器（ADR 0024 呈现修订）一级呈现
-              （技能不入一级——输入框 `$` 直调，placeholder 承载发现性）。
-              min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
-          <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
-            <CollaborationModeSelect
-              value={draft.collaborationMode ?? "default"}
-              disabled={draft.busy}
-              onSelect={(collaborationMode) =>
-                props.onEditDraft({ collaborationMode })
-              }
-            />
-            <ComposerSelect
-              testId="approval-mode-select"
-              label="审批模式"
-              value={draft.approvalMode}
-              disabled={draft.busy}
-              options={APPROVAL_MODE_OPTIONS}
-              onSelect={props.onSelectApprovalMode}
-              renderIcon={(mode) => (
-                <ApprovalModeIcon
-                  mode={mode}
-                  className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
-                />
-              )}
-            />
-            <ModelThinkingSelect
-              className="min-w-0 max-w-56 shrink"
-              profiles={props.profiles}
-              selectedProfileId={draft.providerProfileId}
-              selectedModel={draft.model}
-              thinkingEffort={draft.thinkingEffort}
-              disabled={draft.busy}
-              onSelectModel={(providerProfileId, model) =>
-                props.onEditDraft({ providerProfileId, model })
-              }
-              onSelectThinkingEffort={(thinkingEffort) =>
-                props.onEditDraft({ thinkingEffort })
-              }
-            />
-          </div>
-
           {/* 专属输入卡壳：更大输入区 + 圆形上箭头发送按钮（composer 同款）；
               `/`·`@`·`$` 菜单复用 composer 系子件与 lib */}
           <StartComposer {...props} />
@@ -265,6 +225,9 @@ function StartComposer(props: NewTaskStartProps) {
     textareaRef,
     syncMenu,
     commitText,
+    computerUseAvailable,
+    insertShortcut,
+    expandComputerUseCommand,
     handleTyping,
     selectItem,
     handleMenuKeyDown,
@@ -274,6 +237,7 @@ function StartComposer(props: NewTaskStartProps) {
     onTextCommit: (next) => props.onEditDraft({ text: next }),
     onSend: props.onSend,
     canSubmit: !draft.busy,
+    readOnly: draft.busy,
     workspaceFiles: props.workspaceFiles,
     skills: props.skills,
     onOpenSkills: props.onOpenSkills,
@@ -282,6 +246,7 @@ function StartComposer(props: NewTaskStartProps) {
   function submit() {
     // 空白检查不改原文；提交解析（斜杠命令/首条消息）由上层统一分发
     if (value.trim() === "" || draft.busy) return;
+    if (expandComputerUseCommand(value)) return;
     props.onSend(value);
     resetMenu();
   }
@@ -300,10 +265,7 @@ function StartComposer(props: NewTaskStartProps) {
     }
   }
 
-  return (
-    // 专属输入卡（ADR 0028 D 语言）：与任务态 composer-card / interaction-panel
-    // 三壳同形——无边框暖灰块 + 聚焦深色细描边淡入；起点页专属为 12px 圆角
-    // 与更大内距（原型定案 14px 16px 16px）。
+  const composer = (
     <form
       data-testid="new-task-composer"
       className="rounded-xl bg-surface-muted px-4 pt-3.5 pb-4 transition-shadow duration-150 ease-out focus-within:composer-focus-ring"
@@ -374,5 +336,61 @@ function StartComposer(props: NewTaskStartProps) {
         </div>
       </div>
     </form>
+  );
+
+  return (
+    <>
+      {/* 决策行：审批 + 模型与思考统一选择器（ADR 0024 呈现修订）一级呈现
+              （技能不入一级——输入框 `$` 直调，placeholder 承载发现性）。
+              min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
+      <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
+        <CollaborationModeSelect
+          value={draft.collaborationMode ?? "default"}
+          disabled={draft.busy}
+          onSelect={(collaborationMode) =>
+            props.onEditDraft({ collaborationMode })
+          }
+        />
+        <div className="inline-flex min-w-0 items-center gap-2">
+          <ComposerShortcuts
+            disabled={draft.busy}
+            computerUseAvailable={computerUseAvailable}
+            onPlan={() => props.onEditDraft({ collaborationMode: "plan" })}
+            onInsert={insertShortcut}
+          />
+          <ComposerSelect
+            testId="approval-mode-select"
+            className="min-w-0 shrink"
+            label="审批模式"
+            value={draft.approvalMode}
+            disabled={draft.busy}
+            options={APPROVAL_MODE_OPTIONS}
+            onSelect={props.onSelectApprovalMode}
+            renderIcon={(mode) => (
+              <ApprovalModeIcon
+                mode={mode}
+                className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
+              />
+            )}
+          />
+        </div>
+        <ModelThinkingSelect
+          className="min-w-0 max-w-56 shrink"
+          profiles={props.profiles}
+          selectedProfileId={draft.providerProfileId}
+          selectedModel={draft.model}
+          thinkingEffort={draft.thinkingEffort}
+          disabled={draft.busy}
+          onSelectModel={(providerProfileId, model) =>
+            props.onEditDraft({ providerProfileId, model })
+          }
+          onSelectThinkingEffort={(thinkingEffort) =>
+            props.onEditDraft({ thinkingEffort })
+          }
+        />
+      </div>
+
+      {composer}
+    </>
   );
 }

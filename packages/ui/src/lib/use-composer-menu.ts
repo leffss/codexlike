@@ -10,7 +10,6 @@ import {
 import {
   parseComposerDraft,
   type SkillDescriptor,
-  type SlashCommandDef,
 } from "@codexlike/agent-core";
 
 import {
@@ -18,8 +17,21 @@ import {
   applySkillSelection,
   computeMenu,
   handleMenuKey,
+  COMPUTER_USE_SHORTCUT,
+  type ComposerCommandItem,
   type ComposerMenuState,
 } from "./composer-menu";
+
+const shortcutPrefixes = {
+  goal: "/goal ",
+  browser: "请使用浏览器控制工具完成以下操作：\n",
+  desktop: "请使用桌面控制工具完成以下操作：\n",
+};
+
+export type ComposerDraftShortcut = keyof typeof shortcutPrefixes;
+const computerUseCommand = /^\s*\/computer-use(?:\s+|$)/i;
+const goalCommand = /^\s*\/goal(?:\s+|$)/i;
+const pluginPrefixes = [shortcutPrefixes.browser, shortcutPrefixes.desktop];
 
 /**
  * composer 菜单宿主（`/`·`@`·`$` 三菜单的输入框状态机）：菜单计算、
@@ -38,6 +50,7 @@ export interface UseComposerMenuOptions {
   onSend: (text: string) => void;
   /** 提交许可：仅约束无参命令直发（MessageComposer 传 !disabled、StartComposer 传 !busy） */
   canSubmit: boolean;
+  readOnly?: boolean;
   /** @引用 菜单候选（工作区文件） */
   workspaceFiles: readonly string[];
   /** 技能候选（$ 菜单） */
@@ -54,6 +67,9 @@ export interface ComposerMenuController {
   syncMenu: (text: string, caretIndex: number) => void;
   /** 写回文本 + 清 Esc 签名 + 重算菜单 + rAF 聚焦并归位光标 */
   commitText: (next: string, caretIndex: number) => void;
+  computerUseAvailable: boolean;
+  insertShortcut: (shortcut: ComposerDraftShortcut) => void;
+  expandComputerUseCommand: (text: string) => boolean;
   /** 输入变更（textarea onChange）：写回 + 清 Esc 签名 + 按新文本/光标重算 */
   handleTyping: (text: string, caretIndex: number) => void;
   /** 菜单项选中（键盘/点击）：技能/引用补全写回，或无参命令直发 */
@@ -77,10 +93,14 @@ export function useComposerMenu(
     onTextCommit,
     onSend,
     canSubmit,
+    readOnly,
     workspaceFiles,
     skills,
     onOpenSkills,
   } = options;
+  const computerUseAvailable =
+    typeof window !== "undefined" &&
+    window.codexlike?.computerUseAvailable === true;
   const [menu, setMenu] = useState<ComposerMenuState | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   /** Esc 关闭菜单的签名（value + 光标）：draft 未变化前不再自动弹出 */
@@ -101,11 +121,12 @@ export function useComposerMenu(
         computeMenu(draft, {
           files: workspaceFiles,
           skills,
+          computerUseAvailable,
         })
       );
       if (openingSkills) onOpenSkills?.();
     },
-    [workspaceFiles, skills, onOpenSkills]
+    [workspaceFiles, skills, onOpenSkills, computerUseAvailable]
   );
 
   // 异步候选到达时重算；Esc 关闭后不因刷新而重开。
@@ -123,6 +144,35 @@ export function useComposerMenu(
       textareaRef.current?.focus();
       textareaRef.current?.setSelectionRange(caretIndex, caretIndex);
     });
+  }
+
+  function insertShortcut(shortcut: ComposerDraftShortcut) {
+    if (readOnly || (shortcut === "desktop" && !computerUseAvailable)) return;
+    const goal = goalCommand.exec(value);
+    const draft = value.slice(goal?.[0].length ?? 0);
+    if (shortcut === "goal") {
+      const next = shortcutPrefixes.goal + draft;
+      commitText(next, next.length);
+      return;
+    }
+    const currentPlugin = pluginPrefixes.find((prefix) =>
+      draft.startsWith(prefix)
+    );
+    const goalPrefix = goal ? shortcutPrefixes.goal : "";
+    const next =
+      goalPrefix +
+      shortcutPrefixes[shortcut] +
+      draft.slice(currentPlugin?.length ?? 0);
+    commitText(next, next.length);
+  }
+
+  function expandComputerUseCommand(text: string) {
+    if (readOnly || !computerUseAvailable || !computerUseCommand.test(text))
+      return false;
+    const next =
+      shortcutPrefixes.desktop + text.replace(computerUseCommand, "");
+    commitText(next, next.length);
+    return true;
   }
 
   function handleTyping(text: string, caretIndex: number) {
@@ -153,7 +203,12 @@ export function useComposerMenu(
       });
       commitText(applied.text, applied.caretIndex);
     } else {
-      const command = item as SlashCommandDef;
+      const command = item as ComposerCommandItem;
+      if (command.name === COMPUTER_USE_SHORTCUT.name) {
+        const args = value.trimStart().replace(/^\/\S*\s*/, "");
+        expandComputerUseCommand(`/${command.name} ${args}`);
+        return;
+      }
       if (command.argumentHint === null) {
         // 无参命令选中即提交。输入先留作命令原文，由发送路径在受理后清空：
         // 忙时（回复进行中）命令不入队不执行、提示「输入已保留」，这段输入必须
@@ -213,6 +268,9 @@ export function useComposerMenu(
     textareaRef,
     syncMenu,
     commitText,
+    computerUseAvailable,
+    insertShortcut,
+    expandComputerUseCommand,
     handleTyping,
     selectItem,
     handleMenuKeyDown,

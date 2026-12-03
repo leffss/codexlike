@@ -122,6 +122,7 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
 }
 
 const api: CodexLikeApi = {
+  computerUseAvailable: process.platform === "win32",
   voice: {
     transcribe: (requestId, wav, language) =>
       ipcRenderer.invoke(IPC.voice.transcribe, requestId, wav, language),

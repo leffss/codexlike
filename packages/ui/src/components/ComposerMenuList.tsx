@@ -1,5 +1,8 @@
-import type { SlashCommandDef, SkillDescriptor } from "@codexlike/agent-core";
-import type { ComposerMenuState } from "../lib/composer-menu";
+import type { SkillDescriptor } from "@codexlike/agent-core";
+import type {
+  ComposerCommandItem,
+  ComposerMenuState,
+} from "../lib/composer-menu";
 
 /**
  * 输入框补全菜单列表（`/` 命令 · `@` 文件引用 · `$` 技能）：
@@ -27,7 +30,7 @@ export function ComposerMenuList(props: {
     >
       {menu.items.map((item, index) => {
         const isCommand = menu.kind === "slash-commands";
-        const command = isCommand ? (item as SlashCommandDef) : null;
+        const command = isCommand ? (item as ComposerCommandItem) : null;
         const skill = menu.kind === "skills" ? (item as SkillDescriptor) : null;
         const path = menu.kind === "mentions" ? (item as string) : null;
         return (

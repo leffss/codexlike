@@ -13,6 +13,7 @@ import { useComposerMenu } from "../lib/use-composer-menu";
 import { APPROVAL_MODE_OPTIONS } from "../lib/composer-options";
 import { ComposerSelect } from "./ComposerSelect";
 import { ComposerMenuList } from "./ComposerMenuList";
+import { ComposerShortcuts } from "./ComposerShortcuts";
 import { ComposerRegion } from "./ComposerRegion";
 import { ApprovalModeIcon, ArrowUpIcon } from "./ComposerIcons";
 import { ModelThinkingSelect } from "./ModelThinkingSelect";
@@ -114,6 +115,9 @@ export function MessageComposer(props: {
     textareaRef,
     syncMenu,
     commitText,
+    computerUseAvailable,
+    insertShortcut,
+    expandComputerUseCommand,
     handleTyping,
     selectItem,
     handleMenuKeyDown,
@@ -124,6 +128,7 @@ export function MessageComposer(props: {
     onTextCommit: setValue,
     onSend: props.onSend,
     canSubmit: !props.disabled,
+    readOnly: props.readOnly,
     workspaceFiles: props.workspaceFiles,
     skills: props.skills,
     onOpenSkills: props.onOpenSkills,
@@ -135,6 +140,7 @@ export function MessageComposer(props: {
     if (text.trim() === "" || props.disabled) {
       return;
     }
+    if (expandComputerUseCommand(text)) return;
     props.onSend(text);
     if (props.clearOnSend !== false) setValue("");
     resetMenu();
@@ -273,21 +279,29 @@ export function MessageComposer(props: {
               disabled={props.readOnly || props.approvalMode === null}
               onSelect={(mode) => props.onSelectCollaborationMode?.(mode)}
             />
-            <ComposerSelect
-              testId="approval-mode-select"
-              label="审批模式"
-              value={props.approvalMode ?? "assist"}
-              disabled={props.readOnly || props.approvalMode === null}
-              options={APPROVAL_MODE_OPTIONS}
-              onSelect={props.onSelectApprovalMode}
-              className="min-w-0 shrink"
-              renderIcon={(mode) => (
-                <ApprovalModeIcon
-                  mode={mode}
-                  className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
-                />
-              )}
-            />
+            <div className="inline-flex min-w-0 items-center gap-2">
+              <ComposerShortcuts
+                disabled={props.readOnly || props.approvalMode === null}
+                computerUseAvailable={computerUseAvailable}
+                onPlan={() => props.onSelectCollaborationMode?.("plan")}
+                onInsert={insertShortcut}
+              />
+              <ComposerSelect
+                testId="approval-mode-select"
+                label="审批模式"
+                value={props.approvalMode ?? "assist"}
+                disabled={props.readOnly || props.approvalMode === null}
+                options={APPROVAL_MODE_OPTIONS}
+                onSelect={props.onSelectApprovalMode}
+                className="min-w-0 shrink"
+                renderIcon={(mode) => (
+                  <ApprovalModeIcon
+                    mode={mode}
+                    className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
+                  />
+                )}
+              />
+            </div>
           </div>
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @min-[560px]:ml-auto @min-[560px]:w-auto @min-[560px]:justify-end">
             <VoiceInputButton

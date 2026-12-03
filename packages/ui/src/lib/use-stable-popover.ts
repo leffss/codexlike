@@ -181,7 +181,7 @@ export function useStablePopover(
     window.addEventListener("scroll", reposition, true);
     return () => {
       observer.disconnect();
-      window.removeEventListener("resize", reposition);
+      window.removeEventListener("resize", repositionKeepingFocus);
       window.removeEventListener("scroll", reposition, true);
       trigger.style.width = priorTriggerWidthRef.current ?? "";
       priorTriggerWidthRef.current = null;

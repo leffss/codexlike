@@ -618,6 +618,7 @@ export interface ClipboardApi {
 
 /** `window.codexlike` 的完整 API 形状 */
 export interface CodexLikeApi {
+  computerUseAvailable: boolean;
   voice: {
     transcribe(
       requestId: string,
