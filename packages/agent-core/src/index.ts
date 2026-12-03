@@ -47,6 +47,8 @@ export type {
   ApprovalDecisionRecord,
   CompactRecord,
   CompactResult,
+  CompactStats,
+  CompactedMessagesPage,
   MentionAttachment,
   MessageRole,
   ProjectRecord,

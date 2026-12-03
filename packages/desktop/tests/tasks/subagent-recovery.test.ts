@@ -233,7 +233,14 @@ it("重启恢复：子代理骨架/逐轮消息/工具调用随初始 view 一�
   );
   // 子代理报告轮：最后一条 user 消息是工具结果数组，按请求序号键控
   await app.frame(3, { content: "最终报告：已核实 note.txt" }, "stop");
-  await app.frame(4, { content: "汇总完成" }, "stop");
+  await app.frame(
+    4,
+    {
+      content:
+        "汇总完成。子代理已读取工作区的笔记文件，核对了文件路径和正文，并将完整过程与结论写入子代理报告。",
+    },
+    "stop"
+  );
   await waitFor(() =>
     expect(invoke("tasks:execution", started.id).running).toBe(false)
   );

@@ -92,6 +92,7 @@ export interface StatusSegment extends SegmentBase {
 export interface CompactSummarySegment extends SegmentBase {
   kind: "compact-summary";
   content: string;
+  taskId: string;
 }
 
 /** 工具调用卡段：tool-call 事件已到、tool-result 未到时显示运行中 */
@@ -691,7 +692,14 @@ function messageSegments(
     case "error":
       return [{ ...base, kind: "error", content: message.content }];
     case "compact-summary":
-      return [{ ...base, kind: "compact-summary", content: message.content }];
+      return [
+        {
+          ...base,
+          kind: "compact-summary",
+          content: message.content,
+          taskId: message.taskId,
+        },
+      ];
     // 续跑指令（ADR 0035「续跑轮是内部输入，不产生用户气泡」）：消息流不呈现
     // ——既不是用户发言，轮内的回复与工具照常各自成段，归入目标所在的轮次
     case "goal-continuation":

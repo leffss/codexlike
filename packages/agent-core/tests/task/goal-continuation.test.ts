@@ -949,7 +949,12 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
       // compact 的摘要生成与完成判定同走 doGenerate：这里第一条是摘要正文
       verdicts: ["（第一轮的摘要）"],
     });
-    await collect(task.sendMessage({ text: "可压缩的旧消息", profile }));
+    await collect(
+      task.sendMessage({
+        text: "可压缩的旧消息。记录登录失败的复现步骤、关键决策、测试命令以及完整报错。",
+        profile,
+      })
+    );
     await collect(task.sendMessage({ text: GOAL_TEXT, profile }));
     await collect(task.sendMessage(continuation("续跑指令甲")));
     await collect(task.sendMessage(continuation("续跑指令乙")));

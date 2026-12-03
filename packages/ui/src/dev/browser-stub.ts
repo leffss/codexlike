@@ -126,7 +126,13 @@ function installBrowserStub(): void {
       resources: async () => RESOURCES,
       // draft 态资源预览（tasks:draft-resources）：与 resources 的 preview 同构
       draftResources: async () => RESOURCES,
-      compact: async () => ({ compactedMessages: 0 }),
+      compact: async () => ({
+        compactedMessages: 0,
+        keptRounds: 0,
+        historyTokensBefore: 0,
+        historyTokensAfter: 0,
+      }),
+      compactedMessages: async () => ({ messages: [], nextOffset: null }),
       workspaceFiles: async () => WORKSPACE_FILES,
       toolImage: async () => null,
       toolResultDetails: async () => {

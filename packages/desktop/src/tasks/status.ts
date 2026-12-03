@@ -46,7 +46,11 @@ export interface TaskStatusInfo {
   /** 最近完成轮的审计摘要，不计入当前上下文用量。 */
   lastResources?: ResourceSnapshotSummary | null;
   /** /compact 已压缩标记（最近一次压缩）；从未压缩为 null（工单 08） */
-  compacted: { at: string; messagesCompacted: number } | null;
+  compacted: {
+    at: string;
+    messagesCompacted: number;
+    stats?: CompactRecord["stats"];
+  } | null;
   /** 审批模式：ask / assist / full-access */
   approvalMode: ApprovalMode;
 }
@@ -135,6 +139,9 @@ export function buildTaskStatus(input: {
         : {
             at: input.latestCompact.createdAt,
             messagesCompacted: input.latestCompact.messagesCompacted,
+            ...(input.latestCompact.stats && {
+              stats: input.latestCompact.stats,
+            }),
           },
     approvalMode: record.approvalMode,
   };

@@ -588,7 +588,10 @@ it.each(["完成", "失败", "中断"] as const)(
       projectId: null,
       text: "释放压缩历史0",
     });
-    await app.holdReply("释放压缩历史0");
+    await app.holdReply(
+      "释放压缩历史0",
+      "已完成第一轮排查。已记录登录失败的复现步骤、相关文件路径、返回状态码和报错原文，等待在另一个环境复验。"
+    );
     await app.finish("释放压缩历史0");
     await waitFor(() =>
       expect(invoke("execution", task.id).running).toBe(false)

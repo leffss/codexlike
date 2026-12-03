@@ -34,6 +34,7 @@ function render(entry: (typeof entries)[number], content: string): string {
     setRememberedOpen("compact-markdown-links-message", true);
   const segment: MessageSegment = {
     kind: entry,
+    taskId: "markdown-links-task",
     id: "markdown-links-message",
     seq: 2,
     turnId: "markdown-links-turn",

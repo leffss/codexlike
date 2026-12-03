@@ -856,7 +856,11 @@ describe("/compact 与目标状态（ADR 0035：完成判定依赖完整历史�
     const app = await setupGoalApp();
     const task = await app.newTask("compact-paused");
     // 攒够可压缩的历史（/compact 保留最近 3 轮）：再聊三个普通回合
-    for (const text of ["第二问", "第三问", "第四问"]) {
+    for (const text of [
+      "第二问。先在未登录状态复现页面报错，记录请求路径、返回状态码及完整错误原文。",
+      "第三问",
+      "第四问",
+    ]) {
       void invoke("send", task.id, text, app.profile.id);
       await answer(app, text);
       await app.idle(task.id);

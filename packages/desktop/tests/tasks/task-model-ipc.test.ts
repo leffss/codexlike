@@ -44,7 +44,7 @@ function invoke(name: string, ...args: unknown[]): any {
 }
 const waitFor = (check: () => unknown) => vi.waitFor(check, { timeout: 8000 });
 
-async function setup() {
+async function setup(initialText = "第一条") {
   const root = mkdtempSync(join(tmpdir(), "task-model-ipc-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const workspace = join(root, "project");
@@ -96,7 +96,10 @@ async function setup() {
             choices: [
               {
                 index: 0,
-                message: { role: "assistant", content: `摘要 ${text}` },
+                message: {
+                  role: "assistant",
+                  content: "已记录项目目标和验证步骤",
+                },
                 finish_reason: "stop",
               },
             ],
@@ -145,7 +148,7 @@ async function setup() {
   const record = await invoke("start", {
     requestId: "req-1",
     projectId: null,
-    text: "第一条",
+    text: initialText,
     workspacePath: workspace,
   });
   // 收尾先中断运行中的任务再关库（与 task-queue-ipc.test.ts 同款）：避免
@@ -194,7 +197,9 @@ describe("tasks.send / tasks.compact 携带任务级 model（票 02 二元组）
   });
 
   it("compact 传 model：压缩请求体用该模型", async () => {
-    const { invoke, profile, requestBodies, record } = await setup();
+    const { invoke, profile, requestBodies, record } = await setup(
+      "第一条。请先记录项目目标、复现步骤、测试命令和报错原文，之后核对每一步的结果。"
+    );
     await invoke("send", record.id, "第一轮", profile.id);
     await waitFor(() => expect(requestBodies.length).toBeGreaterThan(0));
     await invoke("send", record.id, "第二轮", profile.id);

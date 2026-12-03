@@ -183,12 +183,18 @@ export function formatTaskStatus(status: TaskStatusInfo): string {
     status.compacted === null
       ? "未压缩"
       : `已压缩（${status.compacted.at.replace("T", " ").slice(0, 19)}，压缩了 ${status.compacted.messagesCompacted} 条历史消息）`;
+  const compactStats = status.compacted?.stats;
   return [
     "任务状态（/status）",
     `模型：${model}`,
     `上下文用量（估算）：约 ${status.estimatedContextTokens} tokens（${status.messageCount} 条消息 + 系统提示）`,
     `任务用量：输入 ${status.usage.inputTokens} / 输出 ${status.usage.outputTokens} tokens（其中子代理 输入 ${status.usage.subagentInputTokens} / 输出 ${status.usage.subagentOutputTokens}）`,
     `压缩状态：${compacted}`,
+    ...(compactStats
+      ? [
+          `最近一次压缩：保留 ${compactStats.keptRounds} 轮，对话历史估算 ${compactStats.historyTokensBefore} → ${compactStats.historyTokensAfter} tokens`,
+        ]
+      : []),
     `AGENTS.md：${agentsMd}`,
     `审批模式：${APPROVAL_MODE_LABELS[status.approvalMode]}`,
     ...(status.resources === undefined

@@ -9,7 +9,7 @@ export interface TaskSearchResult {
   archivedAt: string | null;
 }
 
-/** 直接查询持久历史；EXISTS 保证同一任务多条消息命中也只返回一次。 */
+/** 直接查询当前历史；EXISTS 保证同一任务多条消息命中也只返回一次。 */
 export function createTaskSearch(db: DatabaseSync) {
   const statement = db.prepare(`
     SELECT s.id, s.title, s.project_id, p.name AS project_name, s.archived_at
@@ -17,7 +17,7 @@ export function createTaskSearch(db: DatabaseSync) {
     WHERE (? = 1 OR s.archived_at IS NULL) AND (
       instr(lower(s.title), lower(?)) > 0 OR EXISTS (
         SELECT 1 FROM messages m
-        WHERE m.task_id = s.id AND instr(lower(m.content), lower(?)) > 0
+        WHERE m.task_id = s.id AND m.compacted = 0 AND instr(lower(m.content), lower(?)) > 0
       )
     )
     ORDER BY s.pinned DESC, COALESCE(s.last_used_at, s.created_at) DESC,

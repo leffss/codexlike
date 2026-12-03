@@ -310,7 +310,7 @@ describe("对账口径：目标消耗 = 任务用量账目 − 基线（GLOSSARY
     // 四轮对话凑够可压缩的历史（/compact 默认保留最近 3 轮）
     const app = setup({
       work: [1, 2, 3, 4].map((index) => ({
-        text: `第${index}轮回复`,
+        text: `第${index}轮回复：已通过命令行复现登录失败，并记录状态码、报错位置和后续验证步骤。`,
         tokens: [10, 20],
       })),
       generate: [

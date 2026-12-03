@@ -1709,7 +1709,7 @@ export function WorkspacePage(props: {
           if (!compactIsCurrent()) return;
           pushCommandFeedback(
             "info",
-            `已压缩：${result.compactedMessages} 条历史消息已替换为摘要（保留最近 3 轮原始对话）`
+            `已压缩 ${result.compactedMessages} 条历史消息，保留最近 ${result.keptRounds} 轮。对话历史估算 ${result.historyTokensBefore.toLocaleString()} → ${result.historyTokensAfter.toLocaleString()} tokens。`
           );
         } catch (error) {
           if (!compactIsCurrent()) return;

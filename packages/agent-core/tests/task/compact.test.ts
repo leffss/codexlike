@@ -141,6 +141,13 @@ afterEach(() => {
 });
 
 /** 驱动 N 轮对话（user「第k轮问题」→ assistant「第k轮回复」） */
+const firstRoundDetail =
+  "。请排查登录失败。复现步骤是先清除登录状态，再打开个人信息页。记录失败请求的状态码和报错原文。";
+
+function roundQuestion(round: number): string {
+  return `第${round}轮问题${round === 1 ? firstRoundDetail : ""}`;
+}
+
 async function talkRounds(
   task: ReturnType<typeof createAgentTask>,
   rounds: number
@@ -148,7 +155,7 @@ async function talkRounds(
   for (let i = 1; i <= rounds; i += 1) {
     const events: TaskEvent[] = [];
     for await (const event of task.sendMessage({
-      text: `第${i}轮问题`,
+      text: roundQuestion(i),
       profile,
     })) {
       events.push(event);
@@ -158,6 +165,89 @@ async function talkRounds(
 }
 
 describe("AgentTask.compact（手动压缩）", () => {
+  it("摘要未缩小上下文时保留当前历史，原文和压缩记录没有新增", async () => {
+    const persistence = memoryStore();
+    persistence.insertTask(taskRecord());
+    const model = compactableModel("冗长摘要".repeat(90));
+    const task = createAgentTask({
+      record: taskRecord(),
+      persistence,
+      languageModelFor: () => model,
+    });
+    await talkRounds(task, 4);
+    const before = persistence.listMessages("task-1");
+    await expect(task.compact({ profile })).rejects.toThrow("未释放上下文空间");
+    expect(persistence.listMessages("task-1")).toEqual(before);
+    expect(persistence.compactedMessages("task-1", 0).messages).toEqual([]);
+    expect(persistence.listCompacts("task-1")).toEqual([]);
+  });
+
+  it("跨多次受限请求压缩超长原文，后批接续前批摘要", async () => {
+    const persistence = memoryStore();
+    persistence.insertTask(taskRecord());
+    const model = compactableModel("保留关键决定");
+    const smallProfile = { ...profile, contextWindowTokens: 2048 };
+    const task = createAgentTask({
+      record: taskRecord(),
+      persistence,
+      languageModelFor: () => model,
+      compactKeepRounds: () => 1,
+    });
+    const longText = `START ${"旧说明".repeat(2300)} END`;
+    for (const text of [longText, "继续处理"]) {
+      for await (const _event of task.sendMessage({ text, profile })) {
+        // 消费事件流，等待回合落库。
+      }
+    }
+    const result = await task.compact({ profile: smallProfile });
+    const inputs = model.doGenerateCalls.map(({ prompt }) =>
+      textOf(prompt.at(-1)?.content)
+    );
+    expect(inputs.length).toBeGreaterThan(1);
+    expect(inputs[0]).toContain("START");
+    expect(inputs.at(-1)).toContain("END");
+    expect(inputs.at(-1)).toContain("保留关键决定");
+    expect(inputs.every((input) => input.length < 1600)).toBe(true);
+    expect(result.historyTokensAfter).toBeLessThan(result.historyTokensBefore);
+    expect(
+      persistence.compactedMessages("task-1", 0).messages[0]?.content
+    ).toBe(longText);
+  });
+
+  it("重复压缩后分页返回原文，每条消息只出现一次", async () => {
+    const persistence = memoryStore();
+    persistence.insertTask(taskRecord());
+    const model = compactableModel("旧进展");
+    const task = createAgentTask({
+      record: taskRecord(),
+      persistence,
+      languageModelFor: () => model,
+      compactKeepRounds: () => 1,
+      now: fakeClock(),
+    });
+    await talkRounds(task, 6);
+    const first = await task.compact({ profile });
+    expect(first.compactedMessages).toBe(10);
+    await talkRounds(task, 2);
+    const second = await task.compact({ profile });
+    expect(second.compactedMessages).toBe(4);
+
+    const page = persistence.compactedMessages("task-1", 0);
+    expect(page.nextOffset).toBe(10);
+    expect(page.messages.at(-1)?.content).toBe("第5轮回复");
+    const tail = persistence.compactedMessages("task-1", 10);
+    expect(tail.nextOffset).toBeNull();
+    expect(tail.messages.map(({ role }) => role)).toEqual([
+      "user",
+      "assistant",
+      "user",
+      "assistant",
+    ]);
+    expect(
+      new Set([...page.messages, ...tail.messages].map(({ id }) => id)).size
+    ).toBe(14);
+  });
+
   it("兼容工厂的 compact HTTP 请求不附加思考控制字段", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
@@ -169,7 +259,7 @@ describe("AgentTask.compact（手动压缩）", () => {
         id: `history-${index}`,
         taskId: "task-1",
         role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
-        content: `历史 ${index}`,
+        content: `历史 ${index}${firstRoundDetail}`,
         createdAt: `2026-11-11T08:00:0${index}.000Z`,
       })),
       languageModelFor: (selected) =>
@@ -206,7 +296,7 @@ describe("AgentTask.compact（手动压缩）", () => {
       now: fakeClock(),
     });
     const task = manager.create({ workspacePath: "C:/work/demo" });
-    for (const text of ["第一轮", "第二轮", "第三轮", "第四轮"]) {
+    for (const text of [roundQuestion(1), "第二轮", "第三轮", "第四轮"]) {
       for await (const _event of task.sendMessage({ text, profile })) {
       }
     }
@@ -237,7 +327,12 @@ describe("AgentTask.compact（手动压缩）", () => {
       now: fakeClock(),
     });
     const task = manager.create({ workspacePath: "C:/work/demo" });
-    for (const text of ["第一轮 $alpha", "第二轮", "第三轮", "第四轮 $alpha"]) {
+    for (const text of [
+      `${roundQuestion(1)} $alpha`,
+      "第二轮",
+      "第三轮",
+      "第四轮 $alpha",
+    ]) {
       for await (const _event of task.sendMessage({ text, profile })) {
       }
     }
@@ -281,7 +376,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(restored.resourceState.last?.loaded).toEqual([]);
   });
 
-  it("压缩成功：摘要替换旧历史，仅保留最近 3 轮原始对话，compact 记录入库", async () => {
+  it("压缩后当前历史是摘要和最近 3 轮，前 2 轮原文可回查", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("此前对话的压缩摘要：修复了登录 bug。");
@@ -337,6 +432,15 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(result.compactedMessages).toBe(4);
     expect(result.keptMessages).toHaveLength(6);
     expect(result.summaryMessage.role).toBe("compact-summary");
+    expect(persistence.compactedMessages("task-1", 0)).toMatchObject({
+      messages: [
+        { content: roundQuestion(1) },
+        { content: "第1轮回复" },
+        { content: "第2轮问题" },
+        { content: "第2轮回复" },
+      ],
+      nextOffset: null,
+    });
   });
 
   it("压缩后继续对话：注入模型的消息序列 = 摘要（包装 user）+ 最近 3 轮 + 新消息", async () => {
@@ -589,7 +693,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     // 4 轮对话；第 4 轮带 @引用（将落入保留的最近 3 轮内）
     for (let i = 1; i <= 3; i += 1) {
       for await (const event of task.sendMessage({
-        text: `第${i}轮问题`,
+        text: roundQuestion(i),
         profile,
       })) {
         expect(event.type).not.toBe("error");
@@ -726,7 +830,7 @@ describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
     expect(persistence.listMessages(record.id)).toEqual(history);
   });
 
-  it("注入低值保留轮数：compact 后仅保留注入的轮数原始对话", async () => {
+  it("注入低值保留轮数：当前历史只带指定轮数的原始对话", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("压缩摘要。");
@@ -845,7 +949,7 @@ describe("compact 与工具调用记录的合并融合（工单 03+08）", () =>
     // 5 轮对话，第 1、2 轮带工具调用记录（模拟 03 的 insertToolCall）
     for (let i = 1; i <= 5; i += 1) {
       for await (const event of task.sendMessage({
-        text: `第${i}轮问题`,
+        text: roundQuestion(i),
         profile,
       })) {
         expect(event.type).not.toBe("error");

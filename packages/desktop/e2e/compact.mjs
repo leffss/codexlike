@@ -18,6 +18,8 @@ import {
 } from "./helpers.mjs";
 
 const SUMMARY_MARKER = "E2E压缩摘要标记ABC";
+const FIRST_QUESTION =
+  "第1轮问题。请先在无登录状态复现个人信息页报错，记录初始请求、返回状态码、完整错误文本和预期页面。";
 
 /** 发送一条普通消息并等回复完成（assistant 消息数增至 target） */
 async function sendAndAwait(window, composer, text, targetAssistantCount) {
@@ -95,7 +97,12 @@ async function main() {
     await prepareDraft(window);
     const composer = window.getByTestId("composer-input");
     for (let i = 1; i <= 4; i += 1) {
-      await sendAndAwait(window, composer, `第${i}轮问题`, i);
+      await sendAndAwait(
+        window,
+        composer,
+        i === 1 ? FIRST_QUESTION : `第${i}轮问题`,
+        i
+      );
     }
 
     // 挂起Compact后A→B→A：停止入口恢复，停止不改历史；再后台完成同样更新。
@@ -142,8 +149,8 @@ async function main() {
     await chooseA();
     await window.getByTestId("compacting-indicator").waitFor();
     await window.waitForFunction(async () => {
-      const task = (await window.codexlike.tasks.list()).find(
-        (s) => s.title === "第1轮问题"
+      const task = (await window.codexlike.tasks.list()).find((s) =>
+        s.title.startsWith("第1轮问题")
       );
       const view = await window.codexlike.tasks.view(task.id);
       return view.activity.running && view.activity.operation === "compact";
@@ -186,8 +193,12 @@ async function main() {
       (await summaryFullText.isVisible()) === false,
       "摘要卡片折叠态不应显示全文"
     );
-    await summaryCard.locator("summary").click();
+    await summaryCard.getByTestId("compact-summary-toggle").click();
     await summaryFullText.waitFor({ timeout: 5_000, state: "visible" });
+    const originals = summaryCard.getByTestId("compact-original-messages");
+    assert((await originals.count()) === 0, "原文应按需加载");
+    await summaryCard.getByTestId("compact-load-originals").click();
+    await originals.getByText(FIRST_QUESTION, { exact: true }).waitFor();
     console.log("[e2e] 摘要卡片可展开查看全文；最近 3 轮保留");
 
     // 4) /status：已压缩标记 + 压缩后用量
@@ -201,6 +212,10 @@ async function main() {
       `/status 未显示已压缩标记：${statusText}`
     );
     assert(statusText?.includes("tokens") === true, "/status 未显示压缩后用量");
+    assert(
+      /保留 3 轮，对话历史估算 \d+ → \d+ tokens/.test(statusText ?? ""),
+      "/status 未显示后台压缩的保留轮数与前后估算"
+    );
     assert(
       statusText?.includes("2 条历史消息") === true,
       `/status 未显示压缩条数：${statusText}`
@@ -273,6 +288,12 @@ async function main() {
     await relaunchedWindow
       .getByTestId("message-compact-summary")
       .waitFor({ timeout: 15_000 });
+    await relaunchedWindow.getByTestId("compact-summary-toggle").click();
+    await relaunchedWindow.getByTestId("compact-load-originals").click();
+    await relaunchedWindow
+      .getByTestId("compact-original-messages")
+      .getByText(FIRST_QUESTION, { exact: true })
+      .waitFor();
     // 摘要 + 第 2-4 轮 + 压缩后新发的 1 条 = 4 条用户消息
     assert(
       (await relaunchedWindow.getByTestId("message-user").count()) === 4,

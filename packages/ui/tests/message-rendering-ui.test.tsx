@@ -264,6 +264,7 @@ describe("消息流 Markdown 工作量", () => {
       { ...text("lazy-final", "最终正文"), turnId: "lazy-turn" },
       {
         kind: "compact-summary",
+        taskId: "task-1",
         id: "lazy-compact",
         seq: 9,
         turnId: "compact",

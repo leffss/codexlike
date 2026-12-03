@@ -22,6 +22,7 @@ import { createTaskSearch, type TaskSearchResult } from "./search";
 import { workbenchKey } from "./workbench-state";
 import type {
   CompactRecord,
+  CompactedMessagesPage,
   ProjectRecord,
   SubagentMessageRecord,
   SubagentRecord,
@@ -80,7 +81,7 @@ export interface TaskPersistence {
   ): InteractionRecord[] | null;
   /**
    * /compact 落地（工单 08）：单事务内把任务消息历史整体替换（摘要 + 保留轮次），
-   * 并追加 compact 记录；pruneToolCallsBefore 同时清理该任务中更早的工具调用记录
+   * 并留存被压缩原文、追加 compact 记录；pruneToolCallsBefore 同时清理更早的工具调用记录
    * （被压缩轮次的工具卡片随历史一起折叠进摘要）。事务保证压缩结果原子可见——
    * 旧历史要么完整保留、要么完整被替换。
    */
@@ -93,8 +94,9 @@ export interface TaskPersistence {
   /** 全部任务，置顶优先、用户最近使用倒序；后台更新不重排。 */
   listTasks(): TaskRecord[];
   searchTasks(query: string, includeArchived?: boolean): TaskSearchResult[];
-  /** 指定任务的全部消息，按写入顺序；未知任务返回空数组 */
+  /** 指定任务的当前历史；未知任务返回空数组 */
   listMessages(taskId: string): StoredMessage[];
+  compactedMessages(taskId: string, offset: number): CompactedMessagesPage;
   /** 指定任务的 compact 记录，按时间正序（最后一条为当前生效摘要） */
   listCompacts(taskId: string): CompactRecord[];
   /** 工具调用记录（一次调用完成时写入一条完整记录） */
@@ -430,12 +432,54 @@ interface MessageRow {
   reasoning: string | null;
 }
 
+function toStoredMessage(row: MessageRow): StoredMessage {
+  const message: StoredMessage = {
+    id: row.id,
+    taskId: row.task_id,
+    role: row.role as StoredMessage["role"],
+    content: row.content,
+    createdAt: row.created_at,
+  };
+  // mentions JSON 反序列化：损坏数据视作无引用（不阻塞恢复）
+  if (row.mentions !== null && row.mentions !== "") {
+    try {
+      const parsed = JSON.parse(row.mentions) as unknown;
+      if (Array.isArray(parsed)) {
+        message.mentions = parsed as StoredMessage["mentions"];
+      }
+    } catch {
+      // 忽略损坏的 mentions 列
+    }
+  }
+  if (row.question_answers) {
+    try {
+      const parsed: unknown = JSON.parse(row.question_answers);
+      if (Array.isArray(parsed)) message.questionAnswers = parsed;
+    } catch {
+      // 损坏的旧数据不阻塞历史读取。
+    }
+  }
+  if (row.aborted === 1) {
+    message.aborted = true;
+  }
+  // 思考全文（票 02）：空串归一为缺失（恢复侧不产生空思考段）
+  if (row.collaboration_mode != null)
+    message.collaborationMode = parseCollaborationMode(row.collaboration_mode);
+  if (row.reasoning) {
+    message.reasoning = row.reasoning;
+  }
+  return message;
+}
+
 interface CompactRow {
   id: string;
   task_id: string;
   summary: string;
   messages_compacted: number;
   created_at: string;
+  kept_rounds: number | null;
+  history_tokens_before: number | null;
+  history_tokens_after: number | null;
 }
 
 interface ToolCallRow {
@@ -603,6 +647,23 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   if (!messageColumns.some((column) => column.name === "question_answers")) {
     db.exec("ALTER TABLE messages ADD COLUMN question_answers TEXT");
   }
+  if (!messageColumns.some((column) => column.name === "compacted")) {
+    db.exec(
+      "ALTER TABLE messages ADD COLUMN compacted INTEGER NOT NULL DEFAULT 0"
+    );
+  }
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_messages_task_compacted ON messages(task_id, compacted, created_at)"
+  );
+  const compactColumns = db.prepare("PRAGMA table_info(compact_records)").all();
+  for (const column of [
+    "kept_rounds",
+    "history_tokens_before",
+    "history_tokens_after",
+  ]) {
+    if (!compactColumns.some((entry) => entry.name === column))
+      db.exec(`ALTER TABLE compact_records ADD COLUMN ${column} INTEGER`);
+  }
   // 旧库迁移（票 02，ADR 0011）：messages 无 reasoning 列——思考随终态消息落库，
   // 旧数据自然缺失（读回 undefined），不做补录迁移
   if (!messageColumns.some((column) => column.name === "collaboration_mode")) {
@@ -732,16 +793,26 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM tasks ORDER BY pinned DESC, COALESCE(last_used_at, created_at) DESC, created_at DESC, id DESC"
   );
   const listMessagesStmt = db.prepare(
-    "SELECT * FROM messages WHERE task_id = ? ORDER BY created_at, rowid"
+    "SELECT * FROM messages WHERE task_id = ? AND compacted = 0 ORDER BY created_at, rowid"
+  );
+  const listCompactedMessagesStmt = db.prepare(
+    "SELECT * FROM messages WHERE task_id = ? AND compacted = 1 ORDER BY created_at, rowid LIMIT ? OFFSET ?"
+  );
+  const archiveMessagesStmt = db.prepare(
+    `UPDATE messages SET compacted = 1
+     WHERE task_id = ? AND compacted = 0 AND role <> 'compact-summary'
+       AND id NOT IN (SELECT value FROM json_each(?))`
   );
   const deleteMessagesStmt = db.prepare(
-    "DELETE FROM messages WHERE task_id = ?"
+    "DELETE FROM messages WHERE task_id = ? AND compacted = 0"
   );
   const deleteToolCallsBeforeStmt = db.prepare(
     "DELETE FROM tool_calls WHERE task_id = ? AND created_at < ?"
   );
   const insertCompactStmt = db.prepare(
-    "INSERT INTO compact_records (id, task_id, summary, messages_compacted, created_at) VALUES (?, ?, ?, ?, ?)"
+    `INSERT INTO compact_records
+     (id, task_id, summary, messages_compacted, created_at, kept_rounds, history_tokens_before, history_tokens_after)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const listCompactsStmt = db.prepare(
     "SELECT * FROM compact_records WHERE task_id = ? ORDER BY created_at, rowid"
@@ -1201,12 +1272,12 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     },
 
     replaceHistory(taskId, messages, compact, pruneToolCallsBefore) {
-      // 单事务：删除旧消息 + 写入新历史（摘要 + 保留轮次）+ 追加 compact 记录
-      // + 清理被压缩轮次的工具调用记录，原子落地（中途失败整体回滚，旧历史不受损）。
-      // 重写消息复用 insertMessage（含 mentions / aborted 列）：
-      // 保留轮次携带的 @引用 与中断标记在 compact 重写后不丢（恢复等价性，工单 06）
       db.exec("BEGIN");
       try {
+        archiveMessagesStmt.run(
+          taskId,
+          JSON.stringify(messages.map(({ id }) => id))
+        );
         deleteMessagesStmt.run(taskId);
         for (const message of messages) {
           insertMessage(message);
@@ -1216,7 +1287,10 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           compact.taskId,
           compact.summary,
           compact.messagesCompacted,
-          compact.createdAt
+          compact.createdAt,
+          compact.stats?.keptRounds ?? null,
+          compact.stats?.historyTokensBefore ?? null,
+          compact.stats?.historyTokensAfter ?? null
         );
         if (pruneToolCallsBefore !== undefined) {
           deleteToolCallsBeforeStmt.run(taskId, pruneToolCallsBefore);
@@ -1234,47 +1308,21 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
 
     listMessages(taskId) {
       return (listMessagesStmt.all(taskId) as unknown as MessageRow[]).map(
-        (row) => {
-          const message: StoredMessage = {
-            id: row.id,
-            taskId: row.task_id,
-            role: row.role as StoredMessage["role"],
-            content: row.content,
-            createdAt: row.created_at,
-          };
-          // mentions JSON 反序列化：损坏数据视作无引用（不阻塞恢复）
-          if (row.mentions !== null && row.mentions !== "") {
-            try {
-              const parsed = JSON.parse(row.mentions) as unknown;
-              if (Array.isArray(parsed)) {
-                message.mentions = parsed as StoredMessage["mentions"];
-              }
-            } catch {
-              // 忽略损坏的 mentions 列
-            }
-          }
-          if (row.question_answers) {
-            try {
-              const parsed: unknown = JSON.parse(row.question_answers);
-              if (Array.isArray(parsed)) message.questionAnswers = parsed;
-            } catch {
-              // 损坏的旧数据不阻塞历史读取。
-            }
-          }
-          if (row.aborted === 1) {
-            message.aborted = true;
-          }
-          // 思考全文（票 02）：空串归一为缺失（恢复侧不产生空思考段）
-          if (row.collaboration_mode != null)
-            message.collaborationMode = parseCollaborationMode(
-              row.collaboration_mode
-            );
-          if (row.reasoning) {
-            message.reasoning = row.reasoning;
-          }
-          return message;
-        }
+        toStoredMessage
       );
+    },
+
+    compactedMessages(taskId, offset) {
+      const pageSize = 10;
+      const rows = listCompactedMessagesStmt.all(
+        taskId,
+        pageSize + 1,
+        offset
+      ) as unknown as MessageRow[];
+      return {
+        messages: rows.slice(0, pageSize).map(toStoredMessage),
+        nextOffset: rows.length > pageSize ? offset + pageSize : null,
+      };
     },
 
     listCompacts(taskId) {
@@ -1285,6 +1333,17 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           summary: row.summary,
           messagesCompacted: row.messages_compacted,
           createdAt: row.created_at,
+          ...(row.kept_rounds === null ||
+          row.history_tokens_before === null ||
+          row.history_tokens_after === null
+            ? {}
+            : {
+                stats: {
+                  keptRounds: row.kept_rounds,
+                  historyTokensBefore: row.history_tokens_before,
+                  historyTokensAfter: row.history_tokens_after,
+                },
+              }),
         })
       );
     },

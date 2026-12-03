@@ -199,6 +199,7 @@ export interface TaskManager {
   ): import("../interaction/types").InteractionRecord[];
   /** 指定任务的时间线：消息与工具调用按发生顺序合并（UI 渲染与恢复用） */
   transcript(taskId: string): TranscriptItem[];
+  compactedMessages: TaskPersistence["compactedMessages"];
   /**
    * 子代理恢复快照（ADR 0021 票 03）：骨架+逐轮消息+工具调用一次读出、
    * 按委派归组（含重启收尾补记的 interrupted 骨架）。恢复数据面经 view
@@ -664,6 +665,8 @@ export function createTaskManager(
     },
 
     interactions: (taskId) => persistence.listInteractions(taskId),
+    compactedMessages: (taskId, offset) =>
+      persistence.compactedMessages(taskId, offset),
 
     transcript(taskId) {
       const messages = persistence.listMessages(taskId);

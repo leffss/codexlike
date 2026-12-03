@@ -184,7 +184,12 @@ function setup(options: SetupOptions = {}) {
       })),
       send: vi.fn(async () => {}),
       interrupt: vi.fn(async () => true),
-      compact: vi.fn(async () => ({ compactedMessages: 2 })),
+      compact: vi.fn(async () => ({
+        compactedMessages: 2,
+        keptRounds: 3,
+        historyTokensBefore: 120,
+        historyTokensAfter: 80,
+      })),
       goalSet: vi.fn<CodexLikeApi["tasks"]["goalSet"]>(async (taskId, text) =>
         goalOf("active", { taskId, text })
       ),

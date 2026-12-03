@@ -1091,6 +1091,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           persistence,
           // 辅助调用使用任务选择的模型和服务端默认思考档位。
           model: () => modelFor(profile, { model }),
+          contextWindowTokens: profile.contextWindowTokens,
           maxRetries: modelMaxRetries,
           signal,
           now,

@@ -85,7 +85,9 @@ async function main() {
     }
     // 主任务：委派指令轮 → spawn；报告回填轮 → 收尾
     if (body.includes(REPORT_TEXT)) {
-      ctx.textRound("委派已收尾。");
+      ctx.textRound(
+        "委派已收尾。子代理已读取工作区笔记，核对了文件名与正文，完整报告已记录在任务的子代理详情中。"
+      );
       return;
     }
     if (body.includes(MAIN_TASK)) {

@@ -189,6 +189,7 @@ export interface CompactRecord {
   summary: string;
   /** 被压缩替换的历史消息条数（user + assistant） */
   messagesCompacted: number;
+  stats?: CompactStats;
   /** ISO 8601 */
   createdAt: string;
 }
@@ -282,13 +283,24 @@ export interface SubagentSnapshot {
 }
 
 /** /compact 的返回：压缩结果概要（IPC 转发渲染层展示用） */
-export interface CompactResult {
+export interface CompactResult extends CompactStats {
   /** 落库后的摘要消息（compact-summary 角色，消息流渲染为摘要卡片） */
   summaryMessage: StoredMessage;
-  /** 保留的最近 3 轮原始消息（重新落库后的行） */
+  /** 保留的最近若干轮原始消息 */
   keptMessages: StoredMessage[];
   /** 被压缩替换的历史消息条数 */
   compactedMessages: number;
+}
+
+export interface CompactStats {
+  keptRounds: number;
+  historyTokensBefore: number;
+  historyTokensAfter: number;
+}
+
+export interface CompactedMessagesPage {
+  messages: StoredMessage[];
+  nextOffset: number | null;
 }
 
 /**

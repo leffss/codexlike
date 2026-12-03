@@ -199,7 +199,7 @@ describe("AgentTask /compact 任务级模型选择（票 02 二元组）", () =>
         id: `history-${index}`,
         taskId: "task-1",
         role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
-        content: `历史 ${index}`,
+        content: `历史 ${index}。记录登录失败的复现步骤、关键决策和测试命令。`,
         createdAt: `2026-11-11T08:00:0${index}.000Z`,
       })),
     });

@@ -1052,18 +1052,125 @@ function CompactSummaryBlock(props: {
           data-testid="compact-summary-toggle"
           className="cursor-pointer select-none"
         >
-          已压缩的历史（点击展开摘要全文）
+          已压缩的历史（摘要与原文）
         </summary>
         {open && (
-          <div
-            data-testid="compact-summary-content"
-            className="markdown mt-2 rounded-lg bg-surface px-3 py-2 text-sm text-fg"
-          >
-            <MarkdownContent content={segment.content} />
+          <div className="mt-2 rounded-lg bg-surface px-3 py-2 text-sm text-fg">
+            <div data-testid="compact-summary-content" className="markdown">
+              <MarkdownContent content={segment.content} />
+            </div>
+            <CompactedOriginals key={segment.id} taskId={segment.taskId} />
           </div>
         )}
       </details>
     </li>
+  );
+}
+
+const archivedRoleLabel: Record<StoredMessage["role"], string> = {
+  user: "用户",
+  assistant: "助手",
+  "goal-continuation": "目标续跑",
+  error: "错误",
+  "compact-summary": "摘要",
+};
+
+function CompactedOriginals({ taskId }: { taskId: string }) {
+  const [messages, setMessages] = useState<StoredMessage[]>([]);
+  const [offset, setOffset] = useState<number | null>(0);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function loadMore() {
+    if (offset === null || loading) return;
+    setLoading(true);
+    setError(false);
+    try {
+      const page = await window.codexlike.tasks.compactedMessages(
+        taskId,
+        offset
+      );
+      setMessages((previous) => [...previous, ...page.messages]);
+      setOffset(page.nextOffset);
+    } catch {
+      setError(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-line pt-2">
+      {messages.length > 0 && (
+        <ol data-testid="compact-original-messages" className="space-y-3">
+          {messages.map((message) => (
+            <li key={message.id}>
+              <p className="text-xs text-fg-muted">
+                {archivedRoleLabel[message.role]}
+              </p>
+              <p className="whitespace-pre-wrap break-words">
+                {message.content}
+              </p>
+              {message.aborted && (
+                <p className="text-xs text-warn-fg">已中断</p>
+              )}
+              {message.mentions?.map((mention) => (
+                <details key={mention.path}>
+                  <summary className="cursor-pointer break-words">
+                    @{mention.path}
+                  </summary>
+                  <pre className="overflow-auto whitespace-pre-wrap">
+                    {mention.content}
+                  </pre>
+                </details>
+              ))}
+              {message.questionAnswers?.flatMap((snapshot) =>
+                snapshot.answers.map((answer) => (
+                  <div
+                    key={`${snapshot.interactionId}-${answer.questionId}`}
+                    className="mt-1 text-xs"
+                  >
+                    <p>{answer.question}</p>
+                    <p className="whitespace-pre-wrap break-words">
+                      {answer.status === "skipped"
+                        ? "已跳过"
+                        : [...answer.selectedOptions, answer.text]
+                            .filter(Boolean)
+                            .join("\n")}
+                    </p>
+                  </div>
+                ))
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {offset !== null && (
+        <button
+          type="button"
+          data-testid="compact-load-originals"
+          className="mt-1 rounded px-1 text-xs text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-60"
+          onClick={() => void loadMore()}
+          disabled={loading}
+        >
+          {loading
+            ? "正在读取…"
+            : offset === 0
+              ? "查看压缩前原文"
+              : "加载更多原文"}
+        </button>
+      )}
+      {error && (
+        <p role="alert" className="text-xs text-danger-fg">
+          读取原文失败，请重试。
+        </p>
+      )}
+      {offset === null && messages.length === 0 && (
+        <p className="text-xs text-fg-muted">
+          没有可回看的原文。旧版本压缩的消息可能已被清理。
+        </p>
+      )}
+    </div>
   );
 }
 

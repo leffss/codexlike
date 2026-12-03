@@ -711,7 +711,7 @@ it("Compact裁去问答所在轮次后仍能保存只读草稿与新输入，重
   const task = await invoke("tasks:start", {
     requestId: "compact-question-draft",
     projectId: null,
-    text: "将被压缩的问答轮次",
+    text: "将被压缩的问答轮次。请先询问是否需要额外验证，再记录用户的选择、原因和相关测试命令。",
   });
   await waitFor(() =>
     expect(invoke("tasks:pending-interactions", task.id)).toHaveLength(1)
@@ -1441,7 +1441,7 @@ it("压缩执行也复用宿主占位，不能在异步生成摘要期间移除�
   const record = await invoke("tasks:start", {
     requestId: "compact-protected",
     projectId: project.id,
-    text: "首轮",
+    text: "首轮。请记录当前项目发现的缺陷、对应文件位置、复现命令以及后续验证步骤。",
   });
   await waitFor(() =>
     expect(invoke("tasks:execution", record.id).running).toBe(false)

@@ -7,6 +7,7 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProviderProfile } from "../../src/provider/provider-profile";
+import type { AgentTask } from "../../src/task/agent-task";
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createTaskManager } from "../../src/task/manager";
 
@@ -249,7 +250,18 @@ describe("TaskManager compact 支持（工单 08）", () => {
     });
   }
 
-  it("latestCompact：未压缩 null；压缩后返回最近记录；重启后仍可读", async () => {
+  async function seedCompactableHistory(task: AgentTask) {
+    for (let i = 1; i <= 4; i += 1) {
+      for await (const _event of task.sendMessage({
+        text: `问题 ${i}。请排查登录失败并记录复现步骤、测试命令和报错原文。先清除登录状态，再比较浏览器和命令行请求的状态码。`,
+        profile,
+      })) {
+        // 消费完整流
+      }
+    }
+  }
+
+  it("latestCompact：未压缩 null；压缩后返回最近记录", async () => {
     const persistence = createSqliteTaskStore(":memory:");
     const manager = createTaskManager({
       persistence,
@@ -260,14 +272,7 @@ describe("TaskManager compact 支持（工单 08）", () => {
 
     expect(manager.latestCompact(task.id)).toBeNull();
 
-    for (let i = 1; i <= 4; i += 1) {
-      for await (const _event of task.sendMessage({
-        text: `问${i}`,
-        profile,
-      })) {
-        // 消费完整流
-      }
-    }
+    await seedCompactableHistory(task);
     await task.compact({ profile });
 
     const latest = manager.latestCompact(task.id);
@@ -287,14 +292,7 @@ describe("TaskManager compact 支持（工单 08）", () => {
       languageModelFor: () => model,
     });
     const task = manager.create({ workspacePath: "C:\work\demo" });
-    for (let i = 1; i <= 4; i += 1) {
-      for await (const _event of task.sendMessage({
-        text: `问${i}`,
-        profile,
-      })) {
-        // 消费完整流
-      }
-    }
+    await seedCompactableHistory(task);
     await task.compact({ profile });
     const callsBefore = model.doStreamCalls.length;
 

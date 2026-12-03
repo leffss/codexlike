@@ -3,6 +3,8 @@ import type {
   ApprovalDecision,
   ApprovalMode,
   ApprovalRequest,
+  CompactedMessagesPage,
+  CompactResult,
   GoalRecord,
   GoalVerificationRecord,
   InteractionRecord,
@@ -167,8 +169,9 @@ export const IPC = {
     resources: "tasks:resources",
     /** 规范与技能：draft 态（首条消息前无任务记录）按工作区路径的磁盘预览。 */
     draftResources: "tasks:draft-resources",
-    /** /compact：手动压缩历史为摘要（保留最近 3 轮）；成功返回压缩概要 */
+    /** /compact：手动压缩历史为摘要；成功返回压缩概要 */
     compact: "tasks:compact",
+    compactedMessages: "tasks:compacted-messages",
     /** @引用 菜单候选：工作区文件相对路径列表 */
     workspaceFiles: "tasks:workspace-files",
     /** 工具截图数据（dataURL）；文件不存在（如已清理）返回 null */
@@ -789,7 +792,7 @@ export interface TaskApi {
    */
   draftResources(workspacePath: string): Promise<TaskResourcesView>;
   /**
-   * /compact：用所选 Provider Profile 的模型压缩历史为摘要（保留最近 3 轮）。
+   * /compact：用所选 Provider Profile 的模型压缩历史为摘要。
    * model 为压缩所用具体模型（票 02 二元组）；缺省回退 Profile 列表第一项。
    * 压缩失败（模型错误 / 历史过短 / 任务正忙）以异常抛回，原历史不受损，可重试。
    */
@@ -797,7 +800,11 @@ export interface TaskApi {
     taskId: string,
     providerProfileId: string,
     model?: string
-  ): Promise<{ compactedMessages: number }>;
+  ): Promise<Omit<CompactResult, "summaryMessage" | "keptMessages">>;
+  compactedMessages(
+    taskId: string,
+    offset: number
+  ): Promise<CompactedMessagesPage>;
   /** @引用 菜单候选（工作区文件相对路径，POSIX 分隔符） */
   workspaceFiles(taskId: string): Promise<string[]>;
   /**

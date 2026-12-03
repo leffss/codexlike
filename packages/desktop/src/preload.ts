@@ -74,6 +74,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
       ipcRenderer.invoke(channels.draftResources, workspacePath),
     compact: (taskId, providerProfileId, model) =>
       ipcRenderer.invoke(channels.compact, taskId, providerProfileId, model),
+    compactedMessages: (taskId, offset) =>
+      ipcRenderer.invoke(channels.compactedMessages, taskId, offset),
     workspaceFiles: (taskId) =>
       ipcRenderer.invoke(channels.workspaceFiles, taskId),
     toolImage: (taskId, toolCallId) =>

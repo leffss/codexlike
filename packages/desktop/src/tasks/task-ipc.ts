@@ -1563,7 +1563,12 @@ export function registerTaskHandlers(options: {
                 history: manager.transcript(taskId),
               },
             });
-            return { compactedMessages: result.compactedMessages };
+            return {
+              compactedMessages: result.compactedMessages,
+              keptRounds: result.keptRounds,
+              historyTokensBefore: result.historyTokensBefore,
+              historyTokensAfter: result.historyTokensAfter,
+            };
           } catch (error) {
             emit({
               taskId,
@@ -1581,6 +1586,20 @@ export function registerTaskHandlers(options: {
           }
         })()
       )
+  );
+  ipcMain.handle(
+    IPC.tasks.compactedMessages,
+    (_e, taskId: unknown, offset: unknown) => {
+      if (
+        typeof taskId !== "string" ||
+        typeof offset !== "number" ||
+        !Number.isSafeInteger(offset) ||
+        offset < 0
+      ) {
+        throw new Error("压缩历史分页参数不合法");
+      }
+      return manager.compactedMessages(taskId, offset);
+    }
   );
 
   ipcMain.handle(
