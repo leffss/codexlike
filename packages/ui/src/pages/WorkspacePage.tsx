@@ -2347,16 +2347,8 @@ export function WorkspacePage(props: {
                       ) : undefined
                     }
                   />
-                  {/* 任务过程胶囊条（GLOSSARY「工作计划」，ADR 0034，原型变体
-                  B 转正，快照见 prototype/tri-list-cards 分支）：位于消息
-                  正文与消息队列/输入框（或交互面板）之间——取代主任务位的
-                  长条形折叠卡（ADR 0019；子代理详情页折叠卡保留）。一行
-                  胶囊（计划/子代理/终端/改动）按内容宽度居中，点开向上弹出浮动
-                  对话框（锚定被点胶囊），行点击直跳右栏详情（ADR 0032 语义）。
-                  宽度对齐正文列：左右 padding 对齐消息流滚动容器的 px-4（右
-                  缘再补滚动槽宽），contentWidthClass 的居中基准与消息列、
-                  输入区完全一致（同下方自动批准卡先例）。全部为空时渲染 null
-                  不占布局行。 */}
+                  {/* 过程卡片条（ADR 0034）放在消息正文与消息队列之间，
+                  与正文列同宽。全部为空时不占布局行。 */}
                   <div className="shrink-0 pb-1 pl-4" style={contentPadding}>
                     <div className={contentWidthClass}>
                       {/* 草稿态（currentId === null）无消息段，条本就渲染
@@ -2422,7 +2414,7 @@ export function WorkspacePage(props: {
                       </div>
                     </div>
                   )}
-                  {/* 目标进度行（ADR 0035，GLOSSARY「目标」）：过程胶囊条与输入区之间
+                  {/* 目标进度行（ADR 0035，GLOSSARY「目标」）：过程卡片条与输入区之间
                     常驻——目标摘要、状态（六态称谓）、累计时长，以及控制面按钮组
                     （暂停 / 恢复 / 编辑 / 清除，票 04；按六态给出可用性）与编辑入口；
                     没有目标或目标已清除时不占布局行。宽度对齐正文列（与上方胶囊条

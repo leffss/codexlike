@@ -1,0 +1,132 @@
+.process-cards-container {
+  container-type: inline-size;
+}
+
+.process-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
+  gap: 6px;
+}
+.process-card {
+  --category: var(--info-fg);
+  --tint: var(--info-bg);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+  color: var(--fg);
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  gap: 4px 6px;
+  padding: 6px 8px;
+}
+.process-card[data-kind="subagents"] {
+  --category: var(--subagent-fg);
+  --tint: var(--subagent-bg);
+}
+.process-card[data-kind="terminals"] {
+  --category: var(--worktree-fg);
+  --tint: var(--worktree-bg);
+}
+.process-card[data-kind="changes"] {
+  --category: var(--ok-fg);
+  --tint: var(--ok-bg);
+}
+.process-card:hover,
+.process-card[aria-expanded="true"] {
+  background: var(--tint);
+}
+.process-card:focus-visible,
+.process-card[aria-expanded="true"] {
+  outline: 1px solid var(--category);
+  outline-offset: -1px;
+}
+.process-card-icon {
+  display: grid;
+  place-items: center;
+  color: var(--category);
+  background: var(--tint);
+  border-radius: 6px;
+  width: 19px;
+  height: 19px;
+}
+.process-card-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.process-card-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 650;
+}
+.process-card-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.process-card-count {
+  flex-shrink: 0;
+  line-height: 1.15;
+  font-size: 19px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.process-card-count small {
+  margin-inline-start: 4px;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+.process-card-chevron {
+  width: 5px;
+  height: 5px;
+  margin-inline: 1px 2px;
+  border-top: 1px solid currentColor;
+  border-left: 1px solid currentColor;
+  transform: translateY(1px) rotate(45deg);
+}
+.process-card[aria-expanded="true"] .process-card-chevron {
+  transform: translateY(-1px) rotate(225deg);
+}
+.process-card-detail {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+
+.process-card-detail[data-running="true"] {
+  color: var(--fg);
+}
+.process-card-detail[data-running="true"]::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin-inline-end: 4px;
+  vertical-align: 2px;
+  border-radius: 50%;
+  background: var(--category);
+}
+
+/* 检视右栏占用主要空间时，优先保留卡片标题和计数。 */
+@container (width < 150px) {
+  .process-card-icon,
+  .process-card-count small {
+    display: none;
+  }
+
+  .process-card {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}

@@ -1,20 +1,6 @@
 import { detailSaveFailed } from "../lib/tool-status";
 import { usePlanDetails } from "../lib/tool-result-details";
 import { OriginalToolDetails } from "./OriginalToolDetails";
-/**
- * 任务过程胶囊条（GLOSSARY「工作计划」主任务呈现形态，ADR 0034，原型变体
- * B 转正，三变体快照见 prototype/tri-list-cards 分支）：位于消息正文与消息
- * 队列/输入区之间——取代主任务位的长条形折叠卡（ADR 0019；子代理详情页
- * 的折叠卡保留，不涉本组件）。一行胶囊（计划/子代理/终端/改动）按内容宽度、
- * 整组在正文列内居中，占行最矮；点任一胶囊向上弹出浮动对话框（绝对定位
- * 锚定被点的胶囊水平居中，不推挤布局，浮层点外收起）；列表行点击复用消息
- * 流标记行语义（ADR 0032：右栏对应 tab 直跳详情页）。无内容的胶囊不渲染
- * （对齐折叠卡「无计划不占布局行」口径，ADR 0019），全部为空时整条渲染
- * null。开合为一次性查看交互，不做跨会话记忆（ADR 0034 取舍）。
- * 数据源：计划快照与子代理段由消息段序列派生（lib/plan-view / lib/task-view
- * 「事件归并实体段」两处消费口径）；终端会话自装 useTerminalSessions（先例
- * RailPanel 内装配），与右栏终端列表同源同数。
- */
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import type { GitFileChange } from "@codexlike/agent-core";
@@ -50,10 +36,17 @@ import type {
   SubagentSegment,
   TerminalSegment,
 } from "../lib/task-view";
-import { DisclosureArrow } from "./DisclosureArrow";
 import { StepStatusIcon } from "./WorkPlanCard";
+import "./process-cards.css";
 
-type PillKey = "plan" | "subagents" | "terminals" | "changes";
+const countUnits = {
+  plan: "步",
+  subagents: "个",
+  terminals: "个",
+  changes: "个文件",
+};
+
+type CardKey = keyof typeof countUnits;
 
 /** 计划步骤行（浮层清单用；三态图标对齐 WorkPlanCard 展开清单视觉） */
 function PlanStepRow(props: { step: PlanStep }) {
@@ -155,8 +148,8 @@ function TerminalRow(props: {
   );
 }
 
-/** 胶囊图标（size-3 胶囊头 / size-3.5 浮层头共用），对齐 D 设计语言线条 */
-function PillsIcon(props: { kind: PillKey; className?: string }) {
+/** 卡片与浮层标题共用的图标。 */
+function ProcessCardIcon(props: { kind: CardKey; className?: string }) {
   const common = {
     viewBox: "0 0 16 16",
     className: props.className ?? "size-3 shrink-0",
@@ -200,6 +193,7 @@ function PillsIcon(props: { kind: PillKey; className?: string }) {
   );
 }
 
+/** 主任务的过程卡片条。摘要卡按需出现，点开时在卡片上方显示清单（ADR 0034）。 */
 export function ProcessPillsBar(props: {
   taskId: string;
   /** 计划快照与子代理段的派生源（主任务消息段序列） */
@@ -237,21 +231,21 @@ export function ProcessPillsBar(props: {
     sessions.some((item) => item.status === "running");
   const now = useTickingNow(anyRunning);
 
-  const [openKey, setOpenKey] = useState<PillKey | null>(null);
+  const [openKey, setOpenKey] = useState<CardKey | null>(null);
   if (openKey === "changes" && changedFiles.length === 0) setOpenKey(null);
   const { steps, loading, error } = usePlanDetails(plan, openKey === "plan");
-  const pillRefs = useRef<Partial<Record<PillKey, HTMLButtonElement | null>>>(
+  const cardRefs = useRef<Partial<Record<CardKey, HTMLButtonElement | null>>>(
     {}
   );
   const barRef = useRef<HTMLDivElement | null>(null);
-  const anchor = openKey !== null ? pillRefs.current[openKey] : null;
-  // 锚定被点的胶囊：offsetLeft 相对本条 relative 容器（中间无其他定位层）
+  const anchor = openKey !== null ? cardRefs.current[openKey] : null;
+  // 锚定被点的卡片：offsetLeft 相对本条 relative 容器（中间无其他定位层）
   const anchorCenter =
     anchor !== null && anchor !== undefined
       ? anchor.offsetLeft + anchor.offsetWidth / 2
       : null;
 
-  // 浮层点外收起（mousedown 在胶囊条容器外时）
+  // 浮层点外收起（mousedown 在卡片条容器外时）
   useEffect(() => {
     if (openKey === null) return;
     const onPointerDown = (event: MouseEvent) => {
@@ -278,6 +272,9 @@ export function ProcessPillsBar(props: {
   const done = completedCount(steps);
   const active = activeStep(steps);
   const allDone = steps.length > 0 && done === steps.length;
+  const planSummary = allDone
+    ? "全部完成"
+    : (active?.content ?? (done > 0 ? "部分完成" : "待开始"));
   const runningSubagents = subagents.filter(
     (item) => item.state === "running"
   ).length;
@@ -285,19 +282,17 @@ export function ProcessPillsBar(props: {
     (item) => item.status === "running"
   ).length;
 
-  interface PillSpec {
-    key: PillKey;
+  interface CardSpec {
+    key: CardKey;
     label: string;
-    icon: React.ReactNode;
     badge: string | null;
     countText: string;
   }
-  const pills: PillSpec[] = [];
+  const cards: CardSpec[] = [];
   if (hasPlan) {
-    pills.push({
+    cards.push({
       key: "plan",
-      label: "计划",
-      icon: <PillsIcon kind="plan" />,
+      label: "工作计划",
       badge: detailSaveFailed(plan?.call?.resultSaveStatus)
         ? "详情保存失败"
         : plan?.call?.isError
@@ -307,81 +302,87 @@ export function ProcessPillsBar(props: {
     });
   }
   if (subagents.length > 0) {
-    pills.push({
+    cards.push({
       key: "subagents",
       label: "子代理",
-      icon: <PillsIcon kind="subagents" />,
       badge: runningSubagents > 0 ? `运行 ${runningSubagents}` : null,
       countText: String(subagents.length),
     });
   }
   if (sessions.length > 0) {
-    pills.push({
+    cards.push({
       key: "terminals",
       label: "终端",
-      icon: <PillsIcon kind="terminals" />,
       badge: runningTerminals > 0 ? `运行 ${runningTerminals}` : null,
       countText: String(sessions.length),
     });
   }
 
   if (changedFiles.length > 0) {
-    pills.push({
+    cards.push({
       key: "changes",
       label: "改动",
-      icon: <PillsIcon kind="changes" />,
       badge: null,
       countText: String(changedFiles.length),
     });
   }
 
-  const openPill = (key: PillKey) => setOpenKey(openKey === key ? null : key);
+  const toggleCard = (key: CardKey) =>
+    setOpenKey((current) => (current === key ? null : key));
 
   return (
-    <div ref={barRef} className="relative flex justify-center">
-      <div className="flex flex-wrap items-center justify-center gap-1.5">
-        {pills.map((pill) => {
-          const isOpen = openKey === pill.key;
+    <div ref={barRef} className="process-cards-container relative">
+      <div className="process-cards">
+        {cards.map((card) => {
+          const isOpen = openKey === card.key;
+          const detail =
+            card.badge ?? (card.key === "plan" ? planSummary : undefined);
           return (
             <button
-              key={pill.key}
+              key={card.key}
               type="button"
               ref={(el) => {
-                pillRefs.current[pill.key] = el;
+                cardRefs.current[card.key] = el;
               }}
-              data-testid={`process-pill-${pill.key}`}
+              data-testid={`process-pill-${card.key}`}
               aria-expanded={isOpen}
-              onClick={() => openPill(pill.key)}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs ${
-                isOpen
-                  ? "bg-accent/15 text-accent"
-                  : "bg-surface-muted text-fg-muted hover:bg-hover"
-              }`}
+              onClick={() => toggleCard(card.key)}
+              className="process-card"
+              data-kind={card.key}
             >
-              {pill.icon}
-              <span className="shrink-0 font-medium">{pill.label}</span>
-              {pill.badge !== null && (
-                <span
-                  data-testid={`process-pill-${pill.key}-running`}
-                  className="shrink-0 rounded-full bg-accent/15 px-1.5 py-0.5 font-mono text-[10px] text-accent"
-                >
-                  {pill.badge}
-                </span>
-              )}
-              <span
-                data-testid={`process-pill-${pill.key}-count`}
-                className="shrink-0 pl-1 font-mono text-[10px]"
-              >
-                {pill.countText}
+              <span className="process-card-icon">
+                <ProcessCardIcon kind={card.key} />
               </span>
-              {/* 折叠箭头（消息区统一视觉基准） */}
-              <DisclosureArrow open={isOpen} />
+              <span className="process-card-label">{card.label}</span>
+              <span className="process-card-chevron" aria-hidden="true" />
+              <span className="process-card-summary">
+                <span className="process-card-count">
+                  <span data-testid={`process-pill-${card.key}-count`}>
+                    {card.countText}
+                  </span>
+                  <small>{countUnits[card.key]}</small>
+                </span>
+                {detail !== undefined && (
+                  <span
+                    className="process-card-detail"
+                    data-testid={
+                      card.badge !== null
+                        ? `process-pill-${card.key}-running`
+                        : undefined
+                    }
+                    data-running={card.badge !== null && card.key !== "plan"}
+                    title={detail}
+                  >
+                    {detail}
+                  </span>
+                )}
+              </span>
             </button>
           );
         })}
       </div>
       {openKey !== null && anchorCenter !== null && (
-        // 向上弹出浮动对话框：锚定被点的胶囊（水平居中于它），浮层不推挤
+        // 向上弹出浮动对话框：锚定被点的卡片（水平居中于它），浮层不推挤
         // 布局；下方是输入区、上方消息流空间大
         <div
           data-testid={`process-pill-popover-${openKey}`}
@@ -391,7 +392,7 @@ export function ProcessPillsBar(props: {
           className="absolute bottom-full z-20 mb-1.5 w-80 max-w-full -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-1.5 shadow-lg"
         >
           <div className="mb-0.5 flex items-center gap-1.5 border-b border-line pb-1 text-xs font-medium text-fg">
-            <PillsIcon
+            <ProcessCardIcon
               kind={openKey}
               className="size-3.5 shrink-0 text-accent"
             />
