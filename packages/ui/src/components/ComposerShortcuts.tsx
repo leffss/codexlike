@@ -3,10 +3,12 @@ import { createPortal } from "react-dom";
 import type { ComposerDraftShortcut } from "../lib/use-composer-menu";
 import { useStablePopover } from "../lib/use-stable-popover";
 
+const ENABLED_ITEMS = "button:not(:disabled)";
+
 export function ComposerShortcuts(props: {
   disabled?: boolean;
   computerUseAvailable: boolean;
-  onPlan: () => void;
+  onPlan?: () => void;
   onInsert: (shortcut: ComposerDraftShortcut) => void;
 }) {
   const id = useId();
@@ -20,7 +22,9 @@ export function ComposerShortcuts(props: {
 
   useLayoutEffect(() => {
     if (!expanded) return;
-    popoverRef.current?.querySelector("button")?.focus();
+    popoverRef.current
+      ?.querySelector<HTMLButtonElement>(ENABLED_ITEMS)
+      ?.focus();
     function dismissOutside(event: Event) {
       const target = event.target;
       if (
@@ -58,7 +62,9 @@ export function ComposerShortcuts(props: {
       close();
       return;
     }
-    const items = Array.from(event.currentTarget.querySelectorAll("button"));
+    const items = Array.from(
+      event.currentTarget.querySelectorAll<HTMLButtonElement>(ENABLED_ITEMS)
+    );
     const current = items.findIndex((item) => item === document.activeElement);
     switch (event.key) {
       case "ArrowDown":
@@ -79,17 +85,18 @@ export function ComposerShortcuts(props: {
     event.preventDefault();
   }
 
-  function item(label: string, action: () => void) {
+  function item(label: string, action?: () => void) {
     return (
       <button
         type="button"
         role="menuitem"
         tabIndex={-1}
+        disabled={!action}
         onClick={() => {
           close();
-          action();
+          action?.();
         }}
-        className="block w-full rounded-md px-2.5 py-1.5 text-left text-sm text-fg hover:bg-hover focus:bg-hover focus:outline-none"
+        className="block w-full rounded-md px-2.5 py-1.5 text-left text-sm text-fg enabled:hover:bg-hover focus:bg-hover focus:outline-none disabled:opacity-50"
       >
         {label}
       </button>

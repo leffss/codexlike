@@ -1,4 +1,4 @@
-import { CollaborationModeSelect } from "./CollaborationModeSelect";
+import { ComposerModeChip } from "./ComposerModeChip";
 import { type KeyboardEvent } from "react";
 import {
   type ApprovalMode,
@@ -55,6 +55,7 @@ export interface NewTaskStartProps {
   onSelectWorkspace: () => void;
   /** 审批模式切换（full-access 的风险确认弹层由 WorkspacePage 统一拦截） */
   onSelectApprovalMode: (mode: ApprovalMode) => void;
+  canSelectGoalMode?: () => boolean;
   /** 提交输入（斜杠命令/首条消息由上层 resolveComposerSubmission 分发） */
   onSend: (text: string) => void;
   onOpenSettings: () => void;
@@ -227,6 +228,8 @@ function StartComposer(props: NewTaskStartProps) {
     commitText,
     computerUseAvailable,
     insertShortcut,
+    goalDraft,
+    clearGoalDraft,
     expandComputerUseCommand,
     handleTyping,
     selectItem,
@@ -238,10 +241,13 @@ function StartComposer(props: NewTaskStartProps) {
     onSend: props.onSend,
     canSubmit: !draft.busy,
     readOnly: draft.busy,
+    canSelectGoalMode: props.canSelectGoalMode,
     workspaceFiles: props.workspaceFiles,
     skills: props.skills,
     onOpenSkills: props.onOpenSkills,
   });
+  const mode =
+    draft.collaborationMode === "plan" ? "plan" : goalDraft ? "goal" : null;
 
   function submit() {
     // 空白检查不改原文；提交解析（斜杠命令/首条消息）由上层统一分发
@@ -344,18 +350,15 @@ function StartComposer(props: NewTaskStartProps) {
               （技能不入一级——输入框 `$` 直调，placeholder 承载发现性）。
               min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
       <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
-        <CollaborationModeSelect
-          value={draft.collaborationMode ?? "default"}
-          disabled={draft.busy}
-          onSelect={(collaborationMode) =>
-            props.onEditDraft({ collaborationMode })
-          }
-        />
         <div className="inline-flex min-w-0 items-center gap-2">
           <ComposerShortcuts
             disabled={draft.busy}
             computerUseAvailable={computerUseAvailable}
-            onPlan={() => props.onEditDraft({ collaborationMode: "plan" })}
+            onPlan={
+              mode === "goal"
+                ? undefined
+                : () => props.onEditDraft({ collaborationMode: "plan" })
+            }
             onInsert={insertShortcut}
           />
           <ComposerSelect
@@ -373,6 +376,17 @@ function StartComposer(props: NewTaskStartProps) {
               />
             )}
           />
+          {mode && (
+            <ComposerModeChip
+              mode={mode}
+              disabled={draft.busy}
+              onClose={
+                mode === "plan"
+                  ? () => props.onEditDraft({ collaborationMode: "default" })
+                  : clearGoalDraft
+              }
+            />
+          )}
         </div>
         <ModelThinkingSelect
           className="min-w-0 max-w-56 shrink"

@@ -1,4 +1,4 @@
-import { CollaborationModeSelect } from "./CollaborationModeSelect";
+import { ComposerModeChip } from "./ComposerModeChip";
 import { useState, type KeyboardEvent } from "react";
 
 import {
@@ -75,6 +75,10 @@ export function MessageComposer(props: {
   onSelectCollaborationMode?: (
     mode: import("@codexlike/agent-core").CollaborationMode
   ) => void;
+  canSelectGoalMode?: () => boolean;
+  goalActive?: boolean;
+  goalBusy?: boolean;
+  onPauseGoal?: () => void;
   thinkingEffort: ThinkingEffort | null;
   onSelectThinkingEffort: (effort: ThinkingEffort) => void;
   /**
@@ -117,6 +121,8 @@ export function MessageComposer(props: {
     commitText,
     computerUseAvailable,
     insertShortcut,
+    goalDraft,
+    clearGoalDraft,
     expandComputerUseCommand,
     handleTyping,
     selectItem,
@@ -129,10 +135,26 @@ export function MessageComposer(props: {
     onSend: props.onSend,
     canSubmit: !props.disabled,
     readOnly: props.readOnly,
+    canSelectGoalMode: props.canSelectGoalMode,
     workspaceFiles: props.workspaceFiles,
     skills: props.skills,
     onOpenSkills: props.onOpenSkills,
   });
+  const planMode = props.collaborationMode === "plan";
+  const mode = props.goalActive
+    ? "goal"
+    : planMode
+      ? "plan"
+      : goalDraft
+        ? "goal"
+        : null;
+  const controlsDisabled = props.readOnly || props.approvalMode === null;
+
+  function closeMode() {
+    if (props.goalActive) props.onPauseGoal?.();
+    else if (planMode) props.onSelectCollaborationMode?.("default");
+    else clearGoalDraft();
+  }
 
   function submit() {
     // 空白检查不改原文；提交解析层决定 trim，避免破坏 Markdown 代码缩进。
@@ -274,16 +296,15 @@ export function MessageComposer(props: {
               （审批独占一行、右组右对齐起点更靠右），流式才整齐。 */}
         <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5 @min-[560px]:justify-between">
           <div className="flex w-full min-w-0 items-center gap-2 @min-[560px]:w-auto">
-            <CollaborationModeSelect
-              value={props.collaborationMode ?? "default"}
-              disabled={props.readOnly || props.approvalMode === null}
-              onSelect={(mode) => props.onSelectCollaborationMode?.(mode)}
-            />
             <div className="inline-flex min-w-0 items-center gap-2">
               <ComposerShortcuts
-                disabled={props.readOnly || props.approvalMode === null}
+                disabled={controlsDisabled}
                 computerUseAvailable={computerUseAvailable}
-                onPlan={() => props.onSelectCollaborationMode?.("plan")}
+                onPlan={
+                  mode === "goal"
+                    ? undefined
+                    : () => props.onSelectCollaborationMode?.("plan")
+                }
                 onInsert={insertShortcut}
               />
               <ComposerSelect
@@ -301,6 +322,15 @@ export function MessageComposer(props: {
                   />
                 )}
               />
+              {mode && (
+                <ComposerModeChip
+                  mode={mode}
+                  disabled={
+                    controlsDisabled || (props.goalActive && props.goalBusy)
+                  }
+                  onClose={closeMode}
+                />
+              )}
             </div>
           </div>
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2 @min-[560px]:ml-auto @min-[560px]:w-auto @min-[560px]:justify-end">

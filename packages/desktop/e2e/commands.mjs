@@ -92,11 +92,53 @@ async function main() {
       .getByRole("menuitem", { name: "计划模式" })
       .press("Enter");
     assert(
-      (await window
-        .getByTestId("collaboration-mode-select")
-        .getAttribute("data-value")) === "plan" &&
-        (await composer.inputValue()) === "命令验收初始任务",
+      (await window.getByTestId("composer-mode").getAttribute("data-value")) ===
+        "plan" && (await composer.inputValue()) === "命令验收初始任务",
       "新建页的计划模式快捷入口应保留草稿"
+    );
+    const mode = window.getByTestId("composer-mode");
+    const menu = window.getByTestId("composer-menu");
+    await composer.fill("/");
+    assert(
+      JSON.stringify(
+        await menu
+          .locator("code")
+          .allTextContents()
+          .then((items) => items.slice(0, 2))
+      ) === JSON.stringify(["/plan", "/goal"]),
+      "斜杠菜单应先显示 /plan，再显示 /goal"
+    );
+    await menu.getByRole("option", { name: /\/goal/ }).click();
+    await window
+      .getByText("请先关闭计划模式，再进入目标模式", { exact: true })
+      .waitFor();
+    assert(
+      (await mode.getAttribute("data-value")) === "plan",
+      "计划与目标模式互斥"
+    );
+    await mode.click();
+    await composer.fill("");
+    await composer.fill("/");
+    await menu.getByRole("option", { name: /\/goal/ }).click();
+    assert(
+      (await mode.getAttribute("data-value")) === "goal" &&
+        (await composer.inputValue()) === "/goal ",
+      "选中 /goal 应显示目标模式并等待输入描述"
+    );
+    assert(
+      await mode.evaluate(
+        (button) =>
+          button.previousElementSibling?.getAttribute("data-testid") ===
+          "approval-mode-select"
+      ),
+      "模式标签应紧跟权限选择框"
+    );
+    await composer.fill("/goal 命令验收初始任务");
+    await mode.click();
+    await mode.waitFor({ state: "hidden" });
+    assert(
+      (await composer.inputValue()) === "命令验收初始任务",
+      "关闭目标模式应保留草稿描述"
     );
     await shortcuts.click();
     await shortcutMenu.getByRole("menuitem", { name: "目标模式" }).click();
@@ -122,7 +164,6 @@ async function main() {
       "两种选择顺序应生成同一条草稿"
     );
     assert(seenBodies.length === 0, "快捷入口本身不应发送消息");
-    const menu = window.getByTestId("composer-menu");
     await composer.fill("/");
     await menu.getByRole("option", { name: /\/plan/ }).waitFor();
     await menu.getByRole("option", { name: /\/goal/ }).waitFor();

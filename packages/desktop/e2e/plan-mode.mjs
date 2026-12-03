@@ -1,4 +1,4 @@
-// 计划模式入口验收：真实选择器、/plan、问答续跑、模式快照与重启恢复。
+// 计划模式入口验收：/plan、关闭模式、问答续跑、模式快照与重启恢复。
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,6 @@ import {
   createMockProfile,
   launchApp,
   prepareDraft,
-  selectComposerOption,
   startMockProvider,
 } from "./helpers.mjs";
 
@@ -67,14 +66,17 @@ try {
   let window = launched.window;
   await createMockProfile(window, { name: "Mock", port });
   await prepareDraft(window, { approvalMode: "assist" });
-  await selectComposerOption(window, "collaboration-mode-select", "plan");
+  const composer = window.getByTestId("composer-input");
+  await composer.fill("/");
+  await window
+    .getByTestId("composer-menu")
+    .getByRole("option", { name: /\/plan/ })
+    .click();
   assert(
-    (await window
-      .getByTestId("collaboration-mode-select")
-      .getAttribute("data-value")) === "plan",
+    (await window.getByTestId("composer-mode").getAttribute("data-value")) ===
+      "plan",
     "新建任务选择计划模式"
   );
-  const composer = window.getByTestId("composer-input");
   await composer.fill("先讨论调查方案");
   await composer.press("Enter");
   await window.getByTestId("question-option-local").waitFor({ timeout: 15000 });
@@ -133,34 +135,32 @@ try {
     !seenBodies[0].includes("## 工作计划策略"),
     "计划模式没有执行工作计划策略"
   );
-  await selectComposerOption(window, "collaboration-mode-select", "default");
+  await window.getByTestId("composer-mode").click();
+  await window.getByTestId("composer-mode").waitFor({ state: "hidden" });
   await composer.fill("/plan");
   await composer.press("Enter");
   await window.waitForFunction(
     () =>
       document
-        .querySelector('[data-testid="collaboration-mode-select"]')
+        .querySelector('[data-testid="composer-mode"]')
         ?.getAttribute("data-value") === "plan"
   );
   await composer.fill("/plan");
   await composer.press("Enter");
   assert(
-    (await window
-      .getByTestId("collaboration-mode-select")
-      .getAttribute("data-value")) === "plan",
+    (await window.getByTestId("composer-mode").getAttribute("data-value")) ===
+      "plan",
     "重复 /plan 保持计划模式"
   );
   await closeApp(app);
   launched = await launchApp({ homeDir });
   app = launched.app;
   window = launched.window;
-  await window
-    .getByTestId("collaboration-mode-select")
-    .waitFor({ timeout: 15000 });
+  await window.getByTestId("composer-mode").waitFor({ timeout: 15000 });
   await window.waitForFunction(
     () =>
       document
-        .querySelector('[data-testid="collaboration-mode-select"]')
+        .querySelector('[data-testid="composer-mode"]')
         ?.getAttribute("data-value") === "plan"
   );
   assert(
@@ -189,9 +189,7 @@ try {
     "实施最新审阅方案"
   );
   assert(
-    (await window
-      .getByTestId("collaboration-mode-select")
-      .getAttribute("data-value")) === "default",
+    (await window.getByTestId("composer-mode").count()) === 0,
     "实施后切回默认模式"
   );
   await closeApp(app);

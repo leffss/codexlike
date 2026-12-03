@@ -51,6 +51,7 @@ export interface UseComposerMenuOptions {
   /** 提交许可：仅约束无参命令直发（MessageComposer 传 !disabled、StartComposer 传 !busy） */
   canSubmit: boolean;
   readOnly?: boolean;
+  canSelectGoalMode?: () => boolean;
   /** @引用 菜单候选（工作区文件） */
   workspaceFiles: readonly string[];
   /** 技能候选（$ 菜单） */
@@ -69,6 +70,8 @@ export interface ComposerMenuController {
   commitText: (next: string, caretIndex: number) => void;
   computerUseAvailable: boolean;
   insertShortcut: (shortcut: ComposerDraftShortcut) => void;
+  goalDraft: boolean;
+  clearGoalDraft: () => void;
   expandComputerUseCommand: (text: string) => boolean;
   /** 输入变更（textarea onChange）：写回 + 清 Esc 签名 + 按新文本/光标重算 */
   handleTyping: (text: string, caretIndex: number) => void;
@@ -94,6 +97,7 @@ export function useComposerMenu(
     onSend,
     canSubmit,
     readOnly,
+    canSelectGoalMode,
     workspaceFiles,
     skills,
     onOpenSkills,
@@ -106,6 +110,7 @@ export function useComposerMenu(
   /** Esc 关闭菜单的签名（value + 光标）：draft 未变化前不再自动弹出 */
   const dismissedRef = useRef<string | null>(null);
   const skillMenuOpenRef = useRef(false);
+  const goalPrefix = goalCommand.exec(value)?.[0];
 
   const syncMenu = useCallback(
     (text: string, caretIndex: number) => {
@@ -148,21 +153,34 @@ export function useComposerMenu(
 
   function insertShortcut(shortcut: ComposerDraftShortcut) {
     if (readOnly || (shortcut === "desktop" && !computerUseAvailable)) return;
-    const goal = goalCommand.exec(value);
-    const draft = value.slice(goal?.[0].length ?? 0);
+    const draft = value.slice(goalPrefix?.length ?? 0);
     if (shortcut === "goal") {
-      const next = shortcutPrefixes.goal + draft;
-      commitText(next, next.length);
+      selectGoalMode(draft);
       return;
     }
     const currentPlugin = pluginPrefixes.find((prefix) =>
       draft.startsWith(prefix)
     );
-    const goalPrefix = goal ? shortcutPrefixes.goal : "";
     const next =
-      goalPrefix +
+      (goalPrefix ? shortcutPrefixes.goal : "") +
       shortcutPrefixes[shortcut] +
       draft.slice(currentPlugin?.length ?? 0);
+    commitText(next, next.length);
+  }
+
+  function selectGoalMode(draft: string) {
+    if (readOnly) return;
+    if (canSelectGoalMode?.() === false) {
+      setMenu(null);
+      return;
+    }
+    const next = shortcutPrefixes.goal + draft;
+    commitText(next, next.length);
+  }
+
+  function clearGoalDraft() {
+    if (goalPrefix === undefined) return;
+    const next = value.slice(goalPrefix.length);
     commitText(next, next.length);
   }
 
@@ -204,6 +222,10 @@ export function useComposerMenu(
       commitText(applied.text, applied.caretIndex);
     } else {
       const command = item as ComposerCommandItem;
+      if (command.name === "goal") {
+        selectGoalMode("");
+        return;
+      }
       if (command.name === COMPUTER_USE_SHORTCUT.name) {
         const args = value.trimStart().replace(/^\/\S*\s*/, "");
         expandComputerUseCommand(`/${command.name} ${args}`);
@@ -270,6 +292,8 @@ export function useComposerMenu(
     commitText,
     computerUseAvailable,
     insertShortcut,
+    goalDraft: goalPrefix !== undefined,
+    clearGoalDraft,
     expandComputerUseCommand,
     handleTyping,
     selectItem,

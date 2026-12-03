@@ -302,7 +302,7 @@ async function main() {
       "[e2e] 目标完成后输入队列恢复：两条排队消息逐条自动发出，任务回到空闲"
     );
 
-    // ---- 5) Stop 在目标进行中 = 暂停 ----
+    // ---- 5) 关闭进行中的目标模式 = 暂停 ----
     await composer.fill(`/goal ${SECOND_GOAL_TEXT}`);
     await composer.press("Enter");
     await window
@@ -313,7 +313,21 @@ async function main() {
       (await row.getAttribute("data-goal-status")) === "active",
       "第二个目标设定后应「进行中」"
     );
-    await window.getByTestId("composer-stop").click();
+    await composer.fill("/plan");
+    await composer.press("Enter");
+    await window
+      .getByText("请先暂停活跃目标，再进入计划模式（输入已保留）", {
+        exact: true,
+      })
+      .waitFor();
+    await composer.fill("");
+    const mode = window.getByTestId("composer-mode");
+    assert(
+      (await mode.getAttribute("data-value")) === "goal",
+      "进行中只显示目标模式"
+    );
+    await mode.click();
+    await mode.waitFor({ state: "hidden" });
     await window
       .getByText("（已中断，以上为部分回复）", { exact: true })
       .first()
@@ -346,9 +360,7 @@ async function main() {
       (await row.getAttribute("data-goal-status")) === "paused",
       "暂停后目标应保持「已暂停」"
     );
-    console.log(
-      "[e2e] Stop = 暂停：目标转「已暂停」且不丢失，不判定、不自行续跑"
-    );
+    console.log("[e2e] 关闭模式：目标转「已暂停」且不丢失，不判定、不自行续跑");
 
     // ---- 6) 暂停后回到普通对话：普通消息不触发完成判定 ----
     await sendAndAwait(window, "暂停后的普通消息", "暂停后的普通回复");

@@ -29,6 +29,11 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     argumentHint: null,
   },
   {
+    name: "goal",
+    description: "为当前任务设定目标，进入目标模式",
+    argumentHint: "目标描述",
+  },
+  {
     name: "new",
     description: "在当前工作区新建任务",
     argumentHint: null,
@@ -57,10 +62,5 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     name: "status",
     description: "查看上下文用量与任务状态",
     argumentHint: null,
-  },
-  {
-    name: "goal",
-    description: "为当前任务设定目标，进入目标模式",
-    argumentHint: "目标描述",
   },
 ];

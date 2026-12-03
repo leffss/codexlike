@@ -309,6 +309,18 @@ export function WorkspacePage(props: {
   const preferences =
     currentId === null ? null : workspaceState.preferences(currentId);
   const collaborationMode = preferences?.collaborationMode ?? "default";
+  function canSelectGoalMode() {
+    if ((draft?.collaborationMode ?? collaborationMode) === "plan") {
+      pushCommandFeedback("info", "请先关闭计划模式，再进入目标模式");
+      return false;
+    }
+    if (goal?.status === "active") {
+      pushCommandFeedback("info", "当前任务已处于目标模式");
+      return false;
+    }
+    return true;
+  }
+
   function setCollaborationMode(mode: CollaborationMode) {
     if (mode === "plan" && goal?.status === "active") {
       pushCommandFeedback("info", "请先暂停活跃目标，再进入计划模式");
@@ -1832,6 +1844,12 @@ export function WorkspacePage(props: {
         // 列表刷新与视图短暂脱节时不能放行依赖任务的命令。
         { hasTask: current !== null, hasDraft: draft !== null }
       );
+      if (
+        (action.type === "set-goal" ||
+          action.type === "start-task-with-goal") &&
+        !canSelectGoalMode()
+      )
+        return;
       void runCommand(action);
       // 只有真正执行的命令才由这里清空输入：被拦命令、用法提示与新建任务页
       // /goal 保留输入（后者由宿主在建任务时消费草稿文本，见 clearsCommandInput）。
@@ -2262,6 +2280,7 @@ export function WorkspacePage(props: {
                   }
                   onSelectWorkspace={() => void selectDraftWorkspace()}
                   onSelectApprovalMode={(mode) => void selectApprovalMode(mode)}
+                  canSelectGoalMode={canSelectGoalMode}
                   onSend={handleSubmit}
                   onOpenSettings={props.onOpenSettings}
                 />
@@ -2532,6 +2551,10 @@ export function WorkspacePage(props: {
                       }
                       collaborationMode={collaborationMode}
                       onSelectCollaborationMode={setCollaborationMode}
+                      canSelectGoalMode={canSelectGoalMode}
+                      goalActive={goal?.status === "active"}
+                      goalBusy={goalBusy}
+                      onPauseGoal={() => void pauseGoal()}
                       thinkingEffort={
                         currentId === null ? null : thinkingEffort
                       }
