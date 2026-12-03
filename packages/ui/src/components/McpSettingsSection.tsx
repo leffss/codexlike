@@ -484,6 +484,7 @@ export function McpTimeoutSettingsBody(props: {
           min={5}
           max={300}
           step={1}
+          id="setting-mcp-call-timeout"
           data-testid="mcp-call-timeout-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.callTimeout}
@@ -502,6 +503,7 @@ export function McpTimeoutSettingsBody(props: {
           min={5}
           max={120}
           step={1}
+          id="setting-mcp-connect-timeout"
           data-testid="mcp-connect-timeout-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.connectTimeout}

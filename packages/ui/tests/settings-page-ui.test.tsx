@@ -104,6 +104,25 @@ function section(name: string) {
   return within(element);
 }
 
+const categoryOfSection = {
+  启动与托盘: "应用偏好",
+  执行: "执行环境",
+  终端执行: "执行环境",
+  子代理: "模型与代理",
+  搜索源: "工具与集成",
+  "MCP servers": "工具与集成",
+} as const;
+
+function openSection(name: keyof typeof categoryOfSection) {
+  const navigation = screen.getByRole("navigation", { name: "设置分类" });
+  fireEvent.click(
+    within(navigation).getByRole("button", {
+      name: categoryOfSection[name],
+    })
+  );
+  return section(name);
+}
+
 async function editProfile() {
   const api = setup();
   render(<SettingsPage />);
@@ -127,7 +146,7 @@ async function expectNoSaveUntilLoaded<T>(
   expectedValue: string
 ) {
   render(<SettingsPage />);
-  const region = section(name);
+  const region = openSection(name);
   expect(await region.findByText(/读取失败/)).toBeTruthy();
   expect(region.queryByTestId(saveId)).toBeNull();
   expect(set).not.toHaveBeenCalled();
@@ -162,7 +181,7 @@ describe("SettingsPage 初始读取失败与重试", () => {
     const api = setup();
     api.traySettings.get.mockRejectedValueOnce(new Error("托盘读取失败"));
     render(<SettingsPage />);
-    const region = section("启动与托盘");
+    const region = openSection("启动与托盘");
     expect(await region.findByText(/托盘读取失败/)).toBeTruthy();
     expect(
       (region.getByTestId("tray-launch-at-login") as HTMLInputElement).disabled
@@ -211,7 +230,7 @@ describe("SettingsPage 初始读取失败与重试", () => {
     const api = setup();
     api.mcp.overview.mockRejectedValueOnce(new Error("MCP 列表读取失败"));
     render(<SettingsPage />);
-    const region = section("MCP servers");
+    const region = openSection("MCP servers");
     expect(await region.findByText(/MCP 列表读取失败/)).toBeTruthy();
     expect(
       (region.getByTestId("mcp-add-server") as HTMLButtonElement).disabled
@@ -305,6 +324,36 @@ describe("SettingsPage 初始读取失败与重试", () => {
       "340"
     );
     expect(api.agentSettings.set).toHaveBeenCalledWith(agentSettings);
+  });
+});
+
+describe("设置分类与搜索", () => {
+  it("跨分类搜索定位并聚焦实际控件，切换分类保留未保存的值", async () => {
+    setup();
+    render(<SettingsPage />);
+    expect(screen.getByRole("heading", { name: "模型与代理" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "终端执行" })).toBeNull();
+
+    const timeout = await screen.findByTestId("mcp-connect-timeout-input");
+    const search = screen.getByRole("searchbox", { name: "搜索设置" });
+    fireEvent.change(search, { target: { value: " 超时 " } });
+    const results = screen.getByRole("list", { name: "匹配的设置" });
+    expect(within(results).getAllByRole("button")).toHaveLength(4);
+    fireEvent.click(
+      within(results).getByRole("button", { name: /MCP 连接超时/ })
+    );
+
+    expect(document.activeElement).toBe(timeout);
+    fireEvent.change(timeout, { target: { value: "39" } });
+    expect(screen.getByRole("heading", { name: "工具与集成" })).toBeTruthy();
+    openSection("执行");
+    openSection("MCP servers");
+    expect((timeout as HTMLInputElement).value).toBe("39");
+
+    fireEvent.change(search, { target: { value: "没有这项设置" } });
+    expect(screen.getByRole("status").textContent).toBe("没有匹配的设置");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.getByRole("heading", { name: "工具与集成" })).toBeTruthy();
   });
 });
 

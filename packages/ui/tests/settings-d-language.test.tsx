@@ -3,7 +3,7 @@
 // 小钮 6px 圆角、主钮黑主张、checkbox accent 化——期望值来自 notes.md 定案，
 // 断言组件公开渲染面（className），不触内部实现。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type {
   ProviderProfile,
   ProviderProfileInput,
@@ -163,6 +163,7 @@ describe("D 语言：SettingsPage 七分区", () => {
       expect(button.className).toContain("rounded-md");
     }
     // 次级按钮（搜索源清除）：无描边、hover 语义反馈
+    fireEvent.click(screen.getByRole("button", { name: "工具与集成" }));
     const clear = screen.getByRole("button", { name: "清除" });
     expect(clear.className).not.toContain("border-line");
     expect(clear.className).toContain("hover:bg-danger-bg");

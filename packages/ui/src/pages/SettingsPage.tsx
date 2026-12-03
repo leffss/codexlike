@@ -25,12 +25,29 @@ import {
 } from "../lib/execution-settings-form";
 import { validateTerminalTimeouts } from "../lib/terminal-settings";
 import { useTheme } from "../lib/theme";
+import { SettingsLayout } from "./SettingsLayout";
 
 /** 编辑中态：'new' 新建；其余为正在编辑的 Profile id */
 type Editing = "new" | string | null;
 
-/** 设置页：Provider Profile 的增删改查 + 搜索源配置（其余设置项随后续工单扩展） */
 export function SettingsPage() {
+  return (
+    <SettingsLayout
+      sections={{
+        appearance: <ThemeSettingsSection />,
+        startup: <TraySettingsSection />,
+        models: <ModelSettingsSection />,
+        subagents: <SubagentSettingsSection />,
+        execution: <ExecutionSettingsSection />,
+        terminal: <TerminalSettingsSection />,
+        search: <SearchSettingsSection />,
+        mcp: <McpSettingsSection />,
+      }}
+    />
+  );
+}
+
+function ModelSettingsSection() {
   const [profiles, setProfiles] = useState<ProviderProfile[] | null>(null);
   const [editing, setEditing] = useState<Editing>(null);
   const [loadError, setLoadError] = useState("");
@@ -54,151 +71,138 @@ export function SettingsPage() {
       : null;
 
   return (
-    <div className="flex h-full flex-col gap-6 overflow-y-auto p-6">
-      <section className="flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-medium text-fg">模型</h2>
-            <p className="text-xs text-fg-muted">
-              OpenAI 兼容端点（baseURL + API Key + 模型）；API Key
-              经系统加密存储，磁盘上无明文
-            </p>
-          </div>
-          {editing === null && (
-            <button
-              type="button"
-              className="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-50"
-              data-testid="profile-create"
-              disabled={profiles === null}
-              onClick={() => setEditing("new")}
-            >
-              + 新建模型
-            </button>
-          )}
+    <section className="flex flex-col gap-3">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-base font-medium text-fg">模型</h2>
+          <p className="text-xs text-fg-muted">
+            OpenAI 兼容端点（baseURL + API Key + 模型）；API Key
+            经系统加密存储，磁盘上无明文
+          </p>
         </div>
-
-        {loadError !== "" && (
-          <div
-            role="alert"
-            className="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger-fg"
+        {editing === null && (
+          <button
+            type="button"
+            className="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-50"
+            data-testid="profile-create"
+            disabled={profiles === null}
+            onClick={() => setEditing("new")}
           >
-            <p>加载失败：{loadError}</p>
-            <button
-              type="button"
-              data-testid="profile-settings-retry"
-              onClick={() => void refresh()}
-              className="mt-2 rounded-md px-3 py-1 text-sm text-fg-muted hover:bg-hover hover:text-fg"
-            >
-              重试
-            </button>
-          </div>
+            + 新建模型
+          </button>
         )}
-        {profiles === null && loadError === "" && (
-          <p role="status" className="text-sm text-fg-muted">
-            正在加载…
-          </p>
-        )}
+      </div>
 
-        <ul className="flex flex-col gap-2">
-          {(profiles ?? []).map((profile) => (
-            <li
-              key={profile.id}
-              className={
-                editing === profile.id
-                  ? "flex items-center justify-between"
-                  : "flex items-center justify-between rounded-lg bg-surface-muted px-4 py-3"
-              }
-            >
-              {editing === profile.id && editingProfile !== null ? (
-                <div className="flex-1">
-                  <ProviderProfileForm
-                    initial={{
-                      name: editingProfile.name,
-                      baseURL: editingProfile.baseURL,
-                      apiKey: editingProfile.apiKey,
-                      models: editingProfile.models,
-                      contextWindowTokens: editingProfile.contextWindowTokens,
-                    }}
-                    submitLabel="保存修改"
-                    onCancel={() => setEditing(null)}
-                    onSubmit={async (input) => {
-                      await window.codexlike.providerProfiles.update(
-                        profile.id,
-                        input
-                      );
-                      setEditing(null);
-                      await refresh();
-                    }}
-                  />
+      {loadError !== "" && (
+        <div
+          role="alert"
+          className="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger-fg"
+        >
+          <p>加载失败：{loadError}</p>
+          <button
+            type="button"
+            data-testid="profile-settings-retry"
+            onClick={() => void refresh()}
+            className="mt-2 rounded-md px-3 py-1 text-sm text-fg-muted hover:bg-hover hover:text-fg"
+          >
+            重试
+          </button>
+        </div>
+      )}
+      {profiles === null && loadError === "" && (
+        <p role="status" className="text-sm text-fg-muted">
+          正在加载…
+        </p>
+      )}
+
+      <ul className="flex flex-col gap-2">
+        {(profiles ?? []).map((profile) => (
+          <li
+            key={profile.id}
+            className={
+              editing === profile.id
+                ? "flex items-center justify-between"
+                : "flex items-center justify-between rounded-lg bg-surface-muted px-4 py-3"
+            }
+          >
+            {editing === profile.id && editingProfile !== null ? (
+              <div className="flex-1">
+                <ProviderProfileForm
+                  initial={{
+                    name: editingProfile.name,
+                    baseURL: editingProfile.baseURL,
+                    apiKey: editingProfile.apiKey,
+                    models: editingProfile.models,
+                    contextWindowTokens: editingProfile.contextWindowTokens,
+                  }}
+                  submitLabel="保存修改"
+                  onCancel={() => setEditing(null)}
+                  onSubmit={async (input) => {
+                    await window.codexlike.providerProfiles.update(
+                      profile.id,
+                      input
+                    );
+                    setEditing(null);
+                    await refresh();
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium text-fg">
+                    {profile.name}
+                  </p>
+                  <p className="truncate text-xs text-fg-muted">
+                    {profile.baseURL} · {profile.models.join("、")}
+                  </p>
                 </div>
-              ) : (
-                <>
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-fg">
-                      {profile.name}
-                    </p>
-                    <p className="truncate text-xs text-fg-muted">
-                      {profile.baseURL} · {profile.models.join("、")}
-                    </p>
-                  </div>
-                  <div className="flex shrink-0 gap-1">
-                    <button
-                      type="button"
-                      className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg"
-                      onClick={() => setEditing(profile.id)}
-                    >
-                      编辑
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
-                      onClick={() => {
-                        if (window.confirm(`确定删除「${profile.name}」吗？`)) {
-                          void window.codexlike.providerProfiles
-                            .remove(profile.id)
-                            .then(refresh);
-                        }
-                      }}
-                    >
-                      删除
-                    </button>
-                  </div>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
+                <div className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg"
+                    onClick={() => setEditing(profile.id)}
+                  >
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
+                    onClick={() => {
+                      if (window.confirm(`确定删除「${profile.name}」吗？`)) {
+                        void window.codexlike.providerProfiles
+                          .remove(profile.id)
+                          .then(refresh);
+                      }
+                    }}
+                  >
+                    删除
+                  </button>
+                </div>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
 
-        {editing === "new" && (
-          <ProviderProfileForm
-            submitLabel="创建"
-            onCancel={() => setEditing(null)}
-            onSubmit={async (input) => {
-              await window.codexlike.providerProfiles.create(input);
-              setEditing(null);
-              await refresh();
-            }}
-          />
-        )}
+      {editing === "new" && (
+        <ProviderProfileForm
+          submitLabel="创建"
+          onCancel={() => setEditing(null)}
+          onSubmit={async (input) => {
+            await window.codexlike.providerProfiles.create(input);
+            setEditing(null);
+            await refresh();
+          }}
+        />
+      )}
 
-        {profiles !== null && profiles.length === 0 && editing === null && (
-          <p className="rounded-lg bg-surface-muted px-4 py-6 text-center text-sm text-fg-muted">
-            尚未配置模型，点击「新建模型」配置第一个模型接入
-          </p>
-        )}
-      </section>
-
-      <ThemeSettingsSection />
-
-      <TraySettingsSection />
-
-      <SearchSettingsSection />
-      <SubagentSettingsSection />
-      <ExecutionSettingsSection />
-      <TerminalSettingsSection />
-
-      <McpSettingsSection />
-    </div>
+      {profiles !== null && profiles.length === 0 && editing === null && (
+        <p className="rounded-lg bg-surface-muted px-4 py-6 text-center text-sm text-fg-muted">
+          尚未配置模型，点击「新建模型」配置第一个模型接入
+        </p>
+      )}
+    </section>
   );
 }
 
@@ -308,6 +312,7 @@ function TraySettingsSection() {
         <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
           <input
             type="checkbox"
+            id="setting-tray-launch-at-login"
             data-testid="tray-launch-at-login"
             className="accent-accent"
             checked={launchAtLogin === true}
@@ -389,6 +394,7 @@ export function ExecutionSettingsBody(props: {
           min={10}
           max={1000}
           step={1}
+          id="setting-execution-tool-rounds"
           data-testid="execution-tool-rounds-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.maxToolRounds}
@@ -407,6 +413,7 @@ export function ExecutionSettingsBody(props: {
           min={10}
           max={1000}
           step={1}
+          id="setting-execution-subagent-tool-rounds"
           data-testid="execution-subagent-tool-rounds-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.maxSubagentToolRounds}
@@ -425,6 +432,7 @@ export function ExecutionSettingsBody(props: {
           min={1}
           max={10}
           step={1}
+          id="setting-execution-compact-keep"
           data-testid="execution-compact-keep-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.compactKeepRounds}
@@ -443,6 +451,7 @@ export function ExecutionSettingsBody(props: {
           min={50}
           max={95}
           step={1}
+          id="setting-execution-context-warning"
           data-testid="execution-context-warning-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.contextWarningThresholdPercent}
@@ -461,6 +470,7 @@ export function ExecutionSettingsBody(props: {
           min={1}
           max={8}
           step={1}
+          id="setting-execution-task-concurrency"
           data-testid="execution-task-concurrency-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.taskConcurrencyLimit}
@@ -479,6 +489,7 @@ export function ExecutionSettingsBody(props: {
           min={0}
           max={10}
           step={1}
+          id="setting-execution-model-retries"
           data-testid="execution-model-retries-input"
           className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
           value={props.modelMaxRetries}
@@ -770,6 +781,7 @@ function TerminalSettingsSection() {
           <label className="flex flex-col gap-1 text-sm text-fg-muted">
             Shell
             <select
+              id="setting-terminal-shell"
               data-testid="terminal-shell-select"
               className="w-48 rounded-md bg-surface px-2.5 py-1.5 text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               value={shell}
@@ -788,6 +800,7 @@ function TerminalSettingsSection() {
               min={5}
               max={600}
               step={1}
+              id="setting-terminal-command-timeout"
               data-testid="terminal-command-timeout-input"
               className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               value={commandTimeout}
@@ -802,6 +815,7 @@ function TerminalSettingsSection() {
               min={10}
               max={1800}
               step={1}
+              id="setting-terminal-max-command-timeout"
               data-testid="terminal-max-command-timeout-input"
               className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               value={maxCommandTimeout}
@@ -961,6 +975,7 @@ function SubagentSettingsSection() {
           <label className="flex flex-col gap-1 text-sm text-fg-muted">
             子代理模型
             <select
+              id="setting-subagent-profile"
               data-testid="subagent-profile-select"
               className="w-80 rounded-md bg-surface px-2.5 py-1.5 text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               value={modelValue}
@@ -992,6 +1007,7 @@ function SubagentSettingsSection() {
               min={1}
               max={8}
               step={1}
+              id="setting-subagent-concurrency"
               data-testid="subagent-concurrency-input"
               className="w-32 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               value={maxConcurrent}
@@ -1119,6 +1135,7 @@ function SearchSettingsSection() {
           <div className="flex gap-2">
             <input
               type="password"
+              id="setting-search-api-key"
               data-testid="search-api-key-input"
               className="min-w-0 flex-1 rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               placeholder="Tavily API key（tvly-…）"

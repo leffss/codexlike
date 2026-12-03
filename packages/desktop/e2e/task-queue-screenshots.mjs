@@ -88,6 +88,7 @@ async function main() {
       .getByRole("button", { name: /保存|创建/ })
       .click();
     await window.getByText("Mock").first().waitFor();
+    await window.getByTestId("settings-category-execution").click();
     await window
       .getByTestId("execution-task-concurrency-input")
       .scrollIntoViewIfNeeded();

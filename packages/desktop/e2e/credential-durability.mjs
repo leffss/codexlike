@@ -237,6 +237,7 @@ async function unreadableCredentials() {
     const first = await launchApp({ homeDir });
     app = first.app;
     await first.window.getByTestId("settings-open").click();
+    await first.window.getByTestId("settings-category-integrations").click();
     await first.window.getByTestId("search-settings-retry").waitFor();
     await first.window.getByTestId("mcp-settings-retry").waitFor();
     assert(

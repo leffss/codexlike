@@ -119,6 +119,12 @@ async function main() {
     console.log("[e2e] Provider Profile 已创建（真实 safeStorage 加密落盘）");
 
     // 1b) 搜索源配置：填 Tavily key 保存 → 状态变「已配置」（key 加密落盘）
+    const settings = window.getByTestId("settings-page");
+    await settings.getByRole("searchbox", { name: "搜索设置" }).fill("Tavily");
+    await settings
+      .getByRole("list", { name: "匹配的设置" })
+      .getByRole("button", { name: /搜索源/ })
+      .click();
     await window.getByTestId("search-api-key-input").fill("tvly-e2e-key");
     await window.getByTestId("search-api-key-save").click();
     await window.getByText("已配置").first().waitFor();

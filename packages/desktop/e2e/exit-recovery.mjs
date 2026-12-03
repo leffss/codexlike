@@ -140,6 +140,7 @@ async function main() {
     // 满员入队排队（waiting-user 占坑不释放），子代理模型请求永不发出。经
     // 设置页调到 5 保持场景「多任务同时活跃过退出」的验证意图；设置随
     // homeDir 持久化，重启后的进程沿用，无额外自动开跑（退出时无排队条目）。
+    await window.getByTestId("settings-category-execution").click();
     await window.getByTestId("execution-task-concurrency-input").fill("5");
     await window.getByTestId("execution-settings-save").click();
     await window.getByTestId("settings-back").click();

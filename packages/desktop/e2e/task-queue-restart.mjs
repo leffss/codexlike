@@ -120,6 +120,7 @@ async function main() {
       .click();
     await window.getByText("Mock").first().waitFor();
     // 任务并发上限设为 2（票面全链前置）：保存后主进程缓存即时生效
+    await window.getByTestId("settings-category-execution").click();
     await window.getByTestId("execution-task-concurrency-input").fill("2");
     await window.getByTestId("execution-settings-save").click();
     await window.getByTestId("settings-back").click();

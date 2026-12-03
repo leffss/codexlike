@@ -60,6 +60,7 @@ async function setupSettings(window, port, logPath) {
   await window.getByText("Mock").first().waitFor();
 
   // MCP servers 区：添加 fake server（node + fixture）
+  await window.getByTestId("settings-category-integrations").click();
   await window.getByTestId("mcp-add-server").click();
   await window.getByTestId("mcp-form-name").fill("fake");
   await window.getByTestId("mcp-form-command").fill(process.execPath);
@@ -226,6 +227,7 @@ async function main() {
     window = second.window;
     await window.getByTestId("task-item").first().waitFor({ timeout: 15_000 });
     await window.getByTestId("settings-open").click();
+    await window.getByTestId("settings-category-integrations").click();
     await window
       .getByTestId("mcp-status-fake")
       .getByText("已连接")
