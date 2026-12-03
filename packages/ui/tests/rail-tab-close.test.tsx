@@ -1,69 +1,86 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { RailPanel } from "../src/components/RailPanel";
+import { TitlebarRailToggle } from "../src/components/TitlebarTaskContext";
+import { useInspectionRail } from "../src/lib/inspection-rail";
 
-const baseProps = {
-  open: true,
-  onClose() {},
-  taskId: null,
-  taskTitle: null,
-  selectedProfileId: "profile",
-  changesRevision: 0,
-  resources: null,
-  resourcesLoading: false,
-  resourcesError: null,
-  onRefreshResources() {},
-  onChangesCount() {},
-  subagents: [],
-  subagentFocus: null,
-  terminalFocus: null,
-  restoredTerminals: [],
-};
+function Workbench() {
+  const rail = useInspectionRail();
+  return (
+    <>
+      <TitlebarRailToggle
+        panels={{
+          open: rail.open,
+          hasTabs: rail.tabs.length > 0,
+          disabled: false,
+          changesCount: null,
+          onToggle: rail.toggle,
+          onSelectTab: rail.selectTab,
+        }}
+      />
+      <RailPanel
+        open={rail.open}
+        activeTab={rail.active}
+        openTabs={rail.tabs}
+        onSelectTab={rail.selectTab}
+        onCloseTab={rail.closeTab}
+        taskId={null}
+        taskTitle={null}
+        selectedProfileId="profile"
+        git={{
+          status: null,
+          files: [],
+          loading: false,
+          error: null,
+          refresh() {},
+          version: 0,
+        }}
+        selectedPath={null}
+        onSelectFile={() => {}}
+        subagents={[]}
+        subagentFocus={null}
+        terminalFocus={null}
+        restoredTerminals={[]}
+      />
+    </>
+  );
+}
 
 afterEach(cleanup);
 
-describe("右栏 tab 关闭", () => {
-  it("关闭当前 tab 后切到下一个，菜单可重新打开已关闭的 tab", () => {
-    render(<RailPanel {...baseProps} />);
-    fireEvent.click(screen.getByTestId("rail-tab-close-changes"));
+describe("右栏按需打开", () => {
+  it("首次点击标题栏显示面板选择，选中才打开对应标签", () => {
+    render(<Workbench />);
+    fireEvent.click(screen.getByTestId("resources-toggle"));
+    expect(screen.queryByTestId("rail-panel")).toBeNull();
+    expect(screen.queryByText("规范与技能")).toBeNull();
+    fireEvent.click(screen.getByTestId("titlebar-rail-picker-terminals"));
+    expect(screen.getByTestId("terminals-panel")).toBeTruthy();
+    expect(screen.queryByTestId("rail-tab-subagents")).toBeNull();
     expect(screen.queryByTestId("rail-tab-changes")).toBeNull();
-    expect(
-      screen.getByTestId("rail-tab-resources").getAttribute("aria-selected")
-    ).toBe("true");
+  });
+
+  it("收起恢复标签与选中项，关闭最后一个标签后回到面板选择", () => {
+    render(<Workbench />);
+    const toggle = screen.getByTestId("resources-toggle");
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByTestId("titlebar-rail-picker-changes"));
     fireEvent.click(screen.getByTestId("rail-tab-menu"));
-    fireEvent.click(screen.getByTestId("rail-tab-menu-item-changes"));
-    expect(
-      screen.getByTestId("rail-tab-changes").getAttribute("aria-selected")
-    ).toBe("true");
-  });
-
-  it("关闭未选中的 tab 不切换面板；关闭最后一个 tab 收起右栏", () => {
-    const onClose = vi.fn();
-    render(<RailPanel {...baseProps} onClose={onClose} />);
-    fireEvent.click(screen.getByTestId("rail-tab-close-terminals"));
-    expect(screen.getByTestId("changes-panel")).toBeTruthy();
-    for (const key of ["resources", "subagents", "changes"]) {
-      fireEvent.click(screen.getByTestId(`rail-tab-close-${key}`));
-    }
-    expect(onClose).toHaveBeenCalledOnce();
-  });
-
-  it("整栏收起再展开时恢复 tab，定位信号能重新打开已关闭的子代理 tab", () => {
-    const view = render(<RailPanel {...baseProps} />);
+    fireEvent.click(screen.getByTestId("rail-tab-menu-item-subagents"));
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("rail-panel")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("subagents-panel")).toBeTruthy();
+    expect(screen.getByTestId("rail-tab-changes")).toBeTruthy();
     fireEvent.click(screen.getByTestId("rail-tab-close-subagents"));
-    view.rerender(
-      <RailPanel {...baseProps} subagentFocus={{ id: "sa-1", seq: 1 }} />
-    );
-    expect(
-      screen.getByTestId("rail-tab-subagents").getAttribute("aria-selected")
-    ).toBe("true");
-    fireEvent.click(screen.getByTestId("rail-tab-close-resources"));
-    view.rerender(
-      <RailPanel {...baseProps} open={false} subagentFocus={null} />
-    );
-    view.rerender(<RailPanel {...baseProps} subagentFocus={null} />);
-    expect(screen.getByTestId("rail-tab-resources")).toBeTruthy();
+    expect(screen.getByTestId("changes-panel")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("rail-tab-close-changes"));
+    expect(screen.queryByTestId("rail-panel")).toBeNull();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("titlebar-rail-picker")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("titlebar-rail-picker-subagents"));
+    expect(screen.queryByTestId("rail-tab-changes")).toBeNull();
   });
 });

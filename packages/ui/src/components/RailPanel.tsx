@@ -1,7 +1,6 @@
 import {
   lazy,
   Suspense,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -11,65 +10,30 @@ import {
 } from "react";
 
 import type {
-  GitChangeKind,
   GitFileChange,
   GitFileDiff,
-  GitStatus,
-  TaskResourcesView,
   TerminalSessionRecord,
 } from "@codexlike/agent-core";
 
+import {
+  CHANGE_KIND_CLASSES,
+  CHANGE_KIND_LABELS,
+} from "../lib/git-change-kind";
 import { languageForPath } from "../lib/diff-language";
 import { useTerminalSessions } from "../lib/use-terminal-sessions";
 import { GitActions } from "./GitActions";
-import {
-  SnapshotSummary,
-  SnapshotSwitcher,
-  type SnapshotKey,
-} from "./ResourceSnapshotSummary";
+import { RAIL_TAB_ITEMS, type RailTab } from "../lib/inspection-rail";
+import type { useGitStatus } from "../lib/use-git-status";
 import { SubagentRailPanelBody, type SubagentFocus } from "./SubagentRailPanel";
 import { TerminalRailPanelBody, type TerminalFocus } from "./TerminalRailPanel";
 import type { SubagentSegment } from "../lib/task-view";
 
 const MonacoDiff = lazy(() => import("./MonacoDiff"));
 
-/**
- * 检视右栏（ADR 0018，prototype/panels-redesign 变体 A 折叠）：
- * 「改动」「规范与技能」两面板的常驻分栏容器，取代原 overlay 抽屉——
- * 打开时把消息流推窄（并列而非覆盖），中缝可拖拽调宽。
- *
- * 结构（自上而下）：
- * - tab 行：三个去描边按钮，激活 = 暖灰底 + 字重 600（D 语言），
- *   单屏互斥切换；
- * - 改动 tab：当前分支行（行尾「刷新」）→ 变更文件清单 → 选中文件
- *   diff（Monaco 懒加载）→ 提交动作组（GitActions）；
- * - 规范与技能 tab：三档快照 chips（本轮/上轮/下轮预览）+ 密排摘要；
- * - 子代理 tab（ADR 0020 正文收纳右栏；tab 体拆页导航 ADR 0032）：
- *   分组列表页 ↔ 详情页两页互斥（标记行点击直跳详情页，消息流只留
- *   单行标记，正文全部收纳于详情页）。
- *
- * 开合由标题栏「右栏开关」驱动（props.open，默认关闭）；关闭时本组件
- * 不渲染任何节点，但组件保持挂载——git 状态 hook 照常轮换，标题栏
- * 角标（未提交变更数，经 onChangesCount 上报）在关闭期间仍随
- * changesRevision 递增刷新。收起再展开恢复宽度与选中文件。
- */
-
 /** 拖拽分栏约束（px）：右栏最小宽、正文最小宽、默认宽（25rem） */
 const RAIL_MIN_WIDTH = 320;
 const STREAM_MIN_WIDTH = 480;
 const RAIL_DEFAULT_WIDTH = 400;
-
-/**
- * 右栏四个面板（tab）的清单：tab 行与「被遮挡 tab」下拉菜单共用同一份，
- * 保证菜单里的顺序/称谓与 tab 行一致。
- */
-const RAIL_TAB_ITEMS = [
-  { key: "changes", label: "改动" },
-  { key: "resources", label: "规范与技能" },
-  { key: "subagents", label: "子代理" },
-  { key: "terminals", label: "终端" },
-] as const;
-type RailTab = (typeof RAIL_TAB_ITEMS)[number]["key"];
 
 /**
  * 宽度夹取（拖拽与方向键共用）：右栏最小宽 RAIL_MIN_WIDTH、上限 max
@@ -79,44 +43,18 @@ export function clampRailWidth(width: number, max: number): number {
   return Math.min(max, Math.max(RAIL_MIN_WIDTH, width));
 }
 
-const CHANGE_KIND_LABELS: Record<GitChangeKind, string> = {
-  added: "新增",
-  modified: "修改",
-  deleted: "删除",
-  renamed: "重命名",
-};
-
-/** D 语言：状态徽章去描边，语义靠淡底 + 前景色（增绿/改蓝/删红/重命名紫） */
-const CHANGE_KIND_CLASSES: Record<GitChangeKind, string> = {
-  added: "bg-ok-bg text-ok-fg",
-  modified: "bg-info-bg text-info-fg",
-  deleted: "bg-danger-bg text-danger-fg",
-  renamed: "bg-worktree-bg text-worktree-fg",
-};
-
-const EMPTY_SNAPSHOT_TEXT: Record<SnapshotKey, string> = {
-  active: "当前没有运行中的资源快照",
-  last: "尚无最近一轮摘要",
-  preview: "暂无预览",
-};
-
 export function RailPanel(props: {
-  /** 右栏展开态（状态在 WorkspacePage，标题栏开关驱动）；关闭时不渲染节点 */
   open: boolean;
-  /** 关闭最后一个 tab 时收起右栏 */
-  onClose: () => void;
-  /** 当前任务 ID；null（草稿/未选任务）改动 tab 显示提示、不拉 git 状态 */
+  activeTab: RailTab | null;
+  openTabs: readonly RailTab[];
+  onSelectTab: (tab: RailTab) => void;
+  onCloseTab: (tab: RailTab) => void;
   taskId: string | null;
   taskTitle: string | null;
   selectedProfileId: string;
-  /** 递增信号：一轮回答结束、右栏关闭等时机触发 git 状态重读 */
-  changesRevision: number;
-  resources: TaskResourcesView | null;
-  resourcesLoading: boolean;
-  resourcesError: string | null;
-  onRefreshResources: () => void;
-  /** 未提交变更数上报（非 git / 无任务为 null）：标题栏开关角标消费 */
-  onChangesCount: (count: number | null) => void;
+  git: ReturnType<typeof useGitStatus>;
+  selectedPath: string | null;
+  onSelectFile: (path: string) => void;
   /** 子代理段（ADR 0020）：子代理 tab 的数据来源（消息段中过滤） */
   subagents: SubagentSegment[];
   /** 定位信号（消息流标记行点击）：切到子代理 tab 并选中对应子代理 */
@@ -145,13 +83,10 @@ export function RailPanel(props: {
 }) {
   const taskId = props.taskId;
   const hasTask = taskId !== null;
-  const [tab, setTab] = useState<RailTab>("changes");
-  const [closedTabs, setClosedTabs] = useState<ReadonlySet<RailTab>>(
-    () => new Set()
-  );
-  const [selected, setSelected] = useState<GitFileChange | null>(null);
-  const [snapshot, setSnapshot] = useState<SnapshotKey>("preview");
-  /** 「被遮挡 tab」下拉：窄右栏下 tab 行横向滚动，靠这个菜单直达任意 tab */
+  const tab = props.activeTab;
+  const selectTab = props.onSelectTab;
+  const closeTab = props.onCloseTab;
+  /** 从菜单打开新标签，或切到横向滚动区中的已有标签。 */
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
   const tabMenuRef = useRef<HTMLDivElement | null>(null);
   const tablistRef = useRef<HTMLDivElement | null>(null);
@@ -181,45 +116,13 @@ export function RailPanel(props: {
   useEffect(() => {
     if (!props.open) setTabMenuOpen(false);
   }, [props.open]);
-  const previousOpen = useRef(props.open);
-  useEffect(() => {
-    if (props.open && !previousOpen.current) {
-      setClosedTabs(new Set());
-    }
-    previousOpen.current = props.open;
-  }, [props.open]);
-  function selectTab(next: RailTab) {
-    setClosedTabs((closed) => {
-      if (!closed.has(next)) return closed;
-      const updated = new Set(closed);
-      updated.delete(next);
-      return updated;
-    });
-    setTab(next);
-  }
-  function closeTab(closing: RailTab) {
-    const remaining = RAIL_TAB_ITEMS.map((item) => item.key).filter(
-      (key) => key !== closing && !closedTabs.has(key)
-    );
-    setClosedTabs((closed) => new Set([...closed, closing]));
-    if (remaining.length === 0) {
-      props.onClose();
-    } else if (tab === closing) {
-      const index = RAIL_TAB_ITEMS.findIndex((item) => item.key === closing);
-      const next =
-        remaining.find(
-          (key) => RAIL_TAB_ITEMS.findIndex((item) => item.key === key) > index
-        ) ?? remaining.at(-1);
-      if (next !== undefined) setTab(next);
-    }
-  }
   // 切 tab 后把当前激活 tab 滚进可视区（含从下拉切到被遮挡的 tab）：
   // 保证「当前 focus 的 tab」始终可见，不被横向滚动区裁掉。
   useEffect(() => {
     tablistRef.current
       ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [tab]);
+  }, [tab, props.open]);
 
   // 终端会话列表（ADR 0033 票 04）：list-for 初始 + terminal-* 事件增量
   // 归并，切任务时重建（hook 内 generation 守卫）；票 08 起并入恢复快照
@@ -228,10 +131,7 @@ export function RailPanel(props: {
   // 会话存在性自然回退（会话随任务重建，切任务即回列表页语义）。
   const terminalSessions = useTerminalSessions(taskId, props.restoredTerminals);
 
-  const { status, loading, error, refresh, version } = useGitStatus(
-    taskId,
-    props.changesRevision
-  );
+  const { status, files, loading, error, refresh, version } = props.git;
 
   // ===== 拖拽分栏：宽度内存态（会话内保持；不持久化） =====
   const layoutRef = useRef<HTMLDivElement | null>(null);
@@ -292,34 +192,6 @@ export function RailPanel(props: {
   }
 
   // 任务切换后清掉选中文件，避免展示上一个任务的 diff
-  useEffect(() => {
-    setSelected(null);
-  }, [taskId]);
-
-  // 成功刷新后沿当前文件清单对账：消失即取消选择，重命名元数据使用新版本。
-  useEffect(() => {
-    if (status === null) return;
-    setSelected((current) =>
-      current === null
-        ? null
-        : (status.files.find((file) => file.path === current.path) ?? null)
-    );
-  }, [status]);
-
-  // 消息流标记行点击定位（ADR 0020）：切到子代理 tab（开右栏由
-  // WorkspacePage 侧完成；选中与滚动到项在 SubagentRailPanelBody 内）
-  const subagentFocus = props.subagentFocus;
-  useEffect(() => {
-    if (subagentFocus !== null) selectTab("subagents");
-  }, [subagentFocus]);
-
-  // 消息流终端标记行点击定位（ADR 0033 票 06）：切到终端 tab（开右栏由
-  // WorkspacePage 侧完成；直跳详情页与幂等守卫在 TerminalRailPanelBody 内）
-  const terminalFocus = props.terminalFocus;
-  useEffect(() => {
-    if (terminalFocus !== null) selectTab("terminals");
-  }, [terminalFocus]);
-
   // tab 徽章：运行中/排队中的子代理数（已完成不计数，title 说明语义）
   const runningSubagents = props.subagents.filter(
     (item) => item.state === "running" || item.state === "queued"
@@ -339,26 +211,15 @@ export function RailPanel(props: {
     setRailWidth((width) => clampRailWidth(width, rowMaxWidth()));
   }, [props.open]);
 
-  // 未提交变更数上报（右栏关闭时 hooks 照常运行，标题栏角标恒可更新）
-  const onChangesCount = props.onChangesCount;
-  const changesCount = status?.isGitRepo === true ? status.files.length : null;
-  useEffect(() => {
-    onChangesCount(changesCount);
-  }, [changesCount, onChangesCount]);
-
-  const files = status?.isGitRepo === true ? status.files : [];
   const selectedFile =
-    files.find((file) => file.path === selected?.path) ?? null;
-  const snapshotSummary =
-    props.resources !== null ? props.resources[snapshot] : null;
+    files.find((file) => file.path === props.selectedPath) ?? null;
 
-  // 关闭态：不渲染任何节点（组件保持挂载，状态与角标上报继续）
-  if (!props.open) return null;
+  if (!props.open || tab === null) return null;
 
   // tab 按钮组（两种行结构共用：默认自动换行；带行尾插槽时单行滚动）
   const tabButtons = (
     <>
-      {!closedTabs.has("changes") && (
+      {props.openTabs.includes("changes") && (
         <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
           <button
             type="button"
@@ -398,35 +259,7 @@ export function RailPanel(props: {
           </button>
         </div>
       )}
-      {!closedTabs.has("resources") && (
-        <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "resources"}
-            data-testid="rail-tab-resources"
-            onClick={() => selectTab("resources")}
-            className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
-              tab === "resources"
-                ? "bg-surface-muted font-semibold text-fg"
-                : "text-fg-muted hover:bg-hover hover:text-fg"
-            }`}
-          >
-            规范与技能
-          </button>
-          <button
-            type="button"
-            data-testid="rail-tab-close-resources"
-            aria-label="关闭规范与技能"
-            title="关闭规范与技能"
-            onClick={() => closeTab("resources")}
-            className="rounded p-1 text-fg-subtle hover:text-fg"
-          >
-            ×
-          </button>
-        </div>
-      )}
-      {!closedTabs.has("subagents") && (
+      {props.openTabs.includes("subagents") && (
         <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
           <button
             type="button"
@@ -463,7 +296,7 @@ export function RailPanel(props: {
           </button>
         </div>
       )}
-      {!closedTabs.has("terminals") && (
+      {props.openTabs.includes("terminals") && (
         <div className="window-no-drag flex shrink-0 items-center rounded-md hover:bg-hover">
           <button
             type="button"
@@ -595,9 +428,6 @@ export function RailPanel(props: {
                     }`}
                   >
                     <span className="flex-1">{item.label}</span>
-                    {closedTabs.has(item.key) && (
-                      <span className="text-fg-subtle">已关闭</span>
-                    )}
                     {tab === item.key && (
                       <span aria-hidden="true" className="text-accent">
                         ✓
@@ -675,9 +505,9 @@ export function RailPanel(props: {
                     <button
                       type="button"
                       data-testid="changes-file-item"
-                      onClick={() => setSelected(file)}
+                      onClick={() => props.onSelectFile(file.path)}
                       className={`flex w-full items-center gap-2 px-3 py-1.5 text-left ${
-                        selected?.path === file.path
+                        props.selectedPath === file.path
                           ? "bg-hover"
                           : "hover:bg-hover"
                       }`}
@@ -689,7 +519,7 @@ export function RailPanel(props: {
                       </span>
                       <span
                         className={`min-w-0 flex-1 truncate font-mono text-xs ${
-                          selected?.path === file.path
+                          props.selectedPath === file.path
                             ? "text-fg"
                             : "text-fg-muted"
                         }`}
@@ -764,138 +594,10 @@ export function RailPanel(props: {
               focus={props.terminalFocus}
             />
           </div>
-        ) : (
-          <div
-            data-testid="resources-panel"
-            role="tabpanel"
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <SnapshotSwitcher value={snapshot} onChange={setSnapshot} />
-              <button
-                type="button"
-                onClick={props.onRefreshResources}
-                disabled={props.resourcesLoading}
-                className="shrink-0 text-xs text-fg disabled:opacity-50"
-              >
-                刷新
-              </button>
-            </div>
-            {props.resourcesError !== null && (
-              <p role="alert" className="text-xs text-danger-fg">
-                {props.resourcesError}
-              </p>
-            )}
-            {props.resourcesLoading && (
-              <p role="status" className="text-xs text-fg-muted">
-                正在刷新资源…
-              </p>
-            )}
-            {props.resources === null ? (
-              props.resourcesError === null &&
-              !props.resourcesLoading && (
-                <p className="text-xs text-fg-muted">暂无资源信息</p>
-              )
-            ) : snapshotSummary === null ? (
-              <p className="text-xs text-fg-subtle">
-                {EMPTY_SNAPSHOT_TEXT[snapshot]}
-              </p>
-            ) : (
-              <SnapshotSummary summary={snapshotSummary} />
-            )}
-          </div>
-        )}
+        ) : null}
       </aside>
     </div>
   );
-}
-
-/** git 状态读取 hook（无任务恒 null；revision 递增触发重读） */
-function useGitStatus(
-  taskId: string | null,
-  revision: number
-): {
-  status: GitStatus | null;
-  loading: boolean;
-  error: string | null;
-  refresh: () => void;
-  version: number;
-} {
-  const [result, setResult] = useState<{
-    taskId: string | null;
-    status: GitStatus | null;
-    loading: boolean;
-    error: string | null;
-    version: number;
-  }>({
-    taskId,
-    status: null,
-    loading: taskId !== null,
-    error: null,
-    version: 0,
-  });
-  const request = useRef(0);
-  const currentTask = useRef<string | null | undefined>(taskId);
-
-  useEffect(() => {
-    currentTask.current = taskId;
-    return () => {
-      currentTask.current = undefined;
-      request.current += 1;
-    };
-  }, [taskId]);
-
-  const refresh = useCallback(() => {
-    // 旧任务迟到的提交回调也不能重启一轮过期刷新。
-    if (currentTask.current !== taskId) return;
-    const generation = ++request.current;
-    setResult((previous) => ({
-      taskId,
-      status: previous.taskId === taskId ? previous.status : null,
-      loading: taskId !== null,
-      error: null,
-      version: previous.version,
-    }));
-    if (taskId === null) return;
-    window.codexlike.git
-      .status(taskId)
-      .then((status) => {
-        if (request.current !== generation) return;
-        setResult((previous) => ({
-          taskId,
-          status,
-          loading: false,
-          error: null,
-          version: previous.version + 1,
-        }));
-      })
-      .catch((err: unknown) => {
-        if (request.current !== generation) return;
-        setResult((previous) => ({
-          ...previous,
-          taskId,
-          status: null,
-          loading: false,
-          error: err instanceof Error ? err.message : String(err),
-        }));
-      });
-  }, [taskId]);
-
-  useEffect(() => {
-    refresh();
-    return () => {
-      request.current += 1;
-    };
-  }, [refresh, revision]);
-
-  const current = result.taskId === taskId;
-  return {
-    status: current ? result.status : null,
-    loading: current ? result.loading : taskId !== null,
-    error: current ? result.error : null,
-    version: result.version,
-    refresh,
-  };
 }
 
 /** 单文件 diff 视图（路径行 + Monaco DiffEditor 懒加载） */

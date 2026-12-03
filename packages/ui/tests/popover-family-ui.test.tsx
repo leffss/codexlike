@@ -276,6 +276,8 @@ describe("标题栏两个漏网弹层（票 02 转办）：同走弹层统一语
         open: false,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
       opener: {

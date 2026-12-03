@@ -54,6 +54,8 @@ import {
 import { contextWarningMessage } from "../lib/context-warning";
 
 import { RailPanel } from "../components/RailPanel";
+import { useInspectionRail } from "../lib/inspection-rail";
+import { useGitStatus } from "../lib/use-git-status";
 import type { SubagentFocus } from "../components/SubagentRailPanel";
 import type { TerminalFocus } from "../components/TerminalRailPanel";
 import { FullAccessConfirmDialog } from "../components/FullAccessConfirmDialog";
@@ -65,7 +67,7 @@ import { MessageStream } from "../components/MessageStream";
 import { TaskQueuedNotice } from "../components/TaskQueuedNotice";
 import { ProcessPillsBar } from "../components/ProcessPillsBar";
 import {
-  TitlebarResourceToggle,
+  TitlebarRailToggle,
   WorkspaceOpenerButton,
   type TitlebarContext,
   type TitlebarTask,
@@ -337,18 +339,16 @@ export function WorkspacePage(props: {
       workspaceState.setPreferences(currentId, { thinkingEffort });
   }
   const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
-  /**
-   * 右栏 overlay 抽屉（票03）：两面板收进同一浮层，状态为「当前 tab 或关」。
-   * 入口：标题栏「规范与技能」图标开关（resources tab）与消息区右上角的
-   * 改动摘要胶囊（changes tab），各自经 aria-expanded 与抽屉状态同步。
-   */
-  // 检视右栏（ADR 0018）：默认关闭（与桌面双卡前的开合语义一致）；开合由
-  // 消息卡首行「右栏开关」驱动，未提交变更数由右栏上报（角标消费）。
-  const [railOpen, setRailOpen] = useState(false);
-  const [changesCount, setChangesCount] = useState<number | null>(null);
+  const {
+    open: railOpen,
+    tabs: openRailTabs,
+    active: activeRailTab,
+    selectTab: selectRailTab,
+    closeTab: closeRailTab,
+    toggle: toggleRail,
+    reset: resetRail,
+  } = useInspectionRail();
   const [resources, setResources] = useState<TaskResourcesView | null>(null);
-  const [resourcesLoading, setResourcesLoading] = useState(false);
-  const [resourcesError, setResourcesError] = useState<string | null>(null);
   const resourceRequestRef = useRef(0);
   const taskRequestRef = useRef(0);
   /** 切换到「完全访问」的风险确认弹窗打开中（ADR 0004） */
@@ -436,21 +436,27 @@ export function WorkspacePage(props: {
   const [subagentFocus, setSubagentFocus] = useState<SubagentFocus | null>(
     null
   );
-  const openSubagentFromStream = useCallback((subagentId: string) => {
-    setRailOpen(true);
-    setSubagentFocus({ id: subagentId, seq: ++subagentFocusSeqRef.current });
-  }, []);
+  const openSubagentFromStream = useCallback(
+    (subagentId: string) => {
+      selectRailTab("subagents");
+      setSubagentFocus({ id: subagentId, seq: ++subagentFocusSeqRef.current });
+    },
+    [selectRailTab]
+  );
   // 终端标记行点击定位信号（ADR 0033 票 06，先例 SubagentFocus：seq 单调
-  // 递增——同 sessionId 重复点击也重新定位；RailPanel 切 tab、详情页选中
+  // 递增——同 sessionId 重复点击也重新定位；跳转终端标签、详情页选中
   // 与幂等守卫在 TerminalRailPanelBody 内）
   const terminalFocusSeqRef = useRef(0);
   const [terminalFocus, setTerminalFocus] = useState<TerminalFocus | null>(
     null
   );
-  const openTerminalFromStream = useCallback((sessionId: string) => {
-    setRailOpen(true);
-    setTerminalFocus({ sessionId, seq: ++terminalFocusSeqRef.current });
-  }, []);
+  const openTerminalFromStream = useCallback(
+    (sessionId: string) => {
+      selectRailTab("terminals");
+      setTerminalFocus({ sessionId, seq: ++terminalFocusSeqRef.current });
+    },
+    [selectRailTab]
+  );
   // 终端会话恢复快照（ADR 0033 票 08）：当前任务 view 并行字段的已退出
   // 记录（含快照文本），右栏终端 tab 初始拉取的恢复数据源——重启后内存
   // 注册表为空，rail「已退出」组由此恢复（任务打开时随 view 一次刷新）
@@ -520,21 +526,12 @@ export function WorkspacePage(props: {
     const request = ++resourceRequestRef.current;
     const isCurrent = () =>
       currentIdRef.current === taskId && resourceRequestRef.current === request;
-    setResourcesLoading(true);
-    setResourcesError(null);
     try {
       const view = await window.codexlike.tasks.resources(taskId);
       if (!isCurrent()) return;
       setResources(view);
-      if (view === null) setResourcesError("任务资源不可用");
-    } catch (error) {
-      if (!isCurrent()) return;
-      setResources(null);
-      setResourcesError(
-        `读取规范与技能失败：${error instanceof Error ? error.message : String(error)}`
-      );
-    } finally {
-      if (isCurrent()) setResourcesLoading(false);
+    } catch {
+      if (isCurrent()) setResources(null);
     }
   }, []);
 
@@ -543,7 +540,7 @@ export function WorkspacePage(props: {
     if (id !== null) void refreshResources(id);
   }, [refreshResources]);
 
-  /** draft 态预览的主动刷新旋钮（面板刷新按钮 / 抽屉打开即刷新共用）。 */
+  /** draft 态技能菜单的主动刷新信号。 */
   const [draftPreviewNonce, setDraftPreviewNonce] = useState(0);
   /** draft 与任务两态统一的资源刷新入口：按当前视图路由到对应管线。 */
   const refreshResourcesForView = useCallback(() => {
@@ -553,7 +550,7 @@ export function WorkspacePage(props: {
 
   /**
    * draft 态（首条消息前无任务记录）按工作区路径预览规范与技能：
-   * 输入框技能菜单与「规范与技能」面板共用同一 resources 状态，首条消息
+   * 供输入框技能菜单使用，首条消息
    * 发出后由 tasks.start → openTask 切换到任务快照管线。worktree 模式的
    * 草稿用源工作区路径预览（worktree 在首条消息后才创建，内容一致）。
    * request 代数防旧结果串线（与 refreshResources 同款守卫）。
@@ -576,41 +573,21 @@ export function WorkspacePage(props: {
     const request = ++resourceRequestRef.current;
     const isCurrent = () =>
       currentIdRef.current === null && resourceRequestRef.current === request;
-    setResourcesLoading(true);
-    setResourcesError(null);
     window.codexlike.tasks
       .draftResources(draftWorkspacePath)
       .then((view) => {
-        if (!isCurrent()) return;
-        setResources(view);
-        if (view === null) setResourcesError("任务资源不可用");
+        if (isCurrent()) setResources(view);
       })
-      .catch((error) => {
-        if (!isCurrent()) return;
-        setResources(null);
-        setResourcesError(
-          `读取规范与技能失败：${error instanceof Error ? error.message : String(error)}`
-        );
-      })
-      .finally(() => {
-        if (isCurrent()) setResourcesLoading(false);
+      .catch(() => {
+        if (isCurrent()) setResources(null);
       });
   }, [currentId, draftWorkspacePath, draftPreviewNonce]);
 
-  /**
-   * 右栏状态动作（ADR 0018）：标题栏「右栏开关」唯一开合入口；打开瞬间
-   * 刷新资源（与原「开面板即刷新」语义一致；改动 tab 挂载时自刷新 git
-   * 状态）。关闭瞬间递增 changesRevision（角标在右栏关闭期间仍需刷新）。
-   */
-  const toggleRail = useCallback(() => {
-    setRailOpen((open) => !open);
-  }, []);
   const prevRailOpenRef = useRef(false);
   useEffect(() => {
-    if (!prevRailOpenRef.current && railOpen) refreshResourcesForView();
     if (prevRailOpenRef.current && !railOpen) setChangesRevision((v) => v + 1);
     prevRailOpenRef.current = railOpen;
-  }, [railOpen, refreshResourcesForView]);
+  }, [railOpen]);
 
   /**
    * git 状态刷新信号：一轮回答结束（streaming 真转假）与右栏关闭时递增，
@@ -624,6 +601,28 @@ export function WorkspacePage(props: {
       setChangesRevision((v) => v + 1);
     prevStreamingRef.current = streaming;
   }, [streaming]);
+
+  const git = useGitStatus(currentId, changesRevision);
+  const changedFiles = git.files;
+  const [selectedChangePath, setSelectedChangePath] = useState<string | null>(
+    null
+  );
+  const clearRailSelection = useCallback(() => {
+    setSelectedChangePath(null);
+    setSubagentFocus(null);
+    setTerminalFocus(null);
+  }, []);
+  const openChangeFile = (path: string) => {
+    setSelectedChangePath(path);
+    selectRailTab("changes");
+  };
+  useEffect(() => {
+    if (git.status === null) return;
+    const paths = git.status.files;
+    setSelectedChangePath((path) =>
+      paths.some((file) => file.path === path) ? path : null
+    );
+  }, [git.status]);
 
   /** 本地命令反馈（GLOSSARY）：不落库、不进模型上下文，右下角 toast 一次性
    *  展示（ADR 0030）——同 id 顶替（右下角只保留最新一条），info 类约 6 秒
@@ -685,6 +684,9 @@ export function WorkspacePage(props: {
       workspaceState.activeDraftProjectId = undefined;
       // 打开任务会结束当前编辑实例，包括重新选择同一任务。
       restoreQueueEditDraft();
+      if (currentIdRef.current !== id) {
+        clearRailSelection();
+      }
       setCurrentId(id);
       workspaceState.activeTaskId = id;
       currentIdRef.current = id;
@@ -786,6 +788,7 @@ export function WorkspacePage(props: {
       }
     },
     [
+      clearRailSelection,
       refreshContextWarning,
       refreshResources,
       refreshTasks,
@@ -1018,7 +1021,8 @@ export function WorkspacePage(props: {
     resourceRequestRef.current += 1;
     loadingRef.current = null;
     // 任务态右栏（可能停在「改动」tab）随任务上下文失效，进入草稿即关闭
-    setRailOpen(false);
+    resetRail();
+    clearRailSelection();
     setMessages([]);
     setQueuedStart(null);
     // 新建草稿没有任务，也就没有目标
@@ -1463,6 +1467,8 @@ export function WorkspacePage(props: {
       currentIdRef.current = null;
       workspaceState.activeTaskId = null;
       workspaceState.activeDraftProjectId = undefined;
+      resetRail();
+      clearRailSelection();
       setCurrentId(null);
       setDraftProjectId(undefined);
       loadingRef.current = null;
@@ -1949,7 +1955,7 @@ export function WorkspacePage(props: {
         : null,
     [current, projects]
   );
-  // draft 已选工作区时同样可开右栏，预览走 draft 管线
+  // 已选工作区的草稿也可以打开检视右栏
   const hasDraftWorkspace = draft !== null && draftWorkspacePath !== null;
   // 工作区打开器（GLOSSARY）：任务工作区优先，draft 已选目录次之，其余禁用
   const openerWorkspacePath = titlebarTask
@@ -1964,7 +1970,9 @@ export function WorkspacePage(props: {
         open: railOpen,
         disabled: !hasCurrentTask && !hasDraftWorkspace,
         onToggle: toggleRail,
-        changesCount,
+        changesCount: changedFiles.length,
+        hasTabs: activeRailTab !== null,
+        onSelectTab: selectRailTab,
       },
       opener: {
         workspacePath: openerWorkspacePath,
@@ -1987,7 +1995,9 @@ export function WorkspacePage(props: {
       hasDraftWorkspace,
       openerWorkspacePath,
       toggleRail,
-      changesCount,
+      changedFiles.length,
+      activeRailTab,
+      selectRailTab,
       toastState,
     ]
   );
@@ -2259,7 +2269,7 @@ export function WorkspacePage(props: {
                         （2026-11-26 用户对调设置与主题后的顺序） */}
                   {props.chrome.themeToggle}
                   {props.chrome.settingsButton}
-                  <TitlebarResourceToggle panels={titlebarContext.panels} />
+                  <TitlebarRailToggle panels={titlebarContext.panels} />
                   {railOpen ? null : props.chrome.windowControls}
                 </div>
               </div>
@@ -2340,12 +2350,12 @@ export function WorkspacePage(props: {
                   {/* 任务过程胶囊条（GLOSSARY「工作计划」，ADR 0034，原型变体
                   B 转正，快照见 prototype/tri-list-cards 分支）：位于消息
                   正文与消息队列/输入框（或交互面板）之间——取代主任务位的
-                  长条形折叠卡（ADR 0019；子代理详情页折叠卡保留）。一行三
-                  胶囊（计划/子代理/终端）按内容宽度居中，点开向上弹出浮动
+                  长条形折叠卡（ADR 0019；子代理详情页折叠卡保留）。一行
+                  胶囊（计划/子代理/终端/改动）按内容宽度居中，点开向上弹出浮动
                   对话框（锚定被点胶囊），行点击直跳右栏详情（ADR 0032 语义）。
                   宽度对齐正文列：左右 padding 对齐消息流滚动容器的 px-4（右
                   缘再补滚动槽宽），contentWidthClass 的居中基准与消息列、
-                  输入区完全一致（同下方自动批准卡先例）。三类皆空渲染 null
+                  输入区完全一致（同下方自动批准卡先例）。全部为空时渲染 null
                   不占布局行。 */}
                   <div className="shrink-0 pb-1 pl-4" style={contentPadding}>
                     <div className={contentWidthClass}>
@@ -2357,6 +2367,8 @@ export function WorkspacePage(props: {
                           taskId={currentId}
                           messages={displayMessages}
                           restoredTerminals={restoredTerminals}
+                          changedFiles={changedFiles}
+                          onOpenChange={openChangeFile}
                           onOpenSubagent={openSubagentFromStream}
                           onOpenTerminal={openTerminalFromStream}
                         />
@@ -2568,16 +2580,16 @@ export function WorkspacePage(props: {
             </div>
             <RailPanel
               open={railOpen}
-              onClose={() => setRailOpen(false)}
+              activeTab={activeRailTab}
+              openTabs={openRailTabs}
+              onSelectTab={selectRailTab}
+              onCloseTab={closeRailTab}
               taskId={currentId}
               taskTitle={current?.title ?? null}
               selectedProfileId={selectedProfileId}
-              changesRevision={changesRevision}
-              resources={resources}
-              resourcesLoading={resourcesLoading}
-              resourcesError={resourcesError}
-              onRefreshResources={refreshResourcesForView}
-              onChangesCount={setChangesCount}
+              git={git}
+              selectedPath={selectedChangePath}
+              onSelectFile={setSelectedChangePath}
               subagents={subagentSegments}
               subagentFocus={subagentFocus}
               terminalFocus={terminalFocus}

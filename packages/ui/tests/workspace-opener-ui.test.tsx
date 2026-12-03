@@ -57,6 +57,8 @@ function context(
       open: false,
       disabled: false,
       onToggle: () => {},
+      hasTabs: true,
+      onSelectTab() {},
       changesCount: null,
     },
     opener: {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { TaskSearch } from "../src/components/TaskSearch";
 import {
-  TitlebarResourceToggle,
+  TitlebarRailToggle,
   TitlebarTaskContext,
   WorkspaceBadgePopover,
   type TitlebarContext,
@@ -30,6 +30,8 @@ function context(overrides: Partial<TitlebarContext> = {}): TitlebarContext {
       open: false,
       disabled: false,
       onToggle: () => {},
+      hasTabs: true,
+      onSelectTab() {},
       changesCount: null,
     },
     // 工作区打开器：静态断言只关渲染，注入空实现（交互见 workspace-opener-ui）
@@ -129,11 +131,13 @@ it("任务搜索图标入口：放大镜承载语义，文案进无障碍名，�
 
 it("「右栏开关」保留定位器并同步 aria 状态，无任务且草稿无工作区时禁用", () => {
   const open = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: true,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
     })
@@ -142,11 +146,13 @@ it("「右栏开关」保留定位器并同步 aria 状态，无任务且草稿�
     /data-testid="resources-toggle"[^>]*aria-expanded="true"/
   );
   const closed = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: false,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
     })
@@ -155,11 +161,13 @@ it("「右栏开关」保留定位器并同步 aria 状态，无任务且草稿�
     /data-testid="resources-toggle"[^>]*aria-expanded="false"/
   );
   const disabled = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: false,
         disabled: true,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
     })
@@ -169,11 +177,13 @@ it("「右栏开关」保留定位器并同步 aria 状态，无任务且草稿�
 
 it("「右栏开关」：展开态高亮（暖灰底+字重），panel 图标承载语义", () => {
   const open = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: true,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
     })
@@ -188,11 +198,13 @@ it("「右栏开关」：展开态高亮（暖灰底+字重），panel 图标承
   expect(button).toMatch(/<svg[^>]*aria-hidden="true"/);
   expect(button).not.toContain(">右栏开关<");
   const closed = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: false,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: null,
       },
     })
@@ -203,11 +215,13 @@ it("「右栏开关」：展开态高亮（暖灰底+字重），panel 图标承
 
 it("未提交变更角标：>0 显示精确数并入无障碍名，0/null 不渲染（ADR 0018）", () => {
   const withCount = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: false,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: 7,
       },
     })
@@ -218,11 +232,13 @@ it("未提交变更角标：>0 显示精确数并入无障碍名，0/null 不渲
   expect(withCount).toContain('aria-label="右栏开关，7 个文件改动"');
   // 99+ 截断：角标紧凑提醒位折叠，精确数在右栏「改动」tab
   const capped = renderToStaticMarkup(
-    createElement(TitlebarResourceToggle, {
+    createElement(TitlebarRailToggle, {
       panels: {
         open: false,
         disabled: false,
         onToggle: () => {},
+        hasTabs: true,
+        onSelectTab() {},
         changesCount: 120,
       },
     })
@@ -233,11 +249,13 @@ it("未提交变更角标：>0 显示精确数并入无障碍名，0/null 不渲
   // 0 与 null 都不渲染角标
   for (const changesCount of [0, null]) {
     const empty = renderToStaticMarkup(
-      createElement(TitlebarResourceToggle, {
+      createElement(TitlebarRailToggle, {
         panels: {
           open: false,
           disabled: false,
           onToggle: () => {},
+          hasTabs: true,
+          onSelectTab() {},
           changesCount,
         },
       })
@@ -268,11 +286,13 @@ it("拖动区按控件归属划分（审查修复 1）：徽章与打开器免�
 it("右栏开关动作透传给宿主（先例：window-controls-ui 直接调用 props）", () => {
   // renderToStaticMarkup 不执行事件；动作透传经组件 props 直接调用验证。
   const onToggle = vi.fn();
-  const markup = createElement(TitlebarResourceToggle, {
+  const markup = createElement(TitlebarRailToggle, {
     panels: {
       open: false,
       disabled: false,
       onToggle,
+      hasTabs: true,
+      onSelectTab() {},
       changesCount: null,
     },
   });

@@ -465,7 +465,7 @@ async function main() {
     // 分档不因右栏开合而降档（容器宽不变）。右栏默认宽 400px。
     await resizeWindow(app, 1600, 900);
     const closed = await assertAligned(window, "message-list", "右栏关闭");
-    for (const tab of ["resources", "changes"]) {
+    for (const tab of ["subagents", "changes"]) {
       await openRailPanel(window, tab);
       const opened = await assertAligned(window, "message-list", `右栏 ${tab}`);
       // 推窄（非覆盖）：内容列显著窄于关闭态
@@ -499,7 +499,7 @@ async function main() {
     }
 
     await openRailPanel(window, "changes");
-    for (const tab of ["changes", "resources", "subagents", "terminals"]) {
+    for (const tab of ["changes", "subagents"]) {
       await window.getByTestId(`rail-tab-close-${tab}`).click();
       assert(
         (await window.getByTestId(`rail-tab-${tab}`).count()) === 0,
@@ -509,8 +509,8 @@ async function main() {
     await window.getByTestId("rail-panel").waitFor({ state: "hidden" });
     await openRailPanel(window, "terminals");
     assert(
-      (await window.getByTestId("rail-tab-changes").count()) === 1,
-      "右栏重新展开后恢复全部 tab"
+      (await window.getByTestId("rail-tab-changes").count()) === 0,
+      "重新打开终端时，已关闭的改动标签不复现"
     );
     await closeRailPanel(window);
 
@@ -519,17 +519,17 @@ async function main() {
     // 标题栏控件仍可见、不越出窗口。
     for (const width of [1280, 1060]) {
       await resizeWindow(app, width, 800);
-      await openRailPanel(window, "resources");
+      await openRailPanel(window, "subagents");
       // 切 tab：右栏自带描边按钮互斥切换
-      await window.getByTestId("rail-tab-changes").click();
+      await openRailPanel(window, "changes");
       await window.getByTestId("changes-panel").waitFor();
       assert(
         (await window.getByTestId("rail-panel").count()) === 1,
         "右栏单实例，切 tab 不产生第二个面板容器"
       );
       assert(
-        (await window.getByTestId("resources-panel").count()) === 0,
-        "切到改动 tab 后规范面板不再挂载"
+        (await window.getByTestId("subagents-panel").count()) === 0,
+        "切到改动 tab 后子代理面板不再挂载"
       );
       assert(
         (await window

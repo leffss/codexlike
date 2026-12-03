@@ -198,26 +198,33 @@ export async function projectMenuAction(
   await menu.getByTestId(action).click();
 }
 
-/**
- * 打开检视右栏（ADR 0018）并切到指定 tab：标题栏「右栏开关」唯一开合
- * 入口（幂等——已展开不再点），tab 切换走右栏自带描边按钮。
- */
 const RAIL_PANEL_TESTIDS = {
   changes: "changes-panel",
-  resources: "resources-panel",
   subagents: "subagents-panel",
   terminals: "terminals-panel",
 };
 
 export async function openRailPanel(window, tab = "changes") {
   const toggle = window.getByTestId("resources-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
+  if (!(await window.getByTestId("rail-panel").isVisible())) {
+    if (!(await window.getByTestId("titlebar-rail-picker").isVisible())) {
+      await toggle.click();
+    }
+    const choice = window.getByTestId(`titlebar-rail-picker-${tab}`);
+    if (await choice.isVisible()) {
+      await choice.click();
+      await window.getByTestId(RAIL_PANEL_TESTIDS[tab]).waitFor();
+      return;
+    }
   }
-  await window.getByTestId(`rail-tab-${tab}`).click();
-  await window
-    .getByTestId(RAIL_PANEL_TESTIDS[tab] ?? "changes-panel")
-    .waitFor();
+  const tabButton = window.getByTestId(`rail-tab-${tab}`);
+  if (await tabButton.count()) {
+    await tabButton.click();
+  } else {
+    await window.getByTestId("rail-tab-menu").click();
+    await window.getByTestId(`rail-tab-menu-item-${tab}`).click();
+  }
+  await window.getByTestId(RAIL_PANEL_TESTIDS[tab]).waitFor();
 }
 
 /**

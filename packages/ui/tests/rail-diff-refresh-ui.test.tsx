@@ -9,10 +9,27 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import type { GitStatus } from "@codexlike/agent-core";
 
-import { RailPanel } from "../src/components/RailPanel";
+import { RailPanel as Panel } from "../src/components/RailPanel";
+import { useGitStatus } from "../src/lib/use-git-status";
+
+type Props = Omit<
+  ComponentProps<typeof Panel>,
+  "git" | "selectedPath" | "onSelectFile"
+> & {
+  changesRevision: number;
+};
+
+function RailPanel({ changesRevision, ...props }: Props) {
+  const git = useGitStatus(props.taskId, changesRevision);
+  const [path, setPath] = useState<string | null>(null);
+  useEffect(() => setPath(null), [props.taskId]);
+  return (
+    <Panel {...props} git={git} selectedPath={path} onSelectFile={setPath} />
+  );
+}
 
 vi.mock("../src/components/MonacoDiff", () => ({
   default: (props: { original: string; modified: string }) => (
@@ -32,16 +49,14 @@ function props(
 ): ComponentProps<typeof RailPanel> {
   return {
     open: true,
-    onClose() {},
+    activeTab: "changes",
+    openTabs: ["changes"],
+    onSelectTab() {},
+    onCloseTab() {},
     taskId: "a",
     taskTitle: "检视",
     selectedProfileId: "profile",
     changesRevision: 0,
-    resources: null,
-    resourcesLoading: false,
-    resourcesError: null,
-    onRefreshResources() {},
-    onChangesCount() {},
     subagents: [],
     subagentFocus: null,
     // 终端标记行 focus（票 06）：本文件聚焦 diff 刷新，恒空

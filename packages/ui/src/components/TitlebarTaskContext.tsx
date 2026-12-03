@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import { RAIL_TAB_ITEMS, type RailTab } from "../lib/inspection-rail";
+
 import type {
   OpenerListResult,
   OpenerOpenInput,
@@ -33,6 +35,8 @@ export interface TitlebarPanels {
   /** 无当前任务且草稿无工作区时不可用（资源预览与改动都无内容） */
   disabled: boolean;
   onToggle: () => void;
+  hasTabs: boolean;
+  onSelectTab: (tab: RailTab) => void;
   /** 未提交变更文件数；null（非 git / 无任务）不显示角标 */
   changesCount: number | null;
 }
@@ -543,52 +547,113 @@ export function TitlebarTaskContext(props: { context: TitlebarContext }) {
  * 「右栏开关」图标按钮（标题栏右侧 nav，主题切换之前）：驱动检视右栏。
  * 有未提交变更时右上角红色角标（>99 显示 99+，精确数在右栏改动 tab）。
  */
-export function TitlebarResourceToggle(props: { panels: TitlebarPanels }) {
+export function TitlebarRailToggle(props: { panels: TitlebarPanels }) {
   const { panels } = props;
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const needsPicker = !panels.hasTabs && !panels.disabled;
+  const showPicker = needsPicker && pickerOpen;
+  useEffect(() => {
+    if (!showPicker) return;
+    function onPointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !pickerRef.current?.contains(event.target)
+      )
+        setPickerOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setPickerOpen(false);
+      triggerRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [showPicker]);
+
   const count = panels.changesCount ?? 0;
   const showBadge = count > 0;
   const badgeText = count > 99 ? "99+" : String(count);
   return (
-    <button
-      type="button"
-      data-testid="resources-toggle"
-      disabled={panels.disabled}
-      aria-expanded={panels.open}
-      aria-label={showBadge ? `右栏开关，${badgeText} 个文件改动` : "右栏开关"}
-      title={panels.open ? "收起右栏" : "展开右栏"}
-      onClick={panels.onToggle}
-      className={`relative shrink-0 rounded-md border px-2 py-1.5 disabled:opacity-50 ${
-        panels.open
-          ? /* 展开态持久高亮 = 暖灰底 + 字重（D 语言激活语汇，非彩色描边） */
-            "border-transparent bg-surface-muted font-semibold text-fg"
-          : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
-      }`}
-    >
-      {/* 面板图标：外框 + 右格实心（右栏语义） */}
-      <svg
-        width="14"
-        height="14"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
+    <div ref={pickerRef} className="window-no-drag relative shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        data-testid="resources-toggle"
+        disabled={panels.disabled}
+        aria-expanded={panels.open || showPicker}
+        aria-label={
+          showBadge ? `右栏开关，${badgeText} 个文件改动` : "右栏开关"
+        }
+        title={
+          panels.open ? "收起右栏" : needsPicker ? "选择右栏面板" : "展开右栏"
+        }
+        onClick={() => {
+          if (needsPicker) setPickerOpen((open) => !open);
+          else panels.onToggle();
+        }}
+        className={`relative shrink-0 rounded-md border px-2 py-1.5 disabled:opacity-50 ${
+          panels.open
+            ? /* 展开态持久高亮 = 暖灰底 + 字重（D 语言激活语汇，非彩色描边） */
+              "border-transparent bg-surface-muted font-semibold text-fg"
+            : "border-transparent text-fg-muted hover:bg-hover hover:text-fg"
+        }`}
       >
-        <rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" />
-        <path d="M9.8 2.5v11" />
-        <path d="M11.2 4.2h1.7v7.6h-1.7z" fill="currentColor" stroke="none" />
-      </svg>
-      {showBadge && (
-        <span
+        {/* 面板图标：外框 + 右格实心（右栏语义） */}
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
           aria-hidden="true"
-          data-testid="resources-toggle-badge"
-          className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-fg px-1 text-[10px] font-medium leading-none text-white"
         >
-          {badgeText}
-        </span>
+          <rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" />
+          <path d="M9.8 2.5v11" />
+          <path d="M11.2 4.2h1.7v7.6h-1.7z" fill="currentColor" stroke="none" />
+        </svg>
+        {showBadge && (
+          <span
+            aria-hidden="true"
+            data-testid="resources-toggle-badge"
+            className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-fg px-1 text-[10px] font-medium leading-none text-white"
+          >
+            {badgeText}
+          </span>
+        )}
+      </button>
+      {showPicker && (
+        <div
+          role="group"
+          aria-label="选择右栏面板"
+          data-testid="titlebar-rail-picker"
+          className="absolute right-0 top-full z-30 mt-1 w-32 rounded-[10px] border border-line bg-surface p-1 shadow-popover"
+        >
+          {RAIL_TAB_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              data-testid={`titlebar-rail-picker-${item.key}`}
+              className="block w-full rounded px-2 py-1.5 text-left text-xs text-fg-muted hover:bg-hover hover:text-fg"
+              onClick={() => {
+                setPickerOpen(false);
+                panels.onSelectTab(item.key);
+                triggerRef.current?.focus();
+              }}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       )}
-    </button>
+    </div>
   );
 }

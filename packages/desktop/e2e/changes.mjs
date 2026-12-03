@@ -20,6 +20,7 @@ import process from "node:process";
 import {
   assert,
   closeApp,
+  closeRailPanel,
   launchApp,
   openRailPanel,
   prepareDraft,
@@ -103,6 +104,25 @@ async function main() {
     await window.getByTestId("settings-back").click();
 
     await prepareDraft(window, { approvalMode: "assist" });
+    const railToggle = window.getByTestId("resources-toggle");
+    await railToggle.click();
+    const picker = window.getByTestId("titlebar-rail-picker");
+    await picker.waitFor();
+    assert(
+      (await picker.getByRole("button").count()) === 3,
+      "草稿期只提供三个右栏面板"
+    );
+    assert(
+      (await window.getByTestId("rail-panel").count()) === 0,
+      "选择面板前右栏保持收起"
+    );
+    await window.keyboard.press("Escape");
+    await picker.waitFor({ state: "hidden" });
+    assert(
+      (await window.getByTestId("process-pill-changes").count()) === 0,
+      "草稿期没有改动胶囊"
+    );
+
     await window.getByTestId("composer-input").fill("创建 e2e-change.txt");
     await window.getByTestId("composer-send").click();
     await window
@@ -112,8 +132,16 @@ async function main() {
     assert(existsSync(join(repo, "e2e-change.txt")), "write_file 未真实落盘");
     console.log("[e2e] 任务产生真实文件变更");
 
-    // 2) 打开右栏改动 tab → 列表出现「新增」标识的文件
-    await openRailPanel(window);
+    // 2) 改动胶囊展开文件清单，点文件后直接打开对应 diff。
+    await window.getByTestId("process-pill-changes").click();
+    assert(
+      (await window.getByTestId("rail-panel").count()) === 0,
+      "展开改动胶囊时右栏仍收起"
+    );
+    await window
+      .getByTestId("process-pill-change-file")
+      .filter({ hasText: "e2e-change.txt" })
+      .click();
     const panel = window.getByTestId("changes-panel");
     await panel.waitFor({ timeout: 10_000 });
     const fileItem = panel
@@ -130,8 +158,7 @@ async function main() {
     );
     console.log("[e2e] 改动面板：变更文件列表 + 类型标识 + 当前分支");
 
-    // 3) 点文件 → Monaco 双栏 diff（原侧空、新侧有内容）
-    await fileItem.click();
+    // 3) Monaco 双栏 diff（原侧空、新侧有内容）
     await panel.getByTestId("changes-diff-path").waitFor({ timeout: 10_000 });
     // monaco 为懒加载 chunk；DiffEditor 的原/新两个编辑器分别渲染出行内容区
     await panel
@@ -209,6 +236,22 @@ async function main() {
     console.log(
       "[e2e] 一键提交：模型生成 → 可编辑 → 提交 → 面板刷新，git 侧验证通过"
     );
+
+    await window
+      .getByTestId("process-pill-changes")
+      .waitFor({ state: "hidden" });
+
+    await closeRailPanel(window);
+    const externalPath = join(repo, "e2e-external.txt");
+    writeFileSync(externalPath, "外部编辑");
+    const changesPill = window.getByTestId("process-pill-changes");
+    await changesPill.waitFor({ timeout: 12_000 });
+    assert(
+      (await window.getByTestId("rail-panel").count()) === 0,
+      "外部编辑不打开右栏"
+    );
+    rmSync(externalPath);
+    await changesPill.waitFor({ state: "hidden", timeout: 12_000 });
 
     // 6) 非 git 工作区：降级提示、不报错
     await closeApp(app);

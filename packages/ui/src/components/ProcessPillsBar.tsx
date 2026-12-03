@@ -5,11 +5,11 @@ import { OriginalToolDetails } from "./OriginalToolDetails";
  * 任务过程胶囊条（GLOSSARY「工作计划」主任务呈现形态，ADR 0034，原型变体
  * B 转正，三变体快照见 prototype/tri-list-cards 分支）：位于消息正文与消息
  * 队列/输入区之间——取代主任务位的长条形折叠卡（ADR 0019；子代理详情页
- * 的折叠卡保留，不涉本组件）。一行三胶囊（计划/子代理/终端）按内容宽度、
+ * 的折叠卡保留，不涉本组件）。一行胶囊（计划/子代理/终端/改动）按内容宽度、
  * 整组在正文列内居中，占行最矮；点任一胶囊向上弹出浮动对话框（绝对定位
  * 锚定被点的胶囊水平居中，不推挤布局，浮层点外收起）；列表行点击复用消息
  * 流标记行语义（ADR 0032：右栏对应 tab 直跳详情页）。无内容的胶囊不渲染
- * （对齐折叠卡「无计划不占布局行」口径，ADR 0019），三类皆空时整条渲染
+ * （对齐折叠卡「无计划不占布局行」口径，ADR 0019），全部为空时整条渲染
  * null。开合为一次性查看交互，不做跨会话记忆（ADR 0034 取舍）。
  * 数据源：计划快照与子代理段由消息段序列派生（lib/plan-view / lib/task-view
  * 「事件归并实体段」两处消费口径）；终端会话自装 useTerminalSessions（先例
@@ -17,6 +17,11 @@ import { OriginalToolDetails } from "./OriginalToolDetails";
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import type { GitFileChange } from "@codexlike/agent-core";
+import {
+  CHANGE_KIND_CLASSES,
+  CHANGE_KIND_LABELS,
+} from "../lib/git-change-kind";
 import { useTerminalSessions } from "../lib/use-terminal-sessions";
 import { useTickingNow } from "../lib/use-ticking-now";
 import {
@@ -48,7 +53,7 @@ import type {
 import { DisclosureArrow } from "./DisclosureArrow";
 import { StepStatusIcon } from "./WorkPlanCard";
 
-type PillKey = "plan" | "subagents" | "terminals";
+type PillKey = "plan" | "subagents" | "terminals" | "changes";
 
 /** 计划步骤行（浮层清单用；三态图标对齐 WorkPlanCard 展开清单视觉） */
 function PlanStepRow(props: { step: PlanStep }) {
@@ -150,7 +155,7 @@ function TerminalRow(props: {
   );
 }
 
-/** 三类图标（size-3 胶囊头 / size-3.5 浮层头共用），对齐 D 设计语言线条 */
+/** 胶囊图标（size-3 胶囊头 / size-3.5 浮层头共用），对齐 D 设计语言线条 */
 function PillsIcon(props: { kind: PillKey; className?: string }) {
   const common = {
     viewBox: "0 0 16 16",
@@ -180,6 +185,13 @@ function PillsIcon(props: { kind: PillKey; className?: string }) {
       </svg>
     );
   }
+  if (props.kind === "changes") {
+    return (
+      <svg {...common}>
+        <path d="M4 2.5h5l3 3v8H4zM9 2.5v3h3M6 8h4m-4 3h4" />
+      </svg>
+    );
+  }
   return (
     <svg {...common}>
       <path d="m3.5 5 3 2.8-3 2.8" />
@@ -194,9 +206,12 @@ export function ProcessPillsBar(props: {
   messages: MessageSegment[];
   /** 终端恢复记录（重启快照，useTerminalSessions 初始合并源），透传 */
   restoredTerminals: import("@codexlike/agent-core").TerminalSessionRecord[];
+  changedFiles: readonly GitFileChange[];
+  onOpenChange: (path: string) => void;
   onOpenSubagent: (subagentId: string) => void;
   onOpenTerminal: (sessionId: string) => void;
 }) {
+  const { changedFiles } = props;
   const planSnapshots = useMemo(
     () => collectPlanSnapshots(props.messages),
     [props.messages]
@@ -223,6 +238,7 @@ export function ProcessPillsBar(props: {
   const now = useTickingNow(anyRunning);
 
   const [openKey, setOpenKey] = useState<PillKey | null>(null);
+  if (openKey === "changes" && changedFiles.length === 0) setOpenKey(null);
   const { steps, loading, error } = usePlanDetails(plan, openKey === "plan");
   const pillRefs = useRef<Partial<Record<PillKey, HTMLButtonElement | null>>>(
     {}
@@ -250,8 +266,14 @@ export function ProcessPillsBar(props: {
     return () => document.removeEventListener("mousedown", onPointerDown);
   }, [openKey]);
 
-  // 三类皆空：整条不占布局行（对齐折叠卡「无计划 null」先例）
-  if (!hasPlan && subagents.length === 0 && sessions.length === 0) return null;
+  // 全部为空：整条不占布局行（对齐折叠卡「无计划 null」先例）
+  if (
+    !hasPlan &&
+    subagents.length === 0 &&
+    sessions.length === 0 &&
+    changedFiles.length === 0
+  )
+    return null;
 
   const done = completedCount(steps);
   const active = activeStep(steps);
@@ -303,11 +325,21 @@ export function ProcessPillsBar(props: {
     });
   }
 
+  if (changedFiles.length > 0) {
+    pills.push({
+      key: "changes",
+      label: "改动",
+      icon: <PillsIcon kind="changes" />,
+      badge: null,
+      countText: String(changedFiles.length),
+    });
+  }
+
   const openPill = (key: PillKey) => setOpenKey(openKey === key ? null : key);
 
   return (
     <div ref={barRef} className="relative flex justify-center">
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-center gap-1.5">
         {pills.map((pill) => {
           const isOpen = openKey === pill.key;
           return (
@@ -353,8 +385,10 @@ export function ProcessPillsBar(props: {
         // 布局；下方是输入区、上方消息流空间大
         <div
           data-testid={`process-pill-popover-${openKey}`}
-          style={{ left: anchorCenter }}
-          className="absolute bottom-full z-20 mb-1.5 w-80 -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-1.5 shadow-lg"
+          style={{
+            left: `clamp(min(10rem, 50%), ${anchorCenter}px, max(50%, calc(100% - 10rem)))`,
+          }}
+          className="absolute bottom-full z-20 mb-1.5 w-80 max-w-full -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-1.5 shadow-lg"
         >
           <div className="mb-0.5 flex items-center gap-1.5 border-b border-line pb-1 text-xs font-medium text-fg">
             <PillsIcon
@@ -366,7 +400,9 @@ export function ProcessPillsBar(props: {
                 ? `工作计划 · ${steps.length} 步`
                 : openKey === "subagents"
                   ? `子代理 · ${subagents.length} 个`
-                  : `终端 · ${sessions.length} 个`}
+                  : openKey === "terminals"
+                    ? `终端 · ${sessions.length} 个`
+                    : `改动 · ${changedFiles.length} 个文件`}
             </span>
             <span
               data-testid={`process-pill-popover-${openKey}-state`}
@@ -405,6 +441,29 @@ export function ProcessPillsBar(props: {
                     props.onOpenSubagent(id);
                   }}
                 />
+              ))}
+            {openKey === "changes" &&
+              changedFiles.map((file) => (
+                <button
+                  key={file.path}
+                  type="button"
+                  data-testid="process-pill-change-file"
+                  title={file.path}
+                  onClick={() => {
+                    setOpenKey(null);
+                    props.onOpenChange(file.path);
+                  }}
+                  className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-1 text-left hover:bg-hover"
+                >
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${CHANGE_KIND_CLASSES[file.kind]}`}
+                  >
+                    {CHANGE_KIND_LABELS[file.kind]}
+                  </span>
+                  <span className="min-w-0 truncate font-mono text-xs text-fg">
+                    {file.path}
+                  </span>
+                </button>
               ))}
             {openKey === "terminals" &&
               sessions.map((item) => (

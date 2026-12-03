@@ -23,12 +23,12 @@ import {
   closeApp,
   createMockProfile,
   launchApp,
+  openRailPanel,
   prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
 import {
   focusTerminal,
-  openTerminalRailTab,
   sendMessage,
   waitForIdle,
   xtermRowVisible,
@@ -191,7 +191,7 @@ async function main() {
     await waitForIdle(window, "用户侧终端已就绪。");
 
     // rail 第四 tab 初始态（CODING_STANDARDS 会话初始态覆盖）：无会话文案
-    await openTerminalRailTab(window);
+    await openRailPanel(window, "terminals");
     const panelBody = window.getByTestId("terminals-panel-body");
     assert(
       (await panelBody.textContent()).includes("本任务尚无终端会话"),

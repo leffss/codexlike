@@ -126,6 +126,8 @@ function renderBar(props: {
       taskId="task-1"
       messages={props.messages}
       restoredTerminals={[]}
+      changedFiles={[]}
+      onOpenChange={() => {}}
       onOpenSubagent={props.onOpenSubagent ?? (() => {})}
       onOpenTerminal={props.onOpenTerminal ?? (() => {})}
     />
@@ -286,3 +288,29 @@ function installStubReady() {
     onTaskEvent: ipc.stub.onTaskEvent,
   } as unknown as typeof window.codexlike;
 }
+
+it("点改动胶囊展开文件列表，选中文件后收起并请求查看该文件", async () => {
+  const onOpenChange = vi.fn();
+  render(
+    <ProcessPillsBar
+      taskId="task-1"
+      messages={[]}
+      restoredTerminals={[]}
+      changedFiles={[
+        { path: "src/changed.ts", kind: "modified" },
+        { path: "src/new.ts", kind: "added" },
+      ]}
+      onOpenChange={onOpenChange}
+      onOpenSubagent={() => {}}
+      onOpenTerminal={() => {}}
+    />
+  );
+  const button = await screen.findByTestId("process-pill-changes");
+  expect(screen.getByTestId("process-pill-changes-count").textContent).toBe(
+    "2"
+  );
+  fireEvent.click(button);
+  fireEvent.click(screen.getByRole("button", { name: /src\/new.ts/ }));
+  expect(onOpenChange).toHaveBeenCalledWith("src/new.ts");
+  expect(screen.queryByTestId("process-pill-popover-changes")).toBeNull();
+});

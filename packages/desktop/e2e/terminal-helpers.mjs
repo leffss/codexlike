@@ -4,19 +4,6 @@
 import { assert } from "./helpers.mjs";
 
 /**
- * 打开检视右栏并切到「终端」tab（ADR 0033 票 04 第四 tab）：标题栏右栏
- * 开关唯一开合入口（幂等——已展开不再点），tab 切换走 rail 描边按钮。
- */
-export async function openTerminalRailTab(window) {
-  const toggle = window.getByTestId("resources-toggle");
-  if ((await toggle.getAttribute("aria-expanded")) !== "true") {
-    await toggle.click();
-  }
-  await window.getByTestId("rail-tab-terminals").click();
-  await window.getByTestId("terminals-panel").waitFor();
-}
-
-/**
  * xterm 文本层行断言：DOM renderer 的行节点（.xterm-rows 直接子 div）逐行
  * textContent 精确匹配。精确匹配整行即可区分「命令回显行」（含提示符与
  * 命令原文）与「真实输出行」；场景配合 $((算术)) 让输出值不出现在命令原文

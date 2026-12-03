@@ -21,12 +21,12 @@ import {
   closeApp,
   createMockProfile,
   launchApp,
+  openRailPanel,
   prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
 import {
   focusTerminal,
-  openTerminalRailTab,
   sendMessage,
   waitForIdle,
   xtermRowVisible,
@@ -125,7 +125,7 @@ async function main() {
     await waitForIdle(window, REPLY_TEXT);
     requestCountAfterRound = 1;
 
-    await openTerminalRailTab(window);
+    await openRailPanel(window, "terminals");
     await window.getByTestId("terminal-create").click();
     // rail 行展示 OSC 动态标题（标题功能轮 + PS1 适配）：标题 = cwd 末段，
     // e2e 工作区 basename 恒为 workspace
@@ -276,7 +276,7 @@ async function main() {
     // 下发已退出记录 → rail 列表恢复（08 票断言路径）。恢复行展示标题
     // （标题功能轮）：exit 时刻 record 的 OSC 标题已随终态落库，重启后
     // 从库行读回——行文本「workspace」即标题列往返的端到端证据
-    await openTerminalRailTab(window);
+    await openRailPanel(window, "terminals");
     const restoredItem = window.getByTestId("terminal-rail-item").first();
     await restoredItem.waitFor({ timeout: 15000 });
     await restoredItem

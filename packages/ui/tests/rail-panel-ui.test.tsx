@@ -29,16 +29,23 @@ function subSeg(
 function railProps(overrides: Record<string, unknown> = {}) {
   return {
     open: true,
-    onClose() {},
+    activeTab: "changes" as const,
+    openTabs: ["changes"] as const,
+    onSelectTab() {},
+    onCloseTab() {},
     taskId: "task-1",
     taskTitle: "重构主窗口布局",
     selectedProfileId: "prof-1",
-    changesRevision: 0,
-    resources: null,
-    resourcesLoading: false,
-    resourcesError: null,
-    onRefreshResources() {},
-    onChangesCount() {},
+    git: {
+      status: null,
+      files: [],
+      loading: true,
+      error: null,
+      refresh() {},
+      version: 0,
+    },
+    selectedPath: null,
+    onSelectFile() {},
     subagents: [],
     subagentFocus: null,
     // 终端标记行 focus（票 06）：SSR 静态结构测试不消费，恒空
@@ -72,7 +79,7 @@ describe("RailPanel（SSR 静态结构）", () => {
     expect(html).toBe("");
   });
 
-  it("展开态：分隔条 + 右栏容器 + 四个描边 tab 按钮（默认「改动」选中）", () => {
+  it("展开态：分隔条 + 右栏容器 + 只显示打开的「改动」tab", () => {
     const html = renderToStaticMarkup(createElement(RailPanel, railProps()));
     // 分隔条：separator 语义 + 可聚焦（键盘微调入口）
     expect(html).toMatch(
@@ -83,28 +90,13 @@ describe("RailPanel（SSR 静态结构）", () => {
     expect(html).toMatch(/data-testid="rail-panel"/);
     expect(html).toMatch(/class="window-titlebar-drag[^"]*"/);
     expect(html).toMatch(/class="window-no-drag shrink-0"/);
-    for (const key of ["changes", "resources", "subagents", "terminals"]) {
-      expect(html).toContain(`data-testid="rail-tab-close-${key}"`);
-    }
-    // tab：改动默认选中、规范与技能/子代理/终端未选中（描边按钮非胶囊分段；
-    // SSR 属性序 aria-selected 在 data-testid 之前）
     expect(html).toMatch(
       /aria-selected="true"[^>]*data-testid="rail-tab-changes"/
     );
-    expect(html).toMatch(
-      /aria-selected="false"[^>]*data-testid="rail-tab-resources"/
-    );
-    expect(html).toContain("规范与技能");
-    // 子代理 tab（ADR 0020）：无运行中不渲染徽章
-    expect(html).toMatch(
-      /aria-selected="false"[^>]*data-testid="rail-tab-subagents"/
-    );
-    expect(html).not.toMatch(/data-testid="subagent-rail-badge"/);
-    // 终端 tab（ADR 0033 票 04）：SSR 时 hook 尚未拉取，无徽章
-    expect(html).toMatch(
-      /aria-selected="false"[^>]*data-testid="rail-tab-terminals"/
-    );
-    expect(html).not.toMatch(/data-testid="terminal-rail-badge"/);
+    expect(html).toContain('data-testid="rail-tab-close-changes"');
+    for (const key of ["resources", "subagents", "terminals"]) {
+      expect(html).not.toContain(`data-testid="rail-tab-${key}"`);
+    }
   });
 
   it("子代理 tab 徽章：运行中/排队计数（不含已完成）", () => {
@@ -115,7 +107,14 @@ describe("RailPanel（SSR 静态结构）", () => {
       subSeg("sa-4", "done"),
     ];
     const html = renderToStaticMarkup(
-      createElement(RailPanel, railProps({ subagents }))
+      createElement(
+        RailPanel,
+        railProps({
+          subagents,
+          openTabs: ["subagents"],
+          activeTab: "subagents",
+        })
+      )
     );
     expect(html).toMatch(/data-testid="subagent-rail-badge"[^>]*>2</);
   });

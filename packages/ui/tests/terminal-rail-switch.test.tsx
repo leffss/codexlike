@@ -827,16 +827,23 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
   ): Parameters<typeof RailPanel>[0] {
     return {
       open: true,
-      onClose() {},
+      activeTab: "terminals",
+      openTabs: ["terminals"],
+      onSelectTab() {},
+      onCloseTab() {},
+      git: {
+        status: null,
+        files: [],
+        loading: false,
+        error: null,
+        refresh() {},
+        version: 0,
+      },
+      selectedPath: null,
+      onSelectFile() {},
       taskId: "task-1",
       taskTitle: "重构主窗口布局",
       selectedProfileId: "prof-1",
-      changesRevision: 0,
-      resources: null,
-      resourcesLoading: false,
-      resourcesError: null,
-      onRefreshResources() {},
-      onChangesCount() {},
       subagents: [],
       subagentFocus: null,
       terminalFocus: null,
@@ -869,7 +876,7 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     }
   }
 
-  it("listFor 初始装载 + 切 tab 看列表；运行中计数徽章", async () => {
+  it("打开终端 tab 后装载列表并显示运行中计数", async () => {
     installStub();
     ipc.state.listForResults["task-1"] = [
       record({ sessionId: "ts-1", status: "running" }),
@@ -886,13 +893,12 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     await screen.findByTestId("terminal-rail-badge");
     // 徽章 = 运行中计数（exited 不计）
     expect(screen.getByTestId("terminal-rail-badge").textContent).toBe("2");
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     expect(await screen.findByTestId("terminals-panel")).not.toBeNull();
     expect(screen.getAllByTestId("terminal-rail-item")).toHaveLength(3);
     expect(screen.getAllByTestId("terminal-rail-group-header")).toHaveLength(2);
   });
 
-  it("terminalFocus 定位信号（票 06）：自动切终端 tab 并直跳详情页，不落列表页", async () => {
+  it("terminalFocus 定位信号：终端面板直接显示对应详情", async () => {
     installStub();
     ipc.state.listForResults["task-1"] = [
       record({ sessionId: "ts-1", status: "running" }),
@@ -903,7 +909,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
         {...railProps({ terminalFocus: { sessionId: "ts-2", seq: 1 } })}
       />
     );
-    // 自动切 tab（无需手点 rail-tab-terminals）
     expect(await screen.findByTestId("terminals-panel")).not.toBeNull();
     // 直跳详情页：顶栏标题锚定 focus 目标
     await waitFor(() => {
@@ -925,7 +930,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     ];
     render(<RailPanel {...railProps()} />);
     await screen.findByTestId("terminal-rail-badge");
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     await screen.findByTestId("terminals-panel");
     // 新会话事件追加（origin=agent 侧 spawn 的会话同通道到达）
     emitTaskEvent(
@@ -967,7 +971,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     ];
     const { rerender } = render(<RailPanel {...railProps()} />);
     await screen.findByTestId("terminal-rail-badge");
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     await screen.findByTestId("terminals-panel");
     expect(screen.queryByText("git-bash · 2")).toBeNull();
     rerender(<RailPanel {...railProps({ taskId: "task-2" })} />);
@@ -978,7 +981,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
   it("+ 新建会话：create({taskId}) 调用；超上限中文 reason 直接展示", async () => {
     installStub();
     render(<RailPanel {...railProps()} />);
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     const create = await screen.findByTestId("terminal-create");
     fireEvent.click(create);
     await waitFor(() => {
@@ -1000,7 +1002,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     ];
     render(<RailPanel {...railProps()} />);
     await screen.findByTestId("terminal-rail-badge");
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     fireEvent.click(await screen.findByTestId("terminal-rail-item"));
     fireEvent.click(await screen.findByTestId("terminal-rail-kill"));
     await waitFor(() => {
@@ -1021,7 +1022,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
     );
     // 重启形态无运行中会话：徽章不渲染（runningTerminals > 0 才挂），
     // 直接切终端 tab 等「已退出」组内容
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     expect(await screen.findByText("git-bash · 1")).not.toBeNull();
     expect(screen.queryByTestId("terminal-rail-badge")).toBeNull();
     // 分组：恢复记录全部落入「已退出」组（1 组，无运行中组）
@@ -1056,7 +1056,6 @@ describe("RailPanel 终端 tab（useTerminalSessions 数据装载与事件归并
       <RailPanel {...railProps({ restoredTerminals: [restoredRecord()] })} />
     );
     await screen.findByTestId("terminal-rail-badge");
-    fireEvent.click(screen.getByTestId("rail-tab-terminals"));
     expect(await screen.findByText("git-bash · 2")).not.toBeNull();
     expect(screen.getByText("git-bash · 1")).not.toBeNull();
     expect(screen.getAllByTestId("terminal-rail-item")).toHaveLength(2);
