@@ -210,16 +210,29 @@ async function main() {
     const firstPrompt = navigator.getByRole("button", { name: /流式长文/ });
     const secondPrompt = navigator.getByRole("button", { name: /第二条/ });
     const preview = window.getByTestId("user-message-preview");
+    const waitForMarkerWidths = (firstWidth, secondWidth, message) =>
+      untilValue(async () => {
+        const widths = await navigator
+          .locator("button span")
+          .evaluateAll((markers) =>
+            markers.map((marker) => marker.getBoundingClientRect().width)
+          );
+        return widths[0] === firstWidth && widths[1] === secondWidth;
+      }, message);
+
     await firstPrompt.hover();
     await preview.getByText("流式长文", { exact: true }).waitFor();
+    await waitForMarkerWidths(24, 20, "悬停横线应最长，相邻横线应缩短");
     await firstPrompt.click();
     await until(window, (s) => s.scrollTop < 2, "点击首条预览应回到首轮");
     await window.getByTestId("back-to-latest").waitFor();
 
     await window.getByTestId("back-to-latest").hover();
     await preview.waitFor({ state: "hidden" });
+    await waitForMarkerWidths(10, 10, "移出导航后横线应恢复等长");
     await firstPrompt.press("Tab");
     await preview.getByText("第二条", { exact: true }).waitFor();
+    await waitForMarkerWidths(20, 24, "键盘聚焦后最长横线应随焦点移动");
     await secondPrompt.press("Enter");
     const secondUserMessage = stream
       .getByTestId("message-user")
