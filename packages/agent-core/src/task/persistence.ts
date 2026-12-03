@@ -1162,7 +1162,9 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           .map((row) => JSON.parse(String(row.record)) as InteractionRecord);
         const pending = records.filter(
           (record) =>
-            record.status === "pending" && record.request.kind === "approval"
+            record.status === "pending" &&
+            record.request.kind === "approval" &&
+            !record.request.manualOnly
         );
         if (
           !pending.some((record) => record.request.id === requestId) ||
@@ -1173,7 +1175,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         }
         const waiting = records.some(
           (record) =>
-            record.status === "pending" && record.request.kind === "questions"
+            record.status === "pending" &&
+            (record.request.kind === "questions" || record.request.manualOnly)
         );
         db.prepare(
           "UPDATE tasks SET auto_approve = 1, status = ?, updated_at = ? WHERE id = ?"

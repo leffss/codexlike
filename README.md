@@ -72,6 +72,7 @@ agent 通过 `ask_user_question` 主动提问：逐题作答，支持预设选�
 - **上下文管理**：全局与项目 `AGENTS.md` 每条消息自动刷新；全局/项目技能按需加载，输入框 `$` 显式选择技能、`@` 引用工作区文件；“规范与技能”查看来源和生效状态，`/compact` 压缩历史、`/status` 查看用量。
 - **托管 Worktree**：项目草稿首次发送前可选 Worktree，发送时才创建隔离目录和分支；`.worktreeinclude` 声明需复制的被 ignore 文件。不再按数量自动清理，归档和移除项目均保留成果。同目录本地任务可并行，但提示共享文件风险。
 - **扩展能力**：`web_search`（默认 Tavily）+ Playwright headless Chromium 浏览器工具组；stdio MCP server 逐工具启停；`spawn_subagent` 委派调研（嵌套卡片进度）。
+- **Windows 桌面控制**：在任务里直接提出要操作的应用，例如「用记事本写一行文字，另存到桌面」。主代理获得应用授权后，可以读取窗口控件、点击、输入文字、按快捷键和关闭窗口。目标窗口截图可在工具详情查看，支持图片输入的模型可通过 `CODEXLIKE_ATTACH_TOOL_IMAGES=1` 接收截图。
 - **斜杠命令**：`/new` `/rename` `/archive` `/compact` `/model` `/status` `/goal`。
 
 ## 环境要求

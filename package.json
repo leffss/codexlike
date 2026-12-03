@@ -14,6 +14,7 @@
     "test:e2e": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e",
     "test:e2e:acceptance": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:acceptance",
     "test:e2e:browser": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:browser",
+    "test:e2e:computer-use": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:computer-use",
     "test:e2e:approvals": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:approvals",
     "test:e2e:mcp": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp",
     "test:e2e:subagents": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:subagents",

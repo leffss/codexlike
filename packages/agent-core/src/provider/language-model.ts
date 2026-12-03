@@ -1,8 +1,63 @@
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
+import type { LanguageModelV4Prompt } from "@ai-sdk/provider";
 import { wrapLanguageModel, type LanguageModel } from "ai";
 
 import type { ProviderProfile } from "./provider-profile";
 import { firstModelOf } from "./provider-profile";
+
+function projectChatPrompt(
+  prompt: LanguageModelV4Prompt
+): LanguageModelV4Prompt {
+  return prompt.flatMap((message): LanguageModelV4Prompt => {
+    if (message.role === "assistant") {
+      return [
+        {
+          ...message,
+          content: message.content.filter((part) => part.type !== "reasoning"),
+        },
+      ];
+    }
+    if (message.role !== "tool") return [message];
+
+    // Chat Completions can accept images in user messages even when tool responses are text-only.
+    const attachments: Extract<
+      LanguageModelV4Prompt[number],
+      { role: "user" }
+    >["content"] = [];
+    const content: typeof message.content = message.content.map((part) => {
+      if (part.type !== "tool-result" || part.output.type !== "content")
+        return part;
+      const blocks = part.output.value;
+      if (
+        !blocks.every(
+          (block) =>
+            block.type === "text" ||
+            (block.type === "file" && block.mediaType.startsWith("image/"))
+        )
+      )
+        return part;
+      const images = blocks.filter((block) => block.type === "file");
+      if (images.length === 0) return part;
+      const output = blocks
+        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+        .join("\n");
+      attachments.push(
+        {
+          type: "text",
+          text: `${part.toolName} (${part.toolCallId}) 的工具结果附件`,
+        },
+        ...images
+      );
+      return { ...part, output: { type: "text", value: output } };
+    });
+    return attachments.length > 0
+      ? [
+          { ...message, content },
+          { role: "user", content: attachments },
+        ]
+      : [message];
+  });
+}
 
 /** 逐条消息的思考档位；缺省保留服务端默认行为。 */
 export type ThinkingEffort = "auto" | "low" | "medium" | "high" | "off";
@@ -84,16 +139,7 @@ export function createLanguageModelFromProfile(
         ...params,
         // compatible 会将 response.messages 的 reasoning 自动转回 reasoning_content。
         // 思考仅作本次展示，在 SDK prompt 边界剥离；正文与工具调用仍原样往返。
-        prompt: params.prompt.map((message) =>
-          message.role === "assistant"
-            ? {
-                ...message,
-                content: message.content.filter(
-                  (part) => part.type !== "reasoning"
-                ),
-              }
-            : message
-        ),
+        prompt: projectChatPrompt(params.prompt),
         ...(effort === "auto"
           ? {}
           : {

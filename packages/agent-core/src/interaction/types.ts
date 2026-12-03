@@ -28,6 +28,8 @@ interface InteractionRequestBase {
 
 export interface ApprovalInteractionRequest extends InteractionRequestBase {
   kind: "approval";
+  /** Requires an explicit decision even when the task has automatic approval. */
+  manualOnly?: boolean;
   toolName: string;
   command: string;
   commandWord: string;

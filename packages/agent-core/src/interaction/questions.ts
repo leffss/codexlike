@@ -131,6 +131,8 @@ export function parseInteractionResponse(
       response.scope !== "task"
     )
       throw new Error("审批 scope 必须是 once 或 task");
+    if (request.manualOnly && response.scope === "task")
+      throw new Error("此操作只接受本次审批");
     return {
       kind: "approval",
       decision: "approve",

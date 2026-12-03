@@ -33,7 +33,7 @@ _Avoid_: 交互模式、审批（泛指所有用户交互时）
 _Avoid_: 问答、确认问题
 
 **任务自动批准（Task Auto-Approval）**:
-用户明确授予当前任务的持续执行授权，涵盖该任务主代理与子代理的待审批及后续操作，重启后保留直到主动取消。它不改变文件访问权限，也不代替用户回答问答或授权其他任务。
+用户明确授予当前任务的持续执行授权，涵盖该任务主代理和子代理的通用执行审批，重启后保留直到主动取消。桌面控制另按本轮和目标应用授权。
 _Avoid_: 完全访问、永久全局授权、自动回答
 
 **对话内交互问答（Interactive Questions）**:
@@ -51,6 +51,10 @@ _Avoid_: 后端、server
 **工具注册表（Tool Registry）**:
 内置工具（`read_file`、`write_file`、`apply_patch`、`glob`、`grep`、`run_terminal_command`、`web_search`、浏览器工具）与 MCP 工具统一注册、统一调度的接口。
 _Avoid_: 插件系统
+
+**桌面控制（Computer Use）**:
+任务中由 agent 查看、打开和操作本机软件窗口的能力，首版面向 Windows。
+_Avoid_: 浏览器控制、工作区打开器
 
 **MCP**:
 Model Context Protocol，外接第三方工具服务器的开放协议；CodexLike 作为 MCP 客户端接入。

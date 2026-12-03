@@ -92,6 +92,7 @@ import { createTrayResidency, type TrayResidency } from "./tray/tray-residency";
 import { registerWindowControls } from "./window/window-controls";
 import { registerNavigationPolicy } from "./window/navigation-policy";
 import { taskScreenshotDir } from "./tasks/screenshots";
+import { createComputerUseTool } from "./computer-use/tool";
 import {
   createSubagentSettingsStore,
   type SubagentSettings,
@@ -639,9 +640,16 @@ void app.whenReady().then(async () => {
   const attachToolImages = ["1", "true"].includes(
     (process.env["CODEXLIKE_ATTACH_TOOL_IMAGES"] ?? "").toLowerCase()
   );
+  const computerUse =
+    process.platform === "win32"
+      ? createComputerUseTool({
+          attachToolImages,
+          screenshotDirFor: (taskId) => taskScreenshotDir(dataDir(), taskId),
+        })
+      : null;
   const manager = createTaskManager({
     persistence,
-    tools: taskTools,
+    tools: () => (computerUse ? [...taskTools(), computerUse] : taskTools()),
     resourcesFor,
     attachToolImages,
     // 主任务工具轮次上限（执行设置 ADR 0017）：resolver 逐次解析内存缓存，

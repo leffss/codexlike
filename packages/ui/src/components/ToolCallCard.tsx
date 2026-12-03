@@ -8,7 +8,7 @@ import {
 } from "../lib/collapse-card";
 import { useCollapseState } from "../lib/collapse-memory";
 import type { ToolCallSegment } from "../lib/task-view";
-import { summarizeToolCall } from "../lib/tool-summary";
+import { isScreenshotCall, summarizeToolCall } from "../lib/tool-summary";
 import { formatDurationCn } from "../lib/turn-view";
 import { useTickingNow } from "../lib/use-ticking-now";
 
@@ -189,7 +189,7 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
             running={call.running}
             testIdPrefix="tool-call"
           />
-          {call.toolName === "browser_screenshot" && !call.running && (
+          {isScreenshotCall(call.toolName, call.arguments) && !call.running && (
             <ScreenshotView call={call} />
           )}
         </div>

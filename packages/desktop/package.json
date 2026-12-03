@@ -28,6 +28,7 @@
     "test:e2e:skills": "node e2e/skills.mjs",
     "test:e2e:export": "node e2e/export-markdown.mjs",
     "test:e2e:browser": "node e2e/browser.mjs",
+    "test:e2e:computer-use": "node e2e/computer-use.mjs",
     "test:e2e:approvals": "node e2e/approvals.mjs",
     "test:e2e:interactions": "node e2e/interactions.mjs",
     "test:e2e:changes": "node e2e/changes.mjs",

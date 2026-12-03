@@ -51,6 +51,8 @@ export interface ToolExecutionContext {
   toolCallId?: string;
   /** Runtime identity; never taken from model arguments. Main task uses null. */
   executorId?: string;
+  /** Host tools may request explicit, single-use approval from the main task. */
+  requestManualApproval?: (description: string) => Promise<boolean>;
 }
 
 /** 工具结果附带的图片（截图）：多模态端点作为 image 内容块附给模型，端点不支持时忽略 */

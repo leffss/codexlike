@@ -878,6 +878,23 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       thinkingEffort: effort,
                       collaborationMode,
                       model,
+                      requestManualApproval: async (description) => {
+                        const approval = await requestInteraction({
+                          kind: "approval",
+                          manualOnly: true,
+                          toolCallId: call.hostCallId,
+                          source: { kind: "main" },
+                          toolName: call.toolName,
+                          command: description,
+                          commandWord: call.toolName,
+                        });
+                        return (
+                          !signal.aborted &&
+                          approval.status === "resolved" &&
+                          approval.response?.kind === "approval" &&
+                          approval.response.decision === "approve"
+                        );
+                      },
                     })
                   );
                   output = executed.output;

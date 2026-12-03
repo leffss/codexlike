@@ -84,6 +84,7 @@ export function createInteractionController(options: {
       // 经 interaction-resolved 事件进消息流展示。
       if (
         request.kind === "approval" &&
+        !request.manualOnly &&
         !signal?.aborted &&
         options.autoApprove?.(request.taskId)
       ) {

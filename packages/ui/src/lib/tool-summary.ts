@@ -23,6 +23,16 @@ export function summarizeToolCall(toolName: string, argsJson: string): string {
   return truncate(summary);
 }
 
+export function isScreenshotCall(toolName: string, argsJson: string): boolean {
+  if (toolName === "browser_screenshot") return true;
+  if (toolName !== "computer_use") return false;
+  try {
+    return JSON.parse(argsJson)?.action === "screenshot";
+  } catch {
+    return false;
+  }
+}
+
 function summarizeByTool(
   toolName: string,
   args: Record<string, unknown>
@@ -113,6 +123,10 @@ function summarizeByTool(
       return "整页截图";
     case "browser_read":
       return "提取页面正文";
+    case "computer_use":
+      return (
+        asString(args["executable"]) ?? asString(args["action"]) ?? "桌面控制"
+      );
     case "web_search":
       return `搜「${asString(args["query"]) ?? "?"}」`;
     case "spawn_subagent":

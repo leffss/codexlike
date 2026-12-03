@@ -105,7 +105,9 @@ export function InteractionPanel(props: {
           {request.kind === "approval" && (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               <h2 className="text-sm font-medium">
-                执行审批 · {request.toolName}
+                {request.manualOnly
+                  ? "桌面控制审批"
+                  : `执行审批 · ${request.toolName}`}
               </h2>
               <pre className="my-3 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface p-3 font-mono text-xs text-code-fg">
                 {request.command}
@@ -120,24 +122,26 @@ export function InteractionPanel(props: {
                     props.onRespond({ kind: "approval", decision: "approve" })
                   }
                 >
-                  批准本次
+                  {request.manualOnly ? "允许本轮操作此应用" : "批准本次"}
                 </button>
-                <button
-                  type="button"
-                  data-testid="approval-approve-task"
-                  disabled={disabled}
-                  aria-describedby="task-approval-warning"
-                  className={`${actionClass} bg-warn-bg text-warn-fg`}
-                  onClick={() =>
-                    props.onRespond({
-                      kind: "approval",
-                      decision: "approve",
-                      scope: "task",
-                    })
-                  }
-                >
-                  批准本任务后续所有请求
-                </button>
+                {!request.manualOnly && (
+                  <button
+                    type="button"
+                    data-testid="approval-approve-task"
+                    disabled={disabled}
+                    aria-describedby="task-approval-warning"
+                    className={`${actionClass} bg-warn-bg text-warn-fg`}
+                    onClick={() =>
+                      props.onRespond({
+                        kind: "approval",
+                        decision: "approve",
+                        scope: "task",
+                      })
+                    }
+                  >
+                    批准本任务后续所有请求
+                  </button>
+                )}
                 <button
                   type="button"
                   data-testid="approval-reject"
@@ -150,12 +154,14 @@ export function InteractionPanel(props: {
                   拒绝
                 </button>
               </div>
-              <p
-                id="task-approval-warning"
-                className="mt-2 rounded-md bg-warn-bg px-3 py-2 text-xs text-warn-fg"
-              >
-                将批量批准本任务主代理与子代理当前排队及后续执行审批，危险命令也会自动执行。重启后保留，直到手动取消；不代答问答、不影响其他任务，不切换完全访问或放宽文件工具边界。
-              </p>
+              {!request.manualOnly && (
+                <p
+                  id="task-approval-warning"
+                  className="mt-2 rounded-md bg-warn-bg px-3 py-2 text-xs text-warn-fg"
+                >
+                  将批量批准本任务主代理与子代理当前排队及后续执行审批，危险命令也会自动执行。重启后保留，直到手动取消；不代答问答、不影响其他任务，不切换完全访问或放宽文件工具边界。
+                </p>
+              )}
             </div>
           )}
           {request.kind === "questions" &&
