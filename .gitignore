@@ -3,6 +3,7 @@ node_modules/
 dist/
 out/
 release/
+release-*/
 
 # 日志与系统文件
 *.log
