@@ -176,11 +176,18 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     signal: AbortSignal
   ): Promise<Connection> {
     signal.throwIfAborted();
+    // 收集子进程 stderr 尾部：server 启动即崩时（如环境变量非法）真正的
+    // traceback 只在 stderr，不收集的话用户只看到「Connection closed」。
+    const stderrTail = createStderrTail(4096);
     const transport = new StdioClientTransport({
       command: config.command,
       args: config.args,
       // 在 SDK 基础白名单（PATH/HOME 等）之上合并用户 env：子进程能找到可执行文件
       env: { ...getDefaultEnvironment(), ...config.env },
+      stderr: "pipe",
+    });
+    transport.stderr?.on("data", (chunk: Buffer) => {
+      stderrTail.push(chunk);
     });
     const client = new Client(
       { name: "codexlike", version: "0.1.0" },
@@ -224,7 +231,9 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     } catch (error) {
       // 连接失败：确保子进程（若已 spawn）被回收
       await client.close().catch(() => undefined);
-      throw new Error(describeConnectError(config, error), { cause: error });
+      throw new Error(describeConnectError(config, error, stderrTail.text()), {
+        cause: error,
+      });
     }
   }
 
@@ -452,14 +461,62 @@ function describeCallError(
   return `MCP 工具 ${toolName} 调用失败：${message}`;
 }
 
-/** 连接阶段的错误信息中文化（附命令名便于排查） */
-function describeConnectError(config: McpServerConfig, error: unknown): string {
+/**
+ * 子进程 stderr 的定长尾部缓冲：连接失败时把 server 自己的报错带给用户
+ * （环境变量非法、依赖缺失等只有 stderr 会说清楚）。
+ */
+function createStderrTail(limit: number): {
+  push(chunk: Buffer): void;
+  text(): string;
+} {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  return {
+    push(chunk) {
+      chunks.push(chunk);
+      size += chunk.length;
+      while (size > limit && chunks.length > 1) {
+        const dropped = chunks.shift();
+        if (dropped === undefined) break;
+        size -= dropped.length;
+      }
+      // 单块超过上限时只留尾部，避免内存无界增长
+      if (size > limit) {
+        const only = chunks[0];
+        if (only !== undefined) {
+          const kept = only.subarray(only.length - limit);
+          chunks[0] = kept;
+          size = kept.length;
+        }
+      }
+    },
+    text() {
+      return Buffer.concat(chunks).toString("utf8").trim();
+    },
+  };
+}
+
+/** stderr 尾部的展示片段（过长截断，空输出时为空串） */
+function stderrDetail(tail: string): string {
+  const text = tail.trim();
+  if (text === "") return "";
+  const clipped = text.length > 800 ? `…${text.slice(-800)}` : text;
+  return `；server stderr：${clipped}`;
+}
+
+/** 连接阶段的错误信息中文化（附命令名与 server stderr 便于排查） */
+function describeConnectError(
+  config: McpServerConfig,
+  error: unknown,
+  stderrTail = ""
+): string {
   const message = error instanceof Error ? error.message : String(error);
+  const detail = stderrDetail(stderrTail);
   if (/ENOENT|spawn/i.test(message)) {
-    return `MCP server「${config.name}」启动失败：找不到命令 ${config.command}`;
+    return `MCP server「${config.name}」启动失败：找不到命令 ${config.command}${detail}`;
   }
   if (/timed out|timeout/i.test(message)) {
-    return `MCP server「${config.name}」连接超时：进程启动或初始化未在规定时间内完成（命令：${config.command}）`;
+    return `MCP server「${config.name}」连接超时：进程启动或初始化未在规定时间内完成（命令：${config.command}）${detail}`;
   }
-  return `MCP server「${config.name}」连接失败：${message}（命令：${config.command}）`;
+  return `MCP server「${config.name}」连接失败：${message}（命令：${config.command}）${detail}`;
 }

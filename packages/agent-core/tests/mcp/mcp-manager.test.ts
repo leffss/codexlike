@@ -220,13 +220,15 @@ describe("McpManager 韧性：崩溃/超时/启动失败不拖垮调用方", () 
     expect(manager.tools()).toEqual([]);
   });
 
-  it("server 启动即退出（die-immediately）：connect 失败且中文可读", async () => {
+  it("server 启动即退出（die-immediately）：connect 失败且中文可读，附 server 自己的 stderr", async () => {
     const manager = newManager({
       servers: () => [fakeServer({ args: [FIXTURE, "die-immediately"] })],
     });
     const state = await manager.connect("srv-1");
     expect(state.status).toBe("failed");
     expect(state.error).toMatch(/连接失败|启动失败/);
+    // server 崩溃原因在 stderr 里；只报「Connection closed」等于没有诊断信息
+    expect(state.error).toContain("fake-mcp-server: 启动即退出");
   });
 
   it("disconnect 后工具不再提供；states 反映 disconnected", async () => {
