@@ -79,6 +79,7 @@ import { SubagentStreamMarker } from "./SubagentStreamMarker";
 import { TerminalStreamMarker } from "./TerminalStreamMarker";
 import { ToolCallCard } from "./ToolCallCard";
 import { ToolGroupView } from "./ToolSequence";
+import { UserMessageNavigator } from "./UserMessageNavigator";
 import { PlanMarkerRow } from "./WorkPlanCard";
 
 interface ProposedPlanSlice {
@@ -456,6 +457,28 @@ export function MessageStream(props: {
       );
   }
 
+  function jumpToUserMessage(turnId: string) {
+    const element = container.current;
+    const turn = element?.querySelector(
+      `[data-turn-id="${CSS.escape(turnId)}"]`
+    );
+    if (!element || !turn) return;
+    const { scrollTop, scrollHeight, clientHeight } = geometryOf(element);
+    const maxTop = scrollHeight - clientHeight;
+    if (maxTop <= 0) return;
+
+    const viewport = element.getBoundingClientRect();
+    const inset = Number.parseFloat(getComputedStyle(element).paddingTop);
+    const target = scrollTop + turn.getBoundingClientRect().top - viewport.top;
+    const top = Math.min(maxTop, Math.max(0, target - inset));
+    pendingIntent.current = null;
+    commitMode("detached");
+    scriptedScroll.current = { top, at: performance.now() };
+    element.scrollTop = top;
+    if (element.scrollTop === scrollTop)
+      saveReadingPosition(geometryOf(element));
+  }
+
   // 轮次聚合（票 04）：宿主执行态补上工具间隙无 running 段的缺口——
   // 最后一轮在宿主仍执行期间保持运行态，操作栏不提前出现
   const turns = groupTurns(props.items, {
@@ -631,6 +654,12 @@ export function MessageStream(props: {
           )}
         </div>
       </div>
+      {!props.loading && (
+        <UserMessageNavigator
+          messages={turns.flatMap(({ user }) => (user ? [user] : []))}
+          onJump={jumpToUserMessage}
+        />
+      )}
       {/* 「回到最新」入口：脱离跟随且有消息时可见；点击回底并恢复跟随 */}
       {backToLatestVisible(mode, props.items.length) && (
         <BackToLatestButton

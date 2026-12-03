@@ -206,6 +206,34 @@ async function main() {
     );
     console.log("[e2e] 发送新消息强制回底并进入跟随");
 
+    const navigator = window.getByTestId("user-message-navigator");
+    const firstPrompt = navigator.getByRole("button", { name: /流式长文/ });
+    const secondPrompt = navigator.getByRole("button", { name: /第二条/ });
+    const preview = window.getByTestId("user-message-preview");
+    await firstPrompt.hover();
+    await preview.getByText("流式长文", { exact: true }).waitFor();
+    await firstPrompt.click();
+    await until(window, (s) => s.scrollTop < 2, "点击首条预览应回到首轮");
+    await window.getByTestId("back-to-latest").waitFor();
+
+    await window.getByTestId("back-to-latest").hover();
+    await preview.waitFor({ state: "hidden" });
+    await firstPrompt.press("Tab");
+    await preview.getByText("第二条", { exact: true }).waitFor();
+    await secondPrompt.press("Enter");
+    const secondUserMessage = stream
+      .getByTestId("message-user")
+      .filter({ hasText: "第二条" });
+    const messageBox = await secondUserMessage.boundingBox();
+    const streamBox = await stream.boundingBox();
+    assert(
+      messageBox && streamBox && Math.abs(messageBox.y - streamBox.y - 20) < 2,
+      "键盘跳转应把对应用户消息放在消息流顶部"
+    );
+    console.log("[e2e] 用户消息预览支持悬停和键盘跳转");
+    await window.getByTestId("back-to-latest").click();
+    await until(window, (s) => s.distance <= 48, "预览跳转后仍可回到最新");
+
     // ---- 场景 5：阅读位置记忆含「离开时是否贴底」 ----
     // 5a. 贴底跟随状态下切走再切回：恢复到当前最新并继续跟随
     await window.getByTestId("new-task").click();
