@@ -35,7 +35,7 @@ export function UserMessageNavigator({
             key={message.id}
             type="button"
             aria-label={`第 ${index + 1} 条用户消息：${message.content.trim().slice(0, 160) || "空消息"}`}
-            className="group flex h-5 w-4 cursor-pointer items-center justify-center rounded-r-md hover:bg-surface focus-visible:bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+            className="group flex h-3 w-4 cursor-pointer items-center justify-center rounded-r-md hover:bg-surface focus-visible:bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
             onPointerEnter={(event) => {
               if (event.pointerType !== "touch") setHoveredId(message.id);
             }}
@@ -48,7 +48,7 @@ export function UserMessageNavigator({
           >
             <span
               aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-sm bg-fg-subtle group-hover:bg-accent group-focus-visible:bg-accent"
+              className="h-0.5 w-2.5 rounded-sm bg-fg-subtle group-hover:bg-accent group-focus-visible:bg-accent"
             />
           </button>
         ))}
