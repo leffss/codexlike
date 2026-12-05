@@ -302,7 +302,7 @@ function formatReadOutput(
     }
   } else if (wait?.settled === "silence") {
     lines.push(
-      "[输出已静默 2 秒——会话仍在运行（静默不代表命令结束，可再次 terminal_read 继续等待）]"
+      `[输出已静默 ${READ_IDLE_SILENCE_MS / 1000} 秒——会话仍在运行（静默不代表命令结束，可再次 terminal_read 继续等待）]`
     );
   } else if (!hasData) {
     // 空读标记文案是跨包契约：ui 侧 read 锚点（packages/ui/src/lib/
@@ -318,13 +318,21 @@ function formatReadOutput(
 
 /**
  * 中断格式化（ADR 0042「中断语义」）：已读输出在前、中断标记在后；无输出
- * 时只回明确的中断提示（不产生空结果）。
+ * 时只回明确的中断提示（不产生空结果）。会话已退出时按已退出口径说明，
+ * 不能说「会话仍在运行」——中断恰好发生在会话退出后的读取上。
  */
 function formatInterruptedRead(
   result: TerminalReadResult,
   preview: boolean
 ): string {
   const lines = readDataLines(result, preview);
+  if (result.status === "exited") {
+    lines.push("[会话已退出——本次读取因中断提前结束；以上是退出前的输出]");
+    lines.push(
+      `[退出码：${result.exitCode ?? "未知"}${result.signal === undefined ? "" : `；信号：${result.signal}`}]`
+    );
+    return lines.join("\n");
+  }
   if (result.data.length === 0) {
     lines.push("已被用户中断，读取未完成；会话仍在运行。");
   } else {
@@ -703,7 +711,7 @@ export function createTerminalSessionTools(
     description:
       `读取终端会话自上次读取以来的新增输出（增量水位，不重复返回已读内容）。` +
       `等待模式由 waitFor 指定：none 立即返回当前增量（缺省）；output 有新输出即返回，适合交互式程序、watch、流式观察；` +
-      `idle 看到输出后静默 2 秒返回，等待期间完全没有输出则等到超时，会话退出立即返回，适合会自己结束的长命令（构建、测试、e2e）。` +
+      `idle 看到输出后静默 ${READ_IDLE_SILENCE_MS / 1000} 秒返回，等待期间完全没有输出则等到超时，会话退出立即返回，适合会自己结束的长命令（构建、测试、e2e）。` +
       `wait=true 是 idle 的兼容别名，推荐显式 waitFor。` +
       `超时口径按模式分列：output 缺省 ${DEFAULT_OUTPUT_WAIT_MS / 1000} 秒、上限 ${MAX_OUTPUT_WAIT_MS / 1000} 秒；idle 缺省 ${DEFAULT_IDLE_WAIT_MS / 1000} 秒、上限 ${MAX_IDLE_WAIT_MS / 1000} 秒。` +
       `可读取当前任务内的任意会话：包括你自己启动的、用户手开的（帮用户诊断终端问题）、已退出的（缓冲保留，可回看崩溃前的输出）。`,
@@ -720,7 +728,7 @@ export function createTerminalSessionTools(
           type: "string",
           enum: ["none", "output", "idle"],
           description:
-            "等待模式：none 立即返回当前增量（缺省）；output 有新输出即返回（交互式程序、watch、流式观察）；idle 看到输出后静默 2 秒返回、等待期间完全没有输出则等到超时（会自己结束的长命令：构建、测试、e2e）；会话退出时任何模式都立即返回（wait=true 等同 idle，显式 waitFor 优先于 wait）",
+            `等待模式：none 立即返回当前增量（缺省）；output 有新输出即返回（交互式程序、watch、流式观察）；idle 看到输出后静默 ${READ_IDLE_SILENCE_MS / 1000} 秒返回、等待期间完全没有输出则等到超时（会自己结束的长命令：构建、测试、e2e）；会话退出时任何模式都立即返回（wait=true 等同 idle，显式 waitFor 优先于 wait）`,
         },
         timeoutMs: {
           type: "integer",

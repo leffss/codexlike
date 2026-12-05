@@ -13,6 +13,9 @@
 // 运行（仓库根）：
 //   pnpm --filter @codexlike/agent-core exec vitest run \
 //     --config ../../.scratch/source-reduction/sampling.config.mjs
+// 默认只打印摘要、不写文件；需要重新生成受版本控制的 sampling-results.json 时
+// 加环境变量 SR_WRITE_SAMPLING=1（generatedAt/durationMs 每次运行都会变，
+// 默认写文件会持续弄脏工作区）。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -485,10 +488,17 @@ describe("源头减量脚本化 A/B 抽样（ADR 0042 票 05）", () => {
         readFile,
       };
 
-      writeFileSync(
-        join(here, "sampling-results.json"),
-        `${JSON.stringify(report, null, 2)}\n`
-      );
+      if (process.env.SR_WRITE_SAMPLING === "1") {
+        writeFileSync(
+          join(here, "sampling-results.json"),
+          `${JSON.stringify(report, null, 2)}\n`
+        );
+        console.log("[sampling] 已重新生成 sampling-results.json");
+      } else {
+        console.log(
+          "[sampling] 默认不写文件；需要重新生成 sampling-results.json 请设 SR_WRITE_SAMPLING=1"
+        );
+      }
       console.log(JSON.stringify(report.summary, null, 2));
       console.log(`[sampling] readFile=${JSON.stringify(readFile)}`);
 

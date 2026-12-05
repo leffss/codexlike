@@ -22,12 +22,12 @@
 
 ## 关键符号
 
-- `packages/agent-core/src/tools/terminal-sessions.ts`：`terminal_read` 定义（约 446–519 行）、`readWithWait`（约 287–308 行）、`TERMINAL_USAGE_POLICY`（约 69–76 行）、`spawn_terminal` / `terminal_write` 描述。
-- `packages/agent-core/src/terminal/manager.ts`：`spawn`（约 298 行）、`read` 水位与 `waiters`（约 477–502 行）、`finishSession`（约 280–295 行）。PTY 经 `PtyPort` 注入，`process.onExit` 只在 shell 退出时触发；无命令完成信号。
-- `packages/agent-core/src/tools/result-snapshot.ts`：`TOOL_RESULT_TEXT_BUDGET = 8192`（13 行）、`projectToolResult`（178–253 行）、`captureToolResult`（256–319 行）、`read_tool_result`（365–398 行）。
-- `packages/agent-core/src/tools/terminal.ts`：`run_terminal_command`（186 行起），一次性进程、阻塞到退出；输出 30k 字符截断；超时默认/上限来自 `execution-settings.ts`。
-- `packages/agent-core/src/task/execution-settings.ts`：`DEFAULT_COMMAND_TIMEOUT_SECONDS = 30`、`DEFAULT_MAX_COMMAND_TIMEOUT_SECONDS = 120`，设置层上限 1800 秒；`DEFAULT_MAX_TOOL_ROUNDS = 200`。
-- `packages/agent-core/src/task/agent-task.ts:581-599`：每回合 system prompt 拼装点（`TERMINAL_USAGE_POLICY` 在此注入）；`subagent.ts:469-484` 为子代理侧。
+- `packages/agent-core/src/tools/terminal-sessions.ts`：`terminal_read` 工具定义（`grep -n 'name: "terminal_read"' packages/agent-core/src/tools/terminal-sessions.ts`）、等待循环 `readWithWait`（`grep -n "async function readWithWait" packages/agent-core/src/tools/terminal-sessions.ts`）、`TERMINAL_USAGE_POLICY`（`grep -n "export const TERMINAL_USAGE_POLICY" packages/agent-core/src/tools/terminal-sessions.ts`）、`spawn_terminal` / `terminal_write` 描述（`grep -n "SPAWN_TERMINAL\|name: \"terminal_write\"" packages/agent-core/src/tools/terminal-sessions.ts`）。
+- `packages/agent-core/src/terminal/manager.ts`：`spawn`（`grep -n "spawn(request" packages/agent-core/src/terminal/manager.ts`）、`read` 水位与 `waiters`（`grep -n "waiters" packages/agent-core/src/terminal/manager.ts`）、`finishSession`（`grep -n "function finishSession" packages/agent-core/src/terminal/manager.ts`）。PTY 经 `PtyPort` 注入，`process.onExit` 只在 shell 退出时触发；无命令完成信号。
+- `packages/agent-core/src/tools/result-snapshot.ts`：`TOOL_RESULT_TEXT_BUDGET = 8192`（`grep -n "export const TOOL_RESULT_TEXT_BUDGET" packages/agent-core/src/tools/result-snapshot.ts`）、`projectToolResult`（`grep -n "export function projectToolResult" packages/agent-core/src/tools/result-snapshot.ts`）、`captureToolResult`（`grep -n "export function captureToolResult" packages/agent-core/src/tools/result-snapshot.ts`）、`read_tool_result` 定义（`grep -n 'name: "read_tool_result"' packages/agent-core/src/tools/result-snapshot.ts`）。
+- `packages/agent-core/src/tools/terminal.ts`：`run_terminal_command` 定义（`grep -n 'name: "run_terminal_command"' packages/agent-core/src/tools/terminal.ts`），一次性进程、阻塞到退出；输出 30k 字符截断；超时默认/上限来自 `execution-settings.ts`。
+- `packages/agent-core/src/task/execution-settings.ts`：`DEFAULT_COMMAND_TIMEOUT_SECONDS = 30`、`DEFAULT_MAX_COMMAND_TIMEOUT_SECONDS = 120`，设置层上限 1800 秒；`DEFAULT_MAX_TOOL_ROUNDS = 200`（`grep -n "DEFAULT_COMMAND_TIMEOUT_SECONDS\|DEFAULT_MAX_COMMAND_TIMEOUT_SECONDS\|DEFAULT_MAX_TOOL_ROUNDS" packages/agent-core/src/task/execution-settings.ts`）。
+- `packages/agent-core/src/task/agent-task.ts`：每回合 system prompt 拼装点（`grep -n "TERMINAL_USAGE_POLICY" packages/agent-core/src/task/agent-task.ts`）；子代理侧在 `subagent.ts`（`grep -n "TERMINAL_USAGE_POLICY" packages/agent-core/src/task/subagent.ts`）。
 - 现有相关测试：`packages/agent-core/tests/tools/terminal-sessions.test.ts`、`tests/tools/result-snapshot-budget.test.ts`、`tests/tools/read-file-budget.test.ts`、`tests/terminal/terminal-session-manager.test.ts`、`tests/terminal/terminal-sessions-task.test.ts`。
 
 ## 已定决策（ADR 0042）

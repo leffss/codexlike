@@ -180,6 +180,13 @@ const READ_FILE_WINDOW_BODY_BUDGET = 7 * 1024;
  * read_file 超大结果的连续前缀投影（ADR 0042）：从输出自身的「行号\\t内容」
  * 行解析连续窗口，只保留完整行，并提示已显示范围与下一 offset。
  * 非编号行（错误信息等）、或首行本身超出窗口时返回 null，交回通用投影。
+ *
+ * 首行超窗返回 null 是明确取舍：完整行约束下无法既保证不断行、又给出连续
+ * 窗口——单行 minified 场景保留通用投影的头尾片段，至少让首尾可辨。
+ *
+ * 「行号\\t内容」格式与 read-file.ts 的输出格式（read_file 工具描述里的
+ * 「行号\\t该行内容」）耦合：行格式改动须同步本函数，否则窗口解析失败、
+ * 静默退回通用投影。
  */
 function projectReadFileWindow(
   output: string,
@@ -213,8 +220,8 @@ function projectReadFileWindow(
   const lastLine = numbered[totalLines - 1]!.lineNumber;
   const hint = (shownLine: number) =>
     info
-      ? `[共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；完整内容可用 read_tool_result 分页补读；快照 ${info.ref}]`
-      : `[共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；完整内容保存失败，省略部分无法补读]`;
+      ? `[本次读取共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；本次结果完整内容可用 read_tool_result 分页补读；快照 ${info.ref}]`
+      : `[本次读取共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；本次结果完整内容保存失败，省略部分无法补读]`;
   // 用最大行号预留提示长度：选出的窗口只会更短，总投影必在预算内。
   const reserved = encoder.encode(identity + hint(lastLine) + sourceNote).length;
   const bodyBudget = Math.min(

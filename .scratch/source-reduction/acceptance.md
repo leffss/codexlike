@@ -25,6 +25,16 @@
 - 本轮**未启动真实应用做真实任务**、**未读写 `~/.codexlike`**、**未调用真实模型 API**。
 - 下文所有 A/B 数字都来自 MockLanguageModelV4 的固定脚本 + fake PTY 的真实定时器；属于**机制验证**，不代表真实模型选择、真实命令耗时或真实任务降幅。
 
+## 范围说明
+
+- 两个一次性验收脚本（`wait-modes.acceptance.test.ts`、`sampling.stats.test.ts`）不进入
+  产品测试 include（`packages/agent-core` 的 vitest 只收集包内测试），与
+  `.scratch/tool-round-grouping/density.stats.test.ts` 先例同构；它们不属于 spec
+  「不新建测试 harness」所指的产品测试面。
+- `packages/agent-core/src/tools/terminal.ts` 的 `finish` 重构只是把夹紧提示统一
+  追加到 output / captured 的实现方式（成功、失败、超时、中断都走同一出口）；
+  各结局行为由既有测试（`tests/tools/terminal.test.ts`）证明等价。
+
 ## 1. 脚本化等待模式场景（组合栈）
 
 脚本：`.scratch/source-reduction/wait-modes.acceptance.test.ts`
@@ -57,7 +67,8 @@ pnpm --filter @codexlike/agent-core exec vitest run \
 
 脚本：`.scratch/source-reduction/sampling.stats.test.ts`
 配置：`.scratch/source-reduction/sampling.config.mjs`
-原始结果：`.scratch/source-reduction/sampling-results.json`
+原始结果：`.scratch/source-reduction/sampling-results.json`（仅 `SR_WRITE_SAMPLING=1`
+时重新生成，默认运行不写文件）
 
 组合栈：真实 `createAgentTask` + 真实 `createSqliteTaskStore`（落真实 SQLite
 `tool_calls`）+ 真实 `createBuiltinTools` / `createTerminalSessionTools` + 真实
@@ -216,8 +227,13 @@ pnpm --filter @codexlike/agent-core exec vitest run \
 pnpm --filter @codexlike/agent-core exec vitest run \
   --config ../../.scratch/source-reduction/wait-modes.config.mjs
 
-# 脚本化 A/B 抽样（重新生成 sampling-results.json）
+# 脚本化 A/B 抽样（默认只打印摘要，不写文件）
 pnpm --filter @codexlike/agent-core exec vitest run \
+  --config ../../.scratch/source-reduction/sampling.config.mjs
+
+# 需要重新生成受版本控制的 sampling-results.json（generatedAt/durationMs
+# 每次运行都会变）时，显式打开写文件开关：
+SR_WRITE_SAMPLING=1 pnpm --filter @codexlike/agent-core exec vitest run \
   --config ../../.scratch/source-reduction/sampling.config.mjs
 
 # 票 04 投影测试

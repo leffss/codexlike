@@ -514,7 +514,8 @@ describe("terminal_read（工具级，fake 管理器）", () => {
     expect(result.output).toContain("暂无新输出");
     expect(result.output).toContain("会话仍在运行");
     expect(result.output).toContain("等待超时");
-    expect(result.output).toContain("1.5 秒");
+    // 真实时钟 + 250ms 分片会有累计漂移：容差断言保留「等待约 1.5 秒」语义
+    expect(result.output).toMatch(/1\.[456] 秒/);
     // 分片轮询：单次等待 ≤250ms，总耗时贴近 timeoutMs 而非单次挂死
     expect(readOptions.length).toBeGreaterThanOrEqual(5);
     for (const option of readOptions) {
@@ -1169,6 +1170,41 @@ describe("terminal_read（工具级，fake 管理器）", () => {
     expect(result.isError).toBe(true);
     expect(result.output).toContain("instant");
     expect(result.output).toContain("已被用户中断");
+  });
+
+  it("立即读恰逢中断且会话已退出：按已退出口径说明，不误报仍在运行", async () => {
+    let releaseInFlight: (() => void) | undefined;
+    const manager = fakeManager({
+      session: () => record({ status: "exited", exitCode: 3 }),
+      read: async () =>
+        new Promise<{ data: string; status: "exited"; exitCode: number }>(
+          (resolve) => {
+            releaseInFlight = () =>
+              resolve({
+                data: "final output\n",
+                status: "exited",
+                exitCode: 3,
+              });
+          }
+        ),
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const controller = new AbortController();
+    const pending = terminalRead.execute(
+      { sessionId: "session-1", waitFor: "none" },
+      context({ signal: controller.signal })
+    );
+    controller.abort();
+    releaseInFlight?.();
+
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("final output");
+    expect(result.output).toContain("会话已退出");
+    expect(result.output).toContain("退出码：3");
+    expect(result.output).not.toContain("仍在运行");
   });
 });
 

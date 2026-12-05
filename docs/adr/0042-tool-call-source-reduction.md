@@ -34,3 +34,4 @@ ADR 0033 的 `terminal_read` 等待语义由本文修订（`wait=true` 由「有
 - 终端硬指标：脚本化场景覆盖持续输出后静默、完全静默、会话退出、`output` / `none`、中断保留输出；真实任务抽样（test / build / dev server 启动）单命令 `terminal_read` ≤2 次，主任务工具调用总数相对基线下降 ≥25%；护栏为任务成功率不降、总耗时不变差。
 - `read_file` 观察指标：脚本测试断言连续投影窗口与续读提示；真实任务观察「同范围、无编辑」重复读下降 20%，不作硬门禁。
 - 数据与脚本：`.scratch/source-reduction/stats.mjs`、`.scratch/source-reduction/readfile-stats.mjs`；基线、符号与风险见同目录 `notes.md`。
+- 状态记录（2026-12-05 实现轮）：真实任务抽样**未执行**（环境无真实模型任务）；脚本化机制验证与 e2e 结果见 `.scratch/source-reduction/acceptance.md`。本轮不改设计，也不声称上述硬指标已达成。

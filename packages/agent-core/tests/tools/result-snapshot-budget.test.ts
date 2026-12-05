@@ -104,9 +104,9 @@ describe("read_file 超大结果的连续投影（ADR 0042）", () => {
     // 窗口是原输出的连续前缀：行号连续、每行完整、内容逐字一致。
     expect(shown).toEqual(sourceLines.slice(0, shown.length));
     expect(projected).toContain(
-      `共 1000 行，已显示 1–${shown.length} 行；续读用 read_file offset=${shown.length + 1}`
+      `本次读取共 1000 行，已显示 1–${shown.length} 行；续读用 read_file offset=${shown.length + 1}`
     );
-    expect(projected).toContain("完整内容可用 read_tool_result 分页补读");
+    expect(projected).toContain("本次结果完整内容可用 read_tool_result 分页补读");
     expect(projected).toContain(READ_FILE_REF);
   });
 
@@ -124,7 +124,7 @@ describe("read_file 超大结果的连续投影（ADR 0042）", () => {
     expect(shown).toEqual(sourceLines.slice(0, shown.length));
     const last = 500 + shown.length - 1;
     expect(projected).toContain(
-      `共 200 行，已显示 500–${last} 行；续读用 read_file offset=${last + 1}`
+      `本次读取共 200 行，已显示 500–${last} 行；续读用 read_file offset=${last + 1}`
     );
   });
 
@@ -175,7 +175,7 @@ describe("read_file 超大结果的连续投影（ADR 0042）", () => {
     const shown = numberedLines(projected);
     expect(shown.length).toBeGreaterThan(12);
     expect(shown).toEqual(sourceLines.slice(0, shown.length));
-    expect(projected).toContain("共 600 行");
+    expect(projected).toContain("本次读取共 600 行");
     expect(projected).toContain("来源未完整采集");
   });
 
@@ -189,6 +189,23 @@ describe("read_file 超大结果的连续投影（ADR 0042）", () => {
     expect(projected).toContain("投影已省略");
     expect(projected).toContain(READ_FILE_REF);
     expect(projected).not.toContain("续读用 read_file offset=");
+  });
+
+  it("首行本身超过窗口：退回通用头尾投影（完整行约束的明确取舍）", () => {
+    // minified 单行文件：一行就超 8 KiB，完整行约束下无法给出连续窗口
+    const longLine = `1\tSTART ${"x".repeat(9000)} END`;
+
+    const projected = projectReadFile(longLine);
+
+    expect(Buffer.byteLength(projected)).toBeLessThanOrEqual(
+      TOOL_RESULT_TEXT_BUDGET
+    );
+    expect(projected).not.toContain("续读用 read_file offset=");
+    expect(projected).toContain("投影已省略");
+    // 头尾都在：单行内容仍可辨认；不是 12 条碎片拼接
+    expect(projected).toContain("START");
+    expect(projected).toContain("END");
+    expect(numberedLines(projected).length).toBeLessThan(12);
   });
 
   it.each(["grep", "glob", "apply_patch"])(
