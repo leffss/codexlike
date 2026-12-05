@@ -23,6 +23,7 @@ import {
   assertCollapseInsets,
   closeApp,
   launchApp,
+  multiToolRound,
   prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
@@ -38,25 +39,6 @@ async function segmentOrder(window) {
       return inner === null ? null : inner.dataset.testid;
     });
   });
-}
-
-/**
- * 同一 finish 帧连续下发多个 tool_call（ADR 0041 的「工具轮次」= 一次模型
- * 响应发出的整批调用；helpers 的 toolCallRound 只发单个调用，造不出轮组）。
- */
-function multiToolRound(ctx, calls) {
-  ctx.send({
-    delta: {
-      tool_calls: calls.map(([id, name, args], index) => ({
-        index,
-        id,
-        type: "function",
-        function: { name, arguments: JSON.stringify(args) },
-      })),
-    },
-    finish_reason: null,
-  });
-  setTimeout(() => ctx.finishWith("tool_calls"), 20);
 }
 
 const LEGACY_USER = "旧数据分组说明标记：连续读取两个文件";
@@ -325,14 +307,14 @@ async function main() {
           "message-user",
           "thinking-fold",
           "process-text-block",
-          "tool-call-group",
-          "tool-call-card",
-          "tool-call-group",
-          "tool-call-card",
-          "tool-call-card",
+          "tool-call-group", // 第 1 轮失败前 2 张成功卡
+          "tool-call-card", // 失败卡（组外单列）
+          "tool-call-group", // 第 1 轮失败后 2 张成功卡
+          "tool-call-group", // 第 2 轮被失败切出的单卡片段（1 个调用）
+          "tool-call-card", // 第 2 轮失败卡（组外单列）
           "message-assistant",
         ]),
-      `轮完成后过程段应平铺常驻（思考锚点/中间正文卡/轮组/失败卡/轮组/单卡/最终正文）：${JSON.stringify(order)}`
+      `轮完成后过程段应平铺常驻（思考锚点/中间正文卡/轮组/失败卡/轮组/单卡片段/失败卡/最终正文）：${JSON.stringify(order)}`
     );
 
     // 同轮两段思考聚合为一个锚点（ADR 0041 二期票 05）：展开锚点后
@@ -370,26 +352,34 @@ async function main() {
       "单张工具卡摘要行应显示耗时"
     );
     assert(
-      (await window.getByTestId("tool-call-group-duration").count()) === 2,
-      "两个轮组组头都应显示跨度汇总"
+      (await window.getByTestId("tool-call-group-duration").count()) === 3,
+      "三个轮组组头都应显示跨度汇总（含第 2 轮单卡片段）"
     );
     console.log("[e2e] 过程段平铺常驻：思考锚点/中间正文卡/工具卡逐段自带耗时");
 
     // ---- 场景 2：按工具轮次成组 + 失败卡析出（ADR 0041）----
     const groups = window.getByTestId("tool-call-group");
+    // 第 1 轮失败前后两组 + 第 2 轮被失败切出的单卡片段（1 个调用）
     assert(
-      (await groups.count()) === 2,
-      `同一轮次的成功卡应被失败卡切成前后两组，实际 ${await groups.count()} 组`
+      (await groups.count()) === 3,
+      `第 1 轮两组 + 第 2 轮单卡片段组，实际 ${await groups.count()} 组`
+    );
+    const roundOneGroups = window.locator(
+      '[data-testid="tool-call-group"][data-round-number="1"]'
+    );
+    assert(
+      (await roundOneGroups.count()) === 2,
+      `同一轮次的成功卡应被失败卡切成前后两组，实际 ${await roundOneGroups.count()} 组`
     );
     const roundTitles = window.getByTestId("tool-call-round-title");
     assert(
-      (await roundTitles.count()) === 2,
-      "两个轮组头都应显示「第 N 轮工具调用」标题"
+      (await roundTitles.count()) === 3,
+      "轮组头（含单卡片段）都应显示「第 N 轮工具调用」标题"
     );
     for (let i = 0; i < 2; i++) {
-      const group = groups.nth(i);
+      const group = roundOneGroups.nth(i);
       assert(
-        (await group.getAttribute("data-tool-name")) === "read_file" &&
+        (await group.getAttribute("data-tool-name")) === null &&
           (await group.getAttribute("data-count")) === "2" &&
           (await group.getAttribute("data-round-number")) === "1",
         `轮组应统计第 1 轮的成功调用 × 2：${JSON.stringify({
@@ -411,13 +401,30 @@ async function main() {
       );
     }
     const roundIds = await Promise.all(
-      [0, 1].map((i) => groups.nth(i).getAttribute("data-tool-round-id"))
+      [0, 1].map((i) =>
+        roundOneGroups.nth(i).getAttribute("data-tool-round-id")
+      )
     );
     assert(
       typeof roundIds[0] === "string" &&
         roundIds[0] !== "" &&
         roundIds[0] === roundIds[1],
       `失败卡前后两组应指向同一工具轮次：${JSON.stringify(roundIds)}`
+    );
+    // 第 2 轮被失败卡切出的单卡片段仍带轮组头（轮次总调用数 2 > 1）
+    const roundTwoGroups = window.locator(
+      '[data-testid="tool-call-group"][data-round-number="2"]'
+    );
+    assert(
+      (await roundTwoGroups.count()) === 1 &&
+        (await roundTwoGroups.getAttribute("data-count")) === "1",
+      "第 2 轮单卡片段应保留一个 1 调用轮组"
+    );
+    assert(
+      (await roundTwoGroups
+        .getByTestId("tool-call-round-title")
+        .textContent()) === "第 2 轮工具调用 · 1 个调用",
+      "单卡片段组头应显示「第 2 轮工具调用 · 1 个调用」"
     );
     assert(
       (await window.getByTestId("tool-call-group-error").count()) === 0,
@@ -446,13 +453,13 @@ async function main() {
     );
     // 组头是单行行族、无展开体：只校验标题文字左缘（与工具卡徽章同口径）
     await assertCollapseInsets(
-      groups.nth(0).getByTestId("tool-call-group-toggle"),
+      roundOneGroups.nth(0).getByTestId("tool-call-group-toggle"),
       "轮组组头",
-      { title: groups.nth(0).getByTestId("tool-call-round-title") }
+      { title: roundOneGroups.nth(0).getByTestId("tool-call-round-title") }
     );
 
     // 展开组：原工具卡可见；内层卡开合不得收起组；再次点组头收起
-    const firstGroup = groups.nth(0);
+    const firstGroup = roundOneGroups.nth(0);
     await firstGroup.getByTestId("tool-call-group-toggle").click();
     await firstGroup.getByTestId("tool-call-group-items").waitFor();
     assert(
@@ -514,13 +521,19 @@ async function main() {
       failedDetail !== null && failedDetail.length > 0,
       "失败详情应在状态位可查（悬停提示）"
     );
-    // 轮次 2 的慢命令退出码 7 为失败，失败卡不进组 → 不出现「第 2 轮」组头
+    // 第 2 轮慢命令退出码 7 为失败：失败卡不进组；同轮成功卡成为
+    // 单卡片段轮组（B2），失败卡仍单列在组外
     assert(
-      (await window
-        .getByTestId("tool-call-round-title")
-        .filter({ hasText: "第 2 轮工具调用" })
-        .count()) === 0,
-      "含失败卡的轮次不应成组"
+      await termCard.evaluate(
+        (node) =>
+          node.closest('[data-testid="tool-call-group"]') === null &&
+          node.closest('[data-testid="tool-call-group-items"]') === null
+      ),
+      "第 2 轮失败卡应单列在轮组之外"
+    );
+    assert(
+      (await roundTwoGroups.getByTestId("tool-call-card").count()) === 0,
+      "第 2 轮轮组默认收起，只包含成功的单卡片段"
     );
     console.log(
       "[e2e] 按工具轮次成组 + 失败卡析出单列 + 原卡渲染 + 耗时/失败详情"
@@ -662,11 +675,11 @@ async function main() {
     // startedAt（缺 endedAt），组头不显示用时；默认收起不挂载原卡。
     const restoredGroups = window.getByTestId("tool-call-group");
     assert(
-      (await restoredGroups.count()) === 2,
-      `重启恢复后应按工具轮次恢复两个组，实际 ${await restoredGroups.count()} 组`
+      (await restoredGroups.count()) === 3,
+      `重启恢复后应按工具轮次恢复三个组（第 1 轮两组 + 第 2 轮单卡片段），实际 ${await restoredGroups.count()} 组`
     );
     assert(
-      (await window.getByTestId("tool-call-round-title").count()) === 2,
+      (await window.getByTestId("tool-call-round-title").count()) === 3,
       "重启恢复后组头仍显示「第 N 轮工具调用」"
     );
     assert(
@@ -756,7 +769,7 @@ async function main() {
       "旧组组头仍显示工具名"
     );
     assert(
-      (await window.getByTestId("tool-call-round-title").count()) === 2,
+      (await window.getByTestId("tool-call-round-title").count()) === 3,
       "旧数据注入不应影响新任务的轮组呈现"
     );
     assert(

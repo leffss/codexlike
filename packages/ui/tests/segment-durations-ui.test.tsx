@@ -275,6 +275,25 @@ describe("工具轮次组头（ADR 0041 票 02）", () => {
     expect(partial).not.toContain('data-testid="tool-call-group-duration"');
   });
 
+  it("组内打点倒挂时组头用时夹 0（不渲染负值）", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", {
+        toolRoundId: "r1",
+        startedAt: 5_000,
+        endedAt: 2_000,
+      }),
+      toolSeg("c2", {
+        toolRoundId: "r1",
+        startedAt: 6_000,
+        endedAt: 3_000,
+      }),
+    ]);
+    expect(html).toContain("第 1 轮工具调用 · 2 个调用");
+    expect(html).toContain('data-testid="tool-call-group-duration"');
+    expect(html).toContain(">0 秒</span>");
+  });
+
   it("单调用轮次直接显示原卡，不套组头；旧数据的同类相邻组头不变", () => {
     const singleRound = streamOf([
       userSeg(),

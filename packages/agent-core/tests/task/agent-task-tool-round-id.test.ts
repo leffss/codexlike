@@ -404,6 +404,11 @@ describe("AgentTask 工具轮次 id（ADR 0041）", () => {
     expect(results).toHaveLength(1);
     expect(calls[0]?.toolName).toBe("spawn_subagent");
     expect(calls[0]?.toolRoundId).toBeTruthy();
+    // 子代理段事件链携带同一轮次 id（ADR 0041 修复：只含 spawn 的轮次也占号）
+    const queued = events.find((event) => event.type === "subagent-queued");
+    expect(queued?.toolRoundId).toBe(calls[0]?.toolRoundId);
+    const started = events.find((event) => event.type === "subagent-start");
+    expect(started?.toolRoundId).toBe(calls[0]?.toolRoundId);
     expect(results[0]?.toolRoundId).toBe(calls[0]?.toolRoundId);
     expect(results[0]?.output).toContain("子代理报告");
     const stored = persistence.listToolCalls("task-1");

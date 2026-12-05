@@ -209,6 +209,12 @@ interface SubagentEntry {
   subagentId: string;
   /** 主任务 spawn_subagent 的宿主调用 ID（报告回流绑定键） */
   toolCallId: string;
+  /**
+   * 委派所属工具轮次 id（ADR 0041）：入队时从工具执行上下文捕获，
+   * 随 subagent-queued / subagent-start 事件透传（只含委派的轮次也占号）；
+   * 旧构造点缺失时不推断。
+   */
+  toolRoundId?: string;
   task: string;
   state: "queued" | "running" | "done";
   /**
@@ -323,6 +329,7 @@ export function createSubagentOrchestrator(
         task: previewDelegation(next.task),
         taskId: port.taskId,
         toolCallId: next.toolCallId,
+        toolRoundId: next.toolRoundId,
       });
       // 后台运行：结束（成功/失败/中断）后释放槽位并推进队列
       const task = runSubagent(next, signal).finally(() => {
@@ -825,6 +832,7 @@ export function createSubagentOrchestrator(
       const entry: SubagentEntry = {
         subagentId,
         toolCallId: context.toolCallId ?? subagentId,
+        toolRoundId: context.toolRoundId,
         task,
         state: "queued",
         // 档位快照在入队时捕获（spec：排队任务不读出队时的新值）
@@ -860,6 +868,7 @@ export function createSubagentOrchestrator(
         task: previewDelegation(task),
         taskId: port.taskId,
         toolCallId: context.toolCallId,
+        toolRoundId: context.toolRoundId,
       });
       // 立即尝试占位开跑；并发上限满则留在 FIFO 队列（前一个结束时推进）
       startQueued(context.signal);

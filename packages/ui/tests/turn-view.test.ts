@@ -431,13 +431,14 @@ describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
       toolSeg("c3", "u1", 2, { toolRoundId: "r2" }),
     ];
     const items = pipeline(segments);
-    expect(items.map((item) => item.kind)).toEqual(["group", "single"]);
+    expect(items.map((item) => item.kind)).toEqual(["round-group", "single"]);
     const group = items[0];
-    if (group?.kind !== "group") throw new Error("应为轮组");
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
     expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
-    expect(group.toolRoundId).toBe("r1");
-    expect(group.roundNumber).toBe(1);
-    expect(group.hasError).toBe(false);
+    expect(group.toolRound).toEqual({ id: "r1", number: 1 });
+    // 轮组是判别形态：不携带旧同类组的 toolName / hasError 字段
+    expect("toolName" in group).toBe(false);
+    expect("hasError" in group).toBe(false);
     expect(items[1]).toMatchObject({
       kind: "single",
       segment: { id: "c3", toolRoundId: "r2" },
@@ -458,9 +459,9 @@ describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
       segment.kind === "tool-call" ? { ...segment, running: false } : segment
     );
     const items = pipeline(completed);
-    expect(items.map((item) => item.kind)).toEqual(["group"]);
+    expect(items.map((item) => item.kind)).toEqual(["round-group"]);
     const group = items[0];
-    if (group?.kind !== "group") throw new Error("应为轮组");
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
     expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
   });
 
@@ -474,25 +475,44 @@ describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
       toolSeg("c6", "u1", 5, { toolRoundId: "" }),
     ];
     const items = pipeline(segments);
+    // 同一多调用轮（r1）被旧卡切成单卡片段：两段各带轮组头（1 个调用）
     expect(items.map((item) => item.kind)).toEqual([
-      "single",
+      "round-group",
       "group",
-      "single",
+      "round-group",
       "group",
     ]);
     // 旧数据的同类相邻组不带轮次字段，组头仍按工具名 × 计数呈现
     const legacy = items[1];
     if (legacy?.kind !== "group") throw new Error("应为旧同类组");
     expect(legacy.segments.map((segment) => segment.id)).toEqual(["c2", "c3"]);
-    expect(legacy.toolRoundId).toBeUndefined();
-    expect(legacy.roundNumber).toBeUndefined();
-    // 同一轮次被旧卡隔断：两段各自不足 2 张，保持单卡不回头合并
-    expect(items[0]).toMatchObject({ kind: "single", segment: { id: "c1" } });
-    expect(items[2]).toMatchObject({ kind: "single", segment: { id: "c4" } });
+    expect(legacy.toolName).toBe("read_file");
+    expect("toolRound" in legacy).toBe(false);
+    // 同一轮次被旧卡隔断：两段各自不足 2 张，不回头合并；仍是多调用轮片段
+    expect(items[0]).toMatchObject({ kind: "round-group" });
+    expect(items[2]).toMatchObject({ kind: "round-group" });
     // 空串 id 按缺失处理，与旧数据同样走同类相邻分组
     const emptyId = items[3];
     if (emptyId?.kind !== "group") throw new Error("应为旧同类组");
     expect(emptyId.segments.map((segment) => segment.id)).toEqual(["c5", "c6"]);
+  });
+
+  it("只含 spawn_subagent 的轮次也占号：子代理段携带的 toolRoundId 参与编号", () => {
+    const spawn = { ...subSeg("sub-1", "u1", 0, "done"), toolRoundId: "r0" };
+    const segments = [
+      spawn,
+      toolSeg("c1", "u1", 1, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 2, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "passthrough",
+      "round-group",
+    ]);
+    const group = items[1];
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
+    // 只含委派的轮次（r0）占第 1 号，后续工具轮组是第 2 轮
+    expect(group.toolRound.number).toBe(2);
   });
 
   it("轮次序号按原始段中该轮首次出现顺序从 1 编起（单调用轮也占号）", () => {
@@ -505,18 +525,19 @@ describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "single",
-      "group",
+      "round-group",
     ]);
     const groupAt = (index: number) => {
       const item = items[index];
-      if (item?.kind !== "group") throw new Error(`第 ${index} 项应为轮组`);
+      if (item?.kind !== "round-group")
+        throw new Error(`第 ${index} 项应为轮组`);
       return item;
     };
-    expect(groupAt(0).roundNumber).toBe(1);
+    expect(groupAt(0).toolRound.number).toBe(1);
     // 中间的单调用轮（r2）不渲染组头，但仍占用轮次序号
-    expect(groupAt(2).roundNumber).toBe(3);
+    expect(groupAt(2).toolRound.number).toBe(3);
     expect(groupAt(2).segments.map((segment) => segment.id)).toEqual([
       "c4",
       "c5",
@@ -536,7 +557,7 @@ function pipeline(segments: MessageSegment[]): ToolSequenceItem[] {
 function flatIds(items: ToolSequenceItem[]): string[] {
   return items.flatMap((item) => {
     if (item.kind === "single") return [item.segment.id];
-    if (item.kind === "group")
+    if (item.kind === "group" || item.kind === "round-group")
       return item.segments.map((segment) => segment.id);
     if (item.kind === "terminal-read") return item.calls.map((call) => call.id);
     if (item.kind === "thinking-fold")
@@ -556,17 +577,17 @@ describe("groupToolRounds：失败卡析出（ADR 0041 票 03）", () => {
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "single",
-      "group",
+      "round-group",
     ]);
     const before = items[0];
     const after = items[2];
-    if (before?.kind !== "group" || after?.kind !== "group")
+    if (before?.kind !== "round-group" || after?.kind !== "round-group")
       throw new Error("失败前后应各成一组");
     // 两段都指向同一工具轮次：序号相同
-    expect(before.roundNumber).toBe(1);
-    expect(after.roundNumber).toBe(1);
+    expect(before.toolRound.number).toBe(1);
+    expect(after.toolRound.number).toBe(1);
     expect(before.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
     expect(after.segments.map((segment) => segment.id)).toEqual(["c4", "c5"]);
     // 失败卡原时序位置、单行、带失败标记，不被任何组吞掉
@@ -577,19 +598,47 @@ describe("groupToolRounds：失败卡析出（ADR 0041 票 03）", () => {
     expect(flatIds(items)).toEqual(["c1", "c2", "c3", "c4", "c5"]);
   });
 
-  it("失败卡前后各只剩一张成功卡时全部单卡（单调用不套头优先于失败切组）", () => {
+  it("多调用轮被失败卡切出的单卡片段仍渲染轮组头（1 个调用）", () => {
     const segments = [
       toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
       toolSeg("c2", "u1", 1, { toolRoundId: "r1", isError: true }),
       toolSeg("c3", "u1", 2, { toolRoundId: "r1" }),
     ];
     const items = pipeline(segments);
+    // 轮次总调用数 3 > 1：失败前后的成功卡各自是一个单卡片段，仍带轮组头
     expect(items.map((item) => item.kind)).toEqual([
+      "round-group",
       "single",
-      "single",
-      "single",
+      "round-group",
     ]);
+    const before = items[0];
+    const after = items[2];
+    if (before?.kind !== "round-group" || after?.kind !== "round-group")
+      throw new Error("失败前后应各是一个轮组");
+    expect(before.toolRound).toEqual({ id: "r1", number: 1 });
+    expect(after.toolRound).toEqual({ id: "r1", number: 1 });
+    expect(before.segments.map((segment) => segment.id)).toEqual(["c1"]);
+    expect(after.segments.map((segment) => segment.id)).toEqual(["c3"]);
+    expect(items[1]).toMatchObject({
+      kind: "single",
+      segment: { id: "c2", isError: true },
+    });
     expect(flatIds(items)).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("轮次总调用数 =1 时仍不套组头（单调用轮）", () => {
+    const single = pipeline([toolSeg("s1", "u1", 0, { toolRoundId: "r1" })]);
+    expect(single.map((item) => item.kind)).toEqual(["single"]);
+    // update_plan 不参与按轮分组，也不算作可成组调用：同轮只有一张成功卡时保持单卡
+    const withPlan = pipeline([
+      toolSeg("s1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("p1", "u1", 1, {
+        toolRoundId: "r1",
+        toolName: "update_plan",
+        arguments: JSON.stringify([{ content: "一步", status: "in_progress" }]),
+      }),
+    ]);
+    expect(withPlan.map((item) => item.kind)).toEqual(["single", "single"]);
   });
 
   it("只有失败卡的轮次仍占轮次序号，后续轮组序号随之递增", () => {
@@ -599,14 +648,14 @@ describe("groupToolRounds：失败卡析出（ADR 0041 票 03）", () => {
       toolSeg("c3", "u1", 2, { toolRoundId: "r2" }),
     ];
     const items = pipeline(segments);
-    expect(items.map((item) => item.kind)).toEqual(["single", "group"]);
+    expect(items.map((item) => item.kind)).toEqual(["single", "round-group"]);
     expect(items[0]).toMatchObject({
       kind: "single",
       segment: { id: "c1", isError: true },
     });
     const group = items[1];
-    if (group?.kind !== "group") throw new Error("应为轮组");
-    expect(group.roundNumber).toBe(2);
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
+    expect(group.toolRound.number).toBe(2);
   });
 });
 
@@ -637,19 +686,19 @@ describe("groupToolRounds：terminal_read 锚点边界（ADR 0033 票 03）", ()
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "terminal-read",
-      "group",
+      "round-group",
     ]);
     const before = items[0];
     const anchor = items[1];
     const after = items[2];
-    if (before?.kind !== "group" || after?.kind !== "group")
+    if (before?.kind !== "round-group" || after?.kind !== "round-group")
       throw new Error("锚点前后应各成一组");
     if (anchor?.kind !== "terminal-read") throw new Error("应为 read 锚点");
     // 锚点位于首个 read 的时序位置，前后两组同轮同号
-    expect(before.roundNumber).toBe(1);
-    expect(after.roundNumber).toBe(1);
+    expect(before.toolRound.number).toBe(1);
+    expect(after.toolRound.number).toBe(1);
     expect(before.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
     expect(after.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
     expect(anchor.calls.map((call) => call.id)).toEqual(["r1"]);
@@ -671,9 +720,9 @@ describe("groupToolRounds：terminal_read 锚点边界（ADR 0033 票 03）", ()
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "single",
-      "group",
+      "round-group",
     ]);
     expect(items[1]).toMatchObject({
       kind: "single",
@@ -694,18 +743,18 @@ describe("groupToolRounds：terminal_read 锚点边界（ADR 0033 票 03）", ()
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "terminal-read",
       "passthrough",
-      "group",
+      "round-group",
     ]);
     const anchor = items[1];
     if (anchor?.kind !== "terminal-read") throw new Error("应为 read 锚点");
     expect(anchor.calls.map((call) => call.id)).toEqual(["r1", "r2"]);
     const after = items[3];
-    if (after?.kind !== "group") throw new Error("锚点后应成组");
+    if (after?.kind !== "round-group") throw new Error("锚点后应成组");
     expect(after.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
-    expect(after.roundNumber).toBe(1);
+    expect(after.toolRound.number).toBe(1);
   });
 
   it("只有 read 锚点的轮次仍占轮次序号，后续轮组序号递增", () => {
@@ -715,10 +764,13 @@ describe("groupToolRounds：terminal_read 锚点边界（ADR 0033 票 03）", ()
       toolSeg("c2", "u1", 2, { toolRoundId: "r2" }),
     ];
     const items = pipeline(segments);
-    expect(items.map((item) => item.kind)).toEqual(["terminal-read", "group"]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "terminal-read",
+      "round-group",
+    ]);
     const group = items[1];
-    if (group?.kind !== "group") throw new Error("应为轮组");
-    expect(group.roundNumber).toBe(2);
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
+    expect(group.toolRound.number).toBe(2);
   });
 });
 
@@ -745,9 +797,9 @@ describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "single",
-      "group",
+      "round-group",
     ]);
     expect(items[1]).toMatchObject({
       kind: "single",
@@ -755,10 +807,10 @@ describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
     });
     const before = items[0];
     const after = items[2];
-    if (before?.kind !== "group" || after?.kind !== "group")
+    if (before?.kind !== "round-group" || after?.kind !== "round-group")
       throw new Error("计划前后应各成一组");
-    expect(before.roundNumber).toBe(1);
-    expect(after.roundNumber).toBe(1);
+    expect(before.toolRound.number).toBe(1);
+    expect(after.toolRound.number).toBe(1);
     expect(flatIds(items)).toEqual(["c1", "c2", "p1", "c3", "c4"]);
   });
 
@@ -773,11 +825,11 @@ describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
     expect(items.map((item) => item.kind)).toEqual([
       "single",
       "single",
-      "group",
+      "round-group",
     ]);
     expect(flatIds(items)).toEqual(["p1", "p2", "c1", "c2"]);
     const group = items[2];
-    if (group?.kind !== "group") throw new Error("应为轮组");
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
     expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
   });
 
@@ -792,11 +844,11 @@ describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
     expect(items.map((item) => item.kind)).toEqual([
       "single",
       "single",
-      "group",
+      "round-group",
     ]);
     const group = items[2];
-    if (group?.kind !== "group") throw new Error("应为轮组");
-    expect(group.roundNumber).toBe(2);
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
+    expect(group.toolRound.number).toBe(2);
   });
 
   it("只有计划更新的轮次仍占轮次序号，后续轮组序号递增", () => {
@@ -806,10 +858,10 @@ describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
       toolSeg("c2", "u1", 2, { toolRoundId: "r2" }),
     ];
     const items = pipeline(segments);
-    expect(items.map((item) => item.kind)).toEqual(["single", "group"]);
+    expect(items.map((item) => item.kind)).toEqual(["single", "round-group"]);
     const group = items[1];
-    if (group?.kind !== "group") throw new Error("应为轮组");
-    expect(group.roundNumber).toBe(2);
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
+    expect(group.toolRound.number).toBe(2);
   });
 });
 
@@ -834,16 +886,16 @@ describe("groupToolRounds：透传段打断工具组（票 03）", () => {
       ];
       const items = pipeline(segments);
       expect(items.map((item) => item.kind)).toEqual([
-        "group",
+        "round-group",
         "passthrough",
-        "group",
+        "round-group",
       ]);
       const before = items[0];
       const after = items[2];
-      if (before?.kind !== "group" || after?.kind !== "group")
+      if (before?.kind !== "round-group" || after?.kind !== "round-group")
         throw new Error("透传段前后应各成一组");
-      expect(before.roundNumber).toBe(1);
-      expect(after.roundNumber).toBe(1);
+      expect(before.toolRound.number).toBe(1);
+      expect(after.toolRound.number).toBe(1);
       expect(before.segments.map((segment) => segment.id)).toEqual([
         "c1",
         "c2",
@@ -852,7 +904,7 @@ describe("groupToolRounds：透传段打断工具组（票 03）", () => {
     }
   );
 
-  it("透传段把同轮切成两段单卡时保持三段单卡（不因同轮回头合并）", () => {
+  it("透传段把多调用轮切成两个单卡片段：各带轮组头、不因同轮回头合并", () => {
     const segments: MessageSegment[] = [
       toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
       thinkSeg("t1", "u1", 1),
@@ -860,10 +912,16 @@ describe("groupToolRounds：透传段打断工具组（票 03）", () => {
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "single",
+      "round-group",
       "passthrough",
-      "single",
+      "round-group",
     ]);
+    const before = items[0];
+    const after = items[2];
+    if (before?.kind !== "round-group" || after?.kind !== "round-group")
+      throw new Error("透传段两侧应为单卡轮组");
+    expect(before.segments.map((segment) => segment.id)).toEqual(["c1"]);
+    expect(after.segments.map((segment) => segment.id)).toEqual(["c2"]);
     expect(flatIds(items)).toEqual(["c1", "t1", "c2"]);
   });
 });
@@ -885,16 +943,15 @@ describe("groupToolRounds：普通工具参与按轮分组（票 03）", () => {
       }),
     ];
     const items = pipeline(segments);
-    expect(items.map((item) => item.kind)).toEqual(["group"]);
+    expect(items.map((item) => item.kind)).toEqual(["round-group"]);
     const group = items[0];
-    if (group?.kind !== "group") throw new Error("应为轮组");
+    if (group?.kind !== "round-group") throw new Error("应为轮组");
     expect(group.segments.map((segment) => segment.id)).toEqual([
       "c1",
       "c2",
       "c3",
     ]);
-    expect(group.roundNumber).toBe(1);
-    expect(group.toolRoundId).toBe("r1");
+    expect(group.toolRound).toEqual({ id: "r1", number: 1 });
   });
 });
 
@@ -910,8 +967,8 @@ describe("groupToolRounds：旧数据回退路径的边界（票 03）", () => {
     const group = items[0];
     if (group?.kind !== "group") throw new Error("应为旧同类组");
     expect(group.hasError).toBe(true);
-    expect(group.toolRoundId).toBeUndefined();
-    expect(group.roundNumber).toBeUndefined();
+    expect(group.toolName).toBe("read_file");
+    expect("toolRound" in group).toBe(false);
     expect(group.segments.map((segment) => segment.id)).toEqual([
       "c1",
       "c2",
@@ -956,12 +1013,12 @@ describe("groupToolRounds：旧数据回退路径的边界（票 03）", () => {
       segment.kind === "tool-call" ? { ...segment, running: false } : segment
     );
     const items = pipeline(completed);
+    // 完成态：多调用轮（3 个调用）被失败卡切成两个单卡片段，各带轮组头
     expect(items.map((item) => item.kind)).toEqual([
+      "round-group",
       "single",
-      "single",
-      "single",
+      "round-group",
     ]);
-    // c1 前后被失败卡隔断且各不足 2 张：仍不套组头
     expect(flatIds(items)).toEqual(["c1", "c2", "c3"]);
   });
 
@@ -974,10 +1031,15 @@ describe("groupToolRounds：旧数据回退路径的边界（票 03）", () => {
     ];
     const items = pipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
-      "group",
+      "round-group",
       "single",
-      "single",
+      "round-group",
     ]);
+    // 失败后的 c4 是多调用轮切出的单卡片段：带「1 个调用」轮组头
+    const tail = items[2];
+    if (tail?.kind !== "round-group") throw new Error("失败后应为单卡轮组");
+    expect(tail.segments.map((segment) => segment.id)).toEqual(["c4"]);
+    expect(tail.toolRound).toEqual({ id: "r1", number: 1 });
     expect(flatIds(items)).toEqual(["c1", "c2", "c3", "c4"]);
   });
 });
@@ -1122,15 +1184,15 @@ describe("foldTurnThinking：思考卡按轮聚合（ADR 0041 二期票 05）", 
     const items = thinkingPipeline(segments);
     expect(items.map((item) => item.kind)).toEqual([
       "thinking-fold",
-      "group",
-      "group",
+      "round-group",
+      "round-group",
     ]);
     const [, first, second] = items;
-    if (first?.kind !== "group" || second?.kind !== "group")
+    if (first?.kind !== "round-group" || second?.kind !== "round-group")
       throw new Error("应为两个轮组");
-    expect(first.toolRoundId).toBe("r1");
+    expect(first.toolRound.id).toBe("r1");
     expect(first.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
-    expect(second.toolRoundId).toBe("r2");
+    expect(second.toolRound.id).toBe("r2");
     expect(second.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
   });
 });
@@ -1175,7 +1237,7 @@ describe("summarizeProcessItems：只看正文摘要（ADR 0041 二期票 06）"
     expect(items.map((item) => item.kind)).toEqual([
       "passthrough", // 思考单卡
       "passthrough", // 中间正文
-      "group", // 两张成功工具卡
+      "round-group", // 两张成功工具卡
       "single", // 失败卡
       "passthrough", // 错误段
       "passthrough", // 交互问答
@@ -1209,7 +1271,7 @@ describe("summarizeProcessItems：只看正文摘要（ADR 0041 二期票 06）"
     ]);
     expect(items.map((item) => item.kind)).toEqual([
       "thinking-fold",
-      "group",
+      "round-group",
       "passthrough",
     ]);
     expect(summarizeProcessItems(items, "final")).toEqual({
@@ -1307,6 +1369,61 @@ describe("summarizeProcessItems：只看正文摘要（ADR 0041 二期票 06）"
     ]);
     expect(failed[0]?.kind).toBe("terminal-read");
     expect(summarizeProcessItems(failed, "final")).toBeNull();
+  });
+
+  it("子代理段与终端段的 ISO 起止时刻计入摘要用时（少计回归）", () => {
+    const subagent: SubagentSegment = {
+      ...subSeg("sub-iso", "u1", 1_000, "done"),
+      startedAt: "2026-12-05T08:00:00.000Z",
+      endedAt: "2026-12-05T08:00:02.500Z",
+    };
+    const terminal: MessageSegment = {
+      kind: "terminal",
+      id: "term-iso",
+      seq: ++nextSeq,
+      turnId: "u1",
+      responseId: null,
+      sessionId: "term-iso",
+      name: "git-bash · 1",
+      shell: "git-bash",
+      origin: "user",
+      status: "exited",
+      createdAt: "2026-12-05T08:00:10.000Z",
+      exitedAt: "2026-12-05T08:00:11.000Z",
+    };
+    const items = presentation([
+      subagent,
+      terminal,
+      textSeg("final", "u1", 20_000),
+    ]);
+    expect(summarizeProcessItems(items, "final")).toEqual({
+      count: 2,
+      durationMs: 2_500 + 1_000,
+      firstIndex: 0,
+    });
+  });
+
+  it("负耗时夹 0：思考聚合与摘要用时都不出现负值", () => {
+    const folded = presentation([
+      // 打点倒挂：endedAt 早于 at
+      thinkSeg("t1", "u1", 5_000, { endedAt: 1_000 }),
+      thinkSeg("t2", "u1", 6_000, { endedAt: 7_000 }),
+    ]);
+    const fold = folded[0];
+    if (fold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(fold.durationMs).toBe(1_000);
+
+    const summary = summarizeProcessItems(
+      presentation([
+        toolSeg("c1", "u1", 5_000, {
+          toolRoundId: "r1",
+          endedAt: 1_000,
+        }),
+        textSeg("final", "u1", 6_000),
+      ]),
+      "final"
+    );
+    expect(summary).toEqual({ count: 1, durationMs: 0, firstIndex: 0 });
   });
 
   it("子代理标记与终端标记作为过程段收起", () => {

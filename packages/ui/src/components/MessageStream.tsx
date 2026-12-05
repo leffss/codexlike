@@ -84,7 +84,7 @@ import { InteractionHistory } from "./InteractionHistory";
 import { SubagentStreamMarker } from "./SubagentStreamMarker";
 import { TerminalStreamMarker } from "./TerminalStreamMarker";
 import { ToolCallCard } from "./ToolCallCard";
-import { ToolGroupView } from "./ToolSequence";
+import { ToolGroupView, ToolRoundGroupView } from "./ToolSequence";
 import { UserMessageNavigator } from "./UserMessageNavigator";
 import { PlanMarkerRow } from "./WorkPlanCard";
 
@@ -761,7 +761,7 @@ function TurnGroupItem(props: {
         )}
         {sequence.map((item, index) => {
           const key =
-            item.kind === "group"
+            item.kind === "group" || item.kind === "round-group"
               ? `group-${item.segments[0]?.id}`
               : item.kind === "terminal-read"
                 ? `terminal-read-${item.sessionId}`
@@ -814,9 +814,9 @@ function TurnGroupItem(props: {
 }
 
 /**
- * 呈现序列的形态分派（spec 用户故事 29）：passthrough / single / group /
- * terminal-read / thinking-fold 分派，自身不挂 Hook——提前 return 之后
- * 调用 hook 违反 Rules of Hooks，折叠开合由固定子组件承载。
+ * 呈现序列的形态分派（spec 用户故事 29）：passthrough / single / 旧同类组 /
+ * 工具轮组 / terminal-read / thinking-fold 分派，自身不挂 Hook——提前 return
+ * 之后调用 hook 违反 Rules of Hooks，折叠开合由固定子组件承载。
  */
 function ToolSequenceView(props: {
   item: ToolSequenceItem;
@@ -885,6 +885,7 @@ function ToolSequenceView(props: {
     }
     return <ToolCallCard call={item.segment} />;
   }
+  if (item.kind === "round-group") return <ToolRoundGroupView item={item} />;
   return <ToolGroupView item={item} />;
 }
 

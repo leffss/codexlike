@@ -17,6 +17,26 @@ export function assert(condition, message) {
 }
 
 /**
+ * 同一 finish 帧连续下发多个 tool_call（ADR 0041 的「工具轮次」= 一次模型
+ * 响应发出的整批调用；ctx.toolCallRound 只发单个调用，造不出轮组）。
+ * 场景脚本共享（过程段 / 只看正文等），保持轮组 fixture 同构。
+ */
+export function multiToolRound(ctx, calls) {
+  ctx.send({
+    delta: {
+      tool_calls: calls.map(([id, name, args], index) => ({
+        index,
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      })),
+    },
+    finish_reason: null,
+  });
+  setTimeout(() => ctx.finishWith("tool_calls"), 20);
+}
+
+/**
  * 票04 窗口底线后的窄窗基线（审查修复 4 归一处，六场景共用）：底线
  * minWidth=1000 之后，640/900 已缩不到、1000 压在底线上——minWidth 夹紧
  * 与 DPI 取整下 innerWidth 的精确断言（=== width）与上限断言（<= width）

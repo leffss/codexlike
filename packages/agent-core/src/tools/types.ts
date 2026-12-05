@@ -50,6 +50,12 @@ export interface ToolExecutionContext {
    */
   toolCallId?: string;
   /**
+   * 本次调用所属工具轮次 id（ADR 0041）：与 tool-call / tool-result 事件和
+   * 落库记录同源。spawn_subagent 随 subagent-queued / subagent-start 事件
+   * 转发，使只含委派的轮次也参与呈现层轮次编号；其余工具可忽略。
+   */
+  toolRoundId?: string;
+  /**
    * 运行时身份（绝不取自模型参数）：主任务为 null、子代理为其 id。
    * 终端会话创建者归属（ADR 0033 修订）与主代理专属工具判定共用。
    */

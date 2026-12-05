@@ -862,6 +862,8 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         // 主任务执行者身份（终端会话创建者归属，ADR 0033 修订）
                         executorId: null,
                         toolCallId: call.hostCallId,
+                        // 工具轮次 id（ADR 0041）：spawn_subagent 随子代理事件透传
+                        toolRoundId,
                         signal,
                         profile,
                         // 档位快照与模型随 profile 同一通道转发（spawn_subagent 入队捕获）
@@ -882,6 +884,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       // 主任务执行者身份（终端会话创建者归属，ADR 0033 修订）
                       executorId: null,
                       toolCallId: call.hostCallId,
+                      toolRoundId,
                       signal,
                       profile,
                       thinkingEffort: effort,
