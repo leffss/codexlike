@@ -59,6 +59,7 @@ import { buildTaskStatus } from "./status";
 import { listWorkspaceFiles } from "./workspace-files";
 import { prepareTaskWorkspace } from "./worktree-flow";
 import { canonicalWorkspacePath, workspaceSharing } from "./workspace-sharing";
+import type { WorktreeAdmission } from "../git/worktree-admission";
 import {
   IPC,
   type GoalSendOptions,
@@ -103,6 +104,7 @@ export function registerTaskHandlers(options: {
    * （单测装配既有行为不变）。
    */
   terminalSessions?: TerminalSessionManager;
+  admission?: WorktreeAdmission;
 }): TaskExitRuntime & {
   startInputQueues(): void;
   pumpTaskQueue(): void;
@@ -128,6 +130,21 @@ export function registerTaskHandlers(options: {
   } = options;
   let exiting = false;
   let stopping = false;
+  let admissionStop = new AbortController();
+  const admission = options.admission;
+  const preparations = new Map<string, AbortController>();
+  function preparationSignal(taskId: string) {
+    let controller = preparations.get(taskId);
+    if (!controller) {
+      controller = new AbortController();
+      preparations.set(taskId, controller);
+    }
+    return controller.signal;
+  }
+  function cancelPreparation(taskId: string, reason = "执行准备已取消") {
+    preparations.get(taskId)?.abort(new Error(reason));
+    preparations.delete(taskId);
+  }
   const deferredStarts = new Set<() => void>();
   // 每条运行中的消息流登记一个 AbortController：停止按钮（tasks:interrupt）→
   // abort 贯穿流式输出与工具执行（长命令子进程树终止）
@@ -150,6 +167,12 @@ export function registerTaskHandlers(options: {
   const management = createTaskManagement(manager, executions, {
     isGoalRunning: goals.isRunning,
   });
+  admission?.setRunningWorkspaces(() =>
+    manager
+      .list()
+      .filter((record) => management.execution(record.id)?.running)
+      .map((record) => record.workspacePath)
+  );
   const membership = createTaskMembership(manager, management);
   const starts = new Map<string, Promise<TaskRecord>>();
   const workbench = registerWorkbenchHandlers(manager, profiles);
@@ -282,6 +305,8 @@ export function registerTaskHandlers(options: {
     // 目标循环（管理规则的执行态另把它算作执行中）：互锁不依赖登记持有。
     isBusy: (taskId) =>
       exiting ||
+      (admission?.blocked(manager.get(taskId)?.record.workspacePath ?? "") ??
+        false) ||
       (management.execution(taskId, true)?.running ?? false) ||
       taskQueue.isQueued(taskId) ||
       goals.isRunning(taskId),
@@ -305,6 +330,11 @@ export function registerTaskHandlers(options: {
         }
       }
     },
+  });
+  admission?.onRelease(() => {
+    if (exiting) return;
+    for (const record of manager.list()) queues.pump(record.id);
+    runQueuePump();
   });
 
   /** 队列消费的发送：走发送主路径；启动成功即返回，流结束经 onSettled 回调。 */
@@ -845,6 +875,7 @@ export function registerTaskHandlers(options: {
     if (text.trim() === "") {
       throw new Error("消息内容不能为空");
     }
+    const pendingSignal = preparationSignal(taskId);
     const saved = manager.readWorkbench(workbenchKey({ kind: "task", taskId }));
     const { approvalMode } = input;
     let profileId = input.profileId;
@@ -901,6 +932,7 @@ export function registerTaskHandlers(options: {
     if (profile === undefined) {
       throw new Error("所选 Provider Profile 不存在，请重新选择模型");
     }
+    await admission?.prepare(task.record.workspacePath);
 
     // 输入队列（票 01）：任务忙时不再报错，而是入队（主进程单一真相）。
     // 入队即快照发送参数（Profile / 思考档位 / 审批模式 / @引用），消费按快照发。
@@ -914,7 +946,11 @@ export function registerTaskHandlers(options: {
       }
       // 排队任务在输入队列语义上视同忙（票 04 / ADR 0022）：排队期间再发的
       // 消息进入该任务输入队列，开跑后的轮末按序自动发出——防排队期间消息丢失。
-      if ((executionState?.running ?? false) || taskQueue.isQueued(taskId)) {
+      if (
+        (executionState?.running ?? false) ||
+        taskQueue.isQueued(taskId) ||
+        (!queues.isPaused(taskId) && queues.snapshot(taskId).length > 0)
+      ) {
         queues.enqueue(taskId, {
           text,
           mentionPaths: mentionPaths ?? [],
@@ -935,15 +971,51 @@ export function registerTaskHandlers(options: {
     );
 
     // await 后复查退出闸门；已到达的异步发送不能在 flush 期间偷启动。
-    await resumeAcceptedStart();
+    do {
+      await resumeAcceptedStart();
+      if (!fromUser || queues.isPaused(taskId))
+        await admission?.wait(
+          task.record.workspacePath,
+          AbortSignal.any([
+            admissionStop.signal,
+            pendingSignal,
+            ...(input.preparationSignal ? [input.preparationSignal] : []),
+          ])
+        );
+    } while (
+      (!fromUser || queues.isPaused(taskId)) &&
+      admission?.blocked(task.record.workspacePath)
+    );
     assertOpen();
     // 准备期间的停止/归档/移除已经撤销这次意图；必须与占位在同一同步段复查。
     input.preparationSignal?.throwIfAborted();
+    pendingSignal.throwIfAborted();
     if (fromGoalLoop) {
       // 轮间窗口里目标可能已被停止 / 暂停 / 清除：循环不在进行就不再发起续跑轮
       // （目标已离开进行中，队列与并发名额由调用方在循环结束后唤醒）
       if (!goals.isRunning(taskId)) return;
     } else if (fromUser) {
+      // Re-route after asynchronous preparation: another send or commit may
+      // have occupied the workspace while this accepted input was preparing.
+      const state = management.execution(taskId);
+      if (state?.waitingForUser)
+        throw new Error("任务正在等待审批或问答，请先回应后再发送");
+      if (
+        state?.running ||
+        taskQueue.isQueued(taskId) ||
+        (!queues.isPaused(taskId) && queues.snapshot(taskId).length > 0)
+      ) {
+        queues.enqueue(taskId, {
+          text,
+          mentionPaths: mentionPaths ?? [],
+          providerProfileId: profile.id,
+          model: modelName,
+          thinkingEffort: effortSnapshot,
+          collaborationMode,
+          approvalMode: approvalSnapshot as ApprovalMode,
+        });
+        return;
+      }
       // 全局任务并发闸门（任务并发上限票 02，ADR 0022）：任何执行开始前判定，
       // 与下方 beginExecution 占坑在同一同步段（无交错窗口，判定后立即占坑）。
       // 用户直发满员：连同参数快照入任务排队静默返回（排队而非拒绝），
@@ -964,6 +1036,18 @@ export function registerTaskHandlers(options: {
         // 开跑走内部消费路径不经过 beginInterjection，插话意图在此登记，
         // 开跑轮末经 onIdle 恢复队列消费——与不满员时的直发插话语义一致。
         if (queues.isPaused(taskId)) queues.beginInterjection(taskId);
+        return;
+      }
+      if (admission?.blocked(task.record.workspacePath)) {
+        queues.enqueue(taskId, {
+          text,
+          mentionPaths: mentionPaths ?? [],
+          providerProfileId: profile.id,
+          model: modelName,
+          thinkingEffort: effortSnapshot,
+          collaborationMode,
+          approvalMode: approvalSnapshot as ApprovalMode,
+        });
         return;
       }
     } else if (taskQueue.isFull()) {
@@ -1114,6 +1198,7 @@ export function registerTaskHandlers(options: {
   );
 
   /** 渲染层发送入口（tasks.send IPC）：忙时入队、等待用户交互时拒绝、空闲直发。 */
+  const acceptingInputs = new Map<unknown, Promise<void>>();
   async function send(
     taskId: unknown,
     text: unknown,
@@ -1124,17 +1209,31 @@ export function registerTaskHandlers(options: {
     model?: unknown,
     collaborationMode?: unknown
   ) {
-    await deliverMessage({
-      source: "user",
-      collaborationMode,
-      taskId,
-      text,
-      profileId,
-      model,
-      mentionPaths,
-      thinkingEffort,
-      approvalMode,
-    });
+    // Keep acceptance order across credential/Git discovery awaits. Once
+    // accepted, the existing input/task queues own all scheduling and storage.
+    const previous = acceptingInputs.get(taskId);
+    const deliver = () =>
+      deliverMessage({
+        source: "user",
+        collaborationMode,
+        taskId,
+        text,
+        profileId,
+        model,
+        mentionPaths,
+        thinkingEffort,
+        approvalMode,
+      });
+    const accepted = previous
+      ? previous.catch(() => {}).then(deliver)
+      : deliver();
+    acceptingInputs.set(taskId, accepted);
+    try {
+      await accepted;
+    } finally {
+      if (acceptingInputs.get(taskId) === accepted)
+        acceptingInputs.delete(taskId);
+    }
   }
 
   /**
@@ -1220,6 +1319,7 @@ export function registerTaskHandlers(options: {
       if (typeof taskId !== "string") {
         throw new Error("interrupt：taskId 必须是字符串");
       }
+      cancelPreparation(taskId);
       // 本次停止是否让目标离开进行中（Stop = 暂停，ADR 0035）：循环在本进程存活
       //（在途回合 / 判定在途 / 轮间窗口），或本次调用直接把尚未开跑的目标转
       // 已暂停。循环存活状态取停止之前的值——下方的 goals.pause 会结束循环。
@@ -1397,6 +1497,7 @@ export function registerTaskHandlers(options: {
       }
       // 先在同一同步操作点检查活动状态并写入；拒绝时不释放浏览器或中断任务。
       const result = management.archive(taskId, archived);
+      if (archived) cancelPreparation(taskId, "任务已归档，请先恢复再发送");
       if (archived && result) {
         // 归档出队（票 02）：排队中的任务一并移出，否则开跑重试会因
         // assertCanExecute 拒绝已归档而堵住整条 FIFO 队列。
@@ -1425,6 +1526,7 @@ export function registerTaskHandlers(options: {
         await closeTaskSessions(terminalSessions, taskId);
       }
       const removed = management.removeTask(taskId, true);
+      cancelPreparation(taskId, "任务不存在或已移除");
       if (removed !== null) dropRemovedTask(removed);
       // 永久删除只删应用内记录，不触发磁盘回收（ADR 0040）：
       // 工作区目录、tasks/<id>/workspace 与托管 Worktree 一律保留。
@@ -1565,13 +1667,22 @@ export function registerTaskHandlers(options: {
           if (task === null) {
             throw new Error("任务不存在或已损坏");
           }
+          const pendingSignal = preparationSignal(taskId);
           const profile = (await profiles.list()).find(
             (candidate: ProviderProfile) => candidate.id === profileId
           );
           if (profile === undefined) {
             throw new Error("所选 Provider Profile 不存在，请重新选择模型");
           }
-          await resumeAcceptedStart();
+          await admission?.prepare(task.record.workspacePath);
+          do {
+            await resumeAcceptedStart();
+            await admission?.wait(
+              task.record.workspacePath,
+              AbortSignal.any([admissionStop.signal, pendingSignal])
+            );
+          } while (admission?.blocked(task.record.workspacePath));
+          pendingSignal.throwIfAborted();
           assertOpen();
           // 目标进行中（ADR 0035）：压缩会改写完成判定所依赖的完整历史，先暂停
           // 目标——与渲染层的命令提示同一口径（规格故事 18）。目标循环期间任务
@@ -1922,7 +2033,29 @@ export function registerTaskHandlers(options: {
         (async () => {
           if (typeof taskId !== "string" || !taskId.trim())
             throw new Error("恢复目标：参数不合法");
-          // 首个 await 之前是同一同步段：前置检查通过到目标转回进行中之间无交错窗口
+          // 提交等待发生在目标转回进行中之前；解除后同步复查并建立目标循环。
+          assertGoalResumable(taskId);
+          const goal = JSON.stringify(manager.goal(taskId));
+          const pendingSignal = preparationSignal(taskId);
+          const workspace = manager.get(taskId)!.record.workspacePath;
+          await admission?.prepare(workspace);
+          do {
+            await resumeAcceptedStart();
+            try {
+              await admission?.wait(
+                workspace,
+                AbortSignal.any([admissionStop.signal, pendingSignal])
+              );
+            } catch (error) {
+              if (pendingSignal.aborted) return manager.goal(taskId);
+              throw error;
+            }
+          } while (admission?.blocked(workspace));
+          if (
+            pendingSignal.aborted ||
+            JSON.stringify(manager.goal(taskId)) !== goal
+          )
+            return manager.goal(taskId);
           assertGoalResumable(taskId);
           const result = await goals.resume(taskId);
           if (!result.started && result.paused) throw new Error(result.reason);
@@ -1977,6 +2110,7 @@ export function registerTaskHandlers(options: {
           const loopAlive = goals.isRunning(taskId);
           // 状态机先于一切：转换被拒绝（如已清除后再清除）时抛错返回，不动任何执行
           const goal = goals.transition(taskId, "clear");
+          cancelPreparation(taskId);
           if (loopAlive) {
             if (interrupts.interrupt(taskId)) {
               // 在途回合或判定：与 Stop 同一路径——idle 边界见到目标已清除即
@@ -2074,6 +2208,7 @@ export function registerTaskHandlers(options: {
     thaw: () => {
       exiting = false;
       stopping = false;
+      if (admissionStop.signal.aborted) admissionStop = new AbortController();
       releaseDeferredStarts();
       // 冻结期间已自然结束的轮次没有后续空闲事件，取消退出需重泵两个队列。
       continueInputQueues();
@@ -2081,6 +2216,7 @@ export function registerTaskHandlers(options: {
     },
     async stopAndDrain() {
       stopping = true;
+      admissionStop.abort(new Error("应用正在退出"));
       releaseDeferredStarts();
       for (const id of executions.keys()) {
         interrupts.interrupt(id);

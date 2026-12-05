@@ -38,6 +38,7 @@ import {
 } from "./profiles/profile-store";
 import { registerFileHandlers } from "./files/file-ipc";
 import { registerGitHandlers } from "./git/git-ipc";
+import { createWorktreeAdmission } from "./git/worktree-admission";
 import { createSearchSettingsStore } from "./search/search-settings-store";
 import { registerSearchSettingsHandlers } from "./search/search-settings-ipc";
 import {
@@ -789,7 +790,9 @@ void app.whenReady().then(async () => {
   const taskQueueStore = createSqliteTaskQueueStore(
     join(dataDir(), WORKBENCH_DB_FILENAME)
   );
+  const admission = createWorktreeAdmission();
   const taskRuntime = registerTaskHandlers({
+    admission,
     manager,
     profiles: store,
     getWindow: () => mainWindow,
@@ -825,7 +828,7 @@ void app.whenReady().then(async () => {
     pushTaskEvent: taskRuntime.pushTaskEvent,
   });
   // 改动面板 + git 集成（工单 05）
-  registerGitHandlers({ manager, profiles: store });
+  registerGitHandlers({ manager, profiles: store, admission });
   // 渲染层文件导出（复制旁的「导出 Markdown」）
   registerFileHandlers({ getWindow: () => mainWindow });
   // 输入队列恢复（票 04 / ADR 0013）：主进程服务与凭据装配完成后启用，

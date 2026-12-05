@@ -125,6 +125,7 @@ export function createTaskInputQueues(deps: {
 }) {
   const { store, isBusy, dispatch, onChange } = deps;
   const pumping = new Set<string>();
+  const releaseRequested = new Set<string>();
   /** 插话（票 02）在途标记：暂停期间直发的新消息已开始执行，其回复结束时自动恢复消费。 */
   const interjections = new Set<string>();
   /**
@@ -204,10 +205,19 @@ export function createTaskInputQueues(deps: {
       }
     } finally {
       pumping.delete(taskId);
+      if (releaseRequested.delete(taskId)) void pump(taskId);
     }
   }
 
   return {
+    /** Retry preparation without declaring an interjection complete. */
+    pump(taskId: string): void {
+      if (pumping.has(taskId)) {
+        releaseRequested.add(taskId);
+        return;
+      }
+      void pump(taskId);
+    },
     /** 任务忙时用户提交普通消息：入队（含参数快照）；空闲时立即触发消费。 */
     enqueue(taskId: string, input: QueueEnqueueInput): QueuedMessage {
       const entry = store.append(taskId, {

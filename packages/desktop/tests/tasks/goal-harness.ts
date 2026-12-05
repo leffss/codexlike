@@ -22,6 +22,7 @@ import {
 import { registerTaskHandlers } from "../../src/tasks/task-ipc";
 import { createProfileStore } from "../../src/profiles/profile-store";
 import { listenMock } from "./mock-server";
+import type { WorktreeAdmission } from "../../src/git/worktree-admission";
 
 /**
  * 目标模式（ADR 0035，GLOSSARY「目标」「目标模式」「完成判定」）的宿主侧测试装配：
@@ -222,6 +223,7 @@ afterEach(async () => {
 
 export async function setupGoalApp(
   options: {
+    admission?: WorktreeAdmission;
     concurrencyLimit?: () => number;
     /** 任务可用工具（缺省纯对话）；工具活动与审批用例注入 */
     tools?: ToolDefinition[];
@@ -419,6 +421,7 @@ export async function setupGoalApp(
       },
     } as unknown as BrowserWindow;
     const runtime = registerTaskHandlers({
+      admission: options.admission,
       manager,
       profiles: gatedProfiles,
       getWindow: () => window,

@@ -24,3 +24,9 @@
 ## Comments
 
 - 2026-12-05：本票不取代 01–04 各自回归。不得读取真实用户数据库或凭据；只使用临时仓库、隔离应用数据及本地 mock 模型。
+
+- 2026-12-06 票 03 交接：生产 `main.ts` 必须把同一个 `createWorktreeAdmission` 同时传给 `registerTaskHandlers` 与 `registerGitHandlers`；不要各建一个 owner map。Git 入口在 02 的可信 `readCheck(checkToken, taskId, workspacePath)` 后 acquire，并在整个提交/错误复核 finally release；status 原因用 core reason 优先，再补工作树执行/提交原因。真实身份是独立 git-dir 的 realpath，不能改成 common-dir 或 workspacePath 相等。
+- 2026-12-06 票 03 交接：不要将 release 接成 queues.onIdle（会提前兑现插话完成/解除用户暂停）。当前 release 只 queues.pump + runQueuePump；输入队列内部 dispatch 保留原 Promise 等待，取消或 owner release 撞泵时有一次重泵。满员先经 taskQueue.gate，受锁 FIFO 队首不绕过；goalResume 在 active transition 前等待。compact、implementPlan 和内部续跑共用最终占位保护，退出用 admissionStop 取消等待。
+- 2026-12-06 票 03 验证入口：上述六个 desktop 定向文件 77 tests/typecheck/lint/build 均 exit 0；整合 02 后 changes/goal-continuation/input-queue-pause Electron 均 exit 0。changes 新增同树另一子目录任务在途时 panel 原因、提交 disabled、仍可勾选与直接 IPC 拒绝，再结束活动并实际提交；selected-commit-ipc 与 task-queue-ipc 另有真实 TCP hook 栅栏竞争与 linked Worktree。05 仍需运行自己的完整跨票组合矩阵，尤其 04 消息生成与锁/失效的组合，不可仅复用本票结果宣告全部完成。
+
+- 2026-12-06 票 03 正常 hooks 补充：全仓回归暴露首个 send 新增微任务与取消原因会改变既有删除/归档错误提示；已保留首个发送同步准备入口，取消等待携带原具体原因，原 workbench-ipc 断言未改。新增其30个回归后七文件107 tests exit0；后续对相关新准入增加异步点时请继续保留这组竞争契约。

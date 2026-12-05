@@ -38,7 +38,18 @@ function git(cwd, ...args) {
  */
 async function main() {
   let streamCount = 0;
+  let protectedRound;
+  let markProtected;
+  const protectedReached = new Promise((resolve) => {
+    markProtected = resolve;
+  });
   const { server, port } = await startMockProvider((ctx, { body }) => {
+    if (body.includes("提交保护进行中")) {
+      protectedRound = ctx;
+      ctx.send({ delta: { content: "保持执行" }, finish_reason: null });
+      markProtected();
+      return;
+    }
     if (!body.includes('"stream":true')) {
       // 生成提交消息：非流式 JSON（generateCommitMessage 走一次不发工具的请求）
       ctx.respondJson({
@@ -274,6 +285,67 @@ async function main() {
     await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
     console.log("[e2e] 内容/分支复核局部失效与清空选择，草稿保留");
 
+    // 同树另一子目录任务运行时，界面原因与直接宿主拒绝必须一致。
+    const child = join(repo, "child");
+    mkdirSync(child);
+    const protectedTask = await window.evaluate(async (workspacePath) => {
+      const profile = (await window.codexlike.providerProfiles.list())[0];
+      return window.codexlike.tasks.start({
+        requestId: "changes-protected",
+        projectId: null,
+        workspacePath,
+        text: "提交保护进行中",
+        providerProfileId: profile.id,
+      });
+    }, child);
+    await protectedReached;
+    await panel.getByTestId("changes-refresh").click();
+    await panel
+      .getByText(
+        "同一 Git 工作树有任务正在执行或等待用户回应，请等待任务结束",
+        { exact: true }
+      )
+      .waitFor();
+    assert(
+      await panel.getByTestId("changes-commit").isDisabled(),
+      "同树执行时必须禁用提交"
+    );
+    assert(
+      await panel
+        .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+        .isEnabled(),
+      "执行保护仍可勾选"
+    );
+    const blocked = await window.evaluate(async (excludedId) => {
+      const task = (await window.codexlike.tasks.list()).find(
+        (item) => item.id !== excludedId
+      );
+      const status = await window.codexlike.git.status(task.id);
+      try {
+        await window.codexlike.git.commit(
+          task.id,
+          "blocked",
+          ["e2e-change.txt"],
+          status.checkToken
+        );
+      } catch (error) {
+        return String(error);
+      }
+      return "unexpected success";
+    }, protectedTask.id);
+    assert(blocked.includes("正在执行"), `直接IPC穿透保护：${blocked}`);
+    protectedRound.finishWith("stop");
+    await window.waitForFunction(
+      async (id) => !(await window.codexlike.tasks.execution(id)).running,
+      protectedTask.id
+    );
+    await panel.getByTestId("changes-refresh").click();
+    await panel
+      .getByText(
+        "同一 Git 工作树有任务正在执行或等待用户回应，请等待任务结束",
+        { exact: true }
+      )
+      .waitFor({ state: "detached" });
     await panel.getByTestId("changes-commit").click();
     await panel
       .getByTestId("changes-commit-feedback")
