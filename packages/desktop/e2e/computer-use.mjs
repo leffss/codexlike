@@ -264,16 +264,17 @@ try {
   assert(windowClosed(testWindow), "应关闭已经保存的记事本窗口");
   if (!foundNotepad)
     assert(windowClosed(initialWindow), "应关闭本次测试打开的启动窗口");
-  const group = window
-    .getByTestId("tool-call-group")
-    .filter({ hasText: "computer_use" })
-    .first();
-  await group.getByTestId("tool-call-group-toggle").click();
-  await group
-    .getByTestId("tool-call-card")
+  // ADR 0041：每个请求只下发一个 computer_use 调用 → 单调用轮不套组头，
+  // 直接定位原工具卡（跨轮同名单卡不再走旧「连续同类」分组）。
+  assert(
+    (await window.getByTestId("tool-call-group").count()) === 0,
+    "单调用轮次不应渲染工具组头"
+  );
+  const screenshotCard = window
+    .locator('[data-testid="tool-call-card"][data-tool-name="computer_use"]')
     .filter({ hasText: "screenshot" })
-    .getByTestId("tool-call-toggle")
-    .click();
+    .first();
+  await screenshotCard.getByTestId("tool-call-toggle").click();
   await window.getByTestId("tool-call-screenshot").waitFor();
   finished = true;
   console.log(`[e2e] 已保存并核验 ${destination}，随后关闭了记事本窗口`);

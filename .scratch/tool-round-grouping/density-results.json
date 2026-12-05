@@ -1,0 +1,169 @@
+{
+  "generatedAt": "2026-12-05T08:49:30.689Z",
+  "source": "agent-core 脚本化任务：MockLanguageModelV4 多工具轮次 + createSqliteTaskStore 真实落库，内置 read_file/glob/grep 于临时工作区执行",
+  "tasks": [
+    {
+      "name": "多步调研 A",
+      "id": "density-task-1",
+      "turns": 3,
+      "toolCalls": 54,
+      "toolRounds": 12
+    },
+    {
+      "name": "多步调研 B",
+      "id": "density-task-2",
+      "turns": 3,
+      "toolCalls": 54,
+      "toolRounds": 12
+    },
+    {
+      "name": "混合工具巡检",
+      "id": "density-task-3",
+      "turns": 3,
+      "toolCalls": 54,
+      "toolRounds": 12
+    },
+    {
+      "name": "失败重试",
+      "id": "density-task-4",
+      "turns": 3,
+      "toolCalls": 57,
+      "toolRounds": 12
+    },
+    {
+      "name": "收尾核对",
+      "id": "density-task-5",
+      "turns": 3,
+      "toolCalls": 54,
+      "toolRounds": 12
+    }
+  ],
+  "turns": [
+    {
+      "task": "多步调研 A",
+      "turnId": "6dc874ca-d90a-4701-965d-8ce8871cbf4c",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "多步调研 A",
+      "turnId": "48200d9e-7e26-43e6-885b-458e78dde2c6",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "多步调研 A",
+      "turnId": "f91cac6c-525d-42dc-ab67-94e26d463e89",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "多步调研 B",
+      "turnId": "554f0caf-32a5-4c4d-9da8-f6d1c09c3658",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "多步调研 B",
+      "turnId": "e735c24f-7f88-477e-82bb-fcc2b1b6db66",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "多步调研 B",
+      "turnId": "a5cb01dd-8e1c-4635-8e12-94dd9fb904ca",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "混合工具巡检",
+      "turnId": "a66bc3c5-dbba-47da-b7e2-88440bc780b0",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "混合工具巡检",
+      "turnId": "e8aa0071-8e5b-47e0-9e95-f8e333e6c1e2",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "混合工具巡检",
+      "turnId": "edf0c61b-f74f-4547-abfe-18cf64ca27d2",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "失败重试",
+      "turnId": "e4298b3d-2333-49e0-9cce-b3cb36932447",
+      "toolCalls": 19,
+      "oldRows": 17,
+      "newRows": 7
+    },
+    {
+      "task": "失败重试",
+      "turnId": "8a06cd96-52fe-4db4-8bce-10c89782bda3",
+      "toolCalls": 19,
+      "oldRows": 17,
+      "newRows": 7
+    },
+    {
+      "task": "失败重试",
+      "turnId": "46c20ff5-2028-4e83-8c07-827da5148917",
+      "toolCalls": 19,
+      "oldRows": 17,
+      "newRows": 7
+    },
+    {
+      "task": "收尾核对",
+      "turnId": "e4cfeca3-fc3c-4d7a-a438-0a501a16eb1f",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "收尾核对",
+      "turnId": "e2e2aa0d-1e0b-4817-8cff-724300615068",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    },
+    {
+      "task": "收尾核对",
+      "turnId": "57a34517-08b9-47bd-855e-73ed3a5da20d",
+      "toolCalls": 18,
+      "oldRows": 15,
+      "newRows": 5
+    }
+  ],
+  "totals": {
+    "tasks": 5,
+    "turns": 15,
+    "toolCalls": 273,
+    "toolRounds": 60,
+    "oldRows": 231,
+    "newRows": 81,
+    "reductionPct": 64.9
+  },
+  "old": {
+    "mean": 15.4,
+    "p50": 15,
+    "p90": 17,
+    "max": 17
+  },
+  "new": {
+    "mean": 5.4,
+    "p50": 5,
+    "p90": 7,
+    "max": 7
+  }
+}
