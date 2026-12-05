@@ -1,6 +1,6 @@
 # Spec：工具调用源头减量——终端输出静默等待与 read_file 连续投影
 
-Status: ready-for-agent
+Status: ready-for-human
 
 决策权威来源：ADR 0042（`docs/adr/0042-tool-call-source-reduction.md`）；本文修订 ADR 0033 的终端等待语义与 ADR 0036 的 `read_file` 投影规则。词条：GLOSSARY「等待模式」「终端会话」「工具轮次」「工具结果快照」。探索事实、验收基线与符号指针见同目录 `notes.md`。
 
@@ -94,6 +94,7 @@ Status: ready-for-agent
 ## Further Notes
 
 - 基线、符号指针与已知风险见 `.scratch/source-reduction/notes.md`；统计脚本为同目录 `stats.mjs` 与 `readfile-stats.mjs`。
+- 2026-12-05：实现与脚本化验收完成（集成分支 `integration/source-reduction`，tip `cfae22e`）；票 01–04 已关单，票 05 的真实任务抽样待人工，见 `acceptance.md` §3。
 - 关键基线：`terminal_read` 565/1476（38.3%），98.9% 带 `wait=true`，35.5% 完全重复；单会话最高 199 次读取；`read_file` 126 次、56 次额外读、投影截断仅 4.8%。上界估算：终端读取折叠到每会话 1 次，调用总数 1476 → 935（−36.7%）；终端密集任务 65 → 6（−91%）。
 - 已知风险：2 秒静默窗口可能在构建正常停顿时提前返回，结果必须明确「仍在运行」；`wait=true` 语义变更是破坏性变更，交互场景最多多等 2 秒；`read_file` 的引导是软约束，调用数下降不保证。
 - 实施顺序建议：先终端等待（含描述/策略与既有测试迁移），再 `read_file` 连续投影（含描述引导）；两者共用 ADR 0042，可独立验收。

@@ -4,12 +4,12 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `read_file` 超过 8 KiB 时回灌连续前缀窗口（约 7 KiB 正文），不是前 12 条逐行裁切
-- [ ] 窗口按完整行与 UTF-8 字符边界截取，不产生半个字符或断行
-- [ ] 结果包含「共 N 行，已显示 X–Y 行；续读用 offset」提示
-- [ ] `grep` / `glob` / `apply_patch` 的投影与 `TOOL_RESULT_TEXT_BUDGET` 不变
-- [ ] 快照仍保存完整内容，`read_tool_result` 可分页补读剩余部分
-- [ ] `read_file` 描述增加「未变化不要重读、大文件先 grep/offset、编辑后只读改动区域」；不新增 `version`、不做缓存
-- [ ] 投影测试覆盖连续窗口、UTF-8 边界、续读提示、其他工具不变；相关测试全绿
+- [x] `read_file` 超过 8 KiB 时回灌连续前缀窗口（约 7 KiB 正文），不是前 12 条逐行裁切
+- [x] 窗口按完整行与 UTF-8 字符边界截取，不产生半个字符或断行
+- [x] 结果包含「共 N 行，已显示 X–Y 行；续读用 offset」提示
+- [x] `grep` / `glob` / `apply_patch` 的投影与 `TOOL_RESULT_TEXT_BUDGET` 不变
+- [x] 快照仍保存完整内容，`read_tool_result` 可分页补读剩余部分
+- [x] `read_file` 描述增加「未变化不要重读、大文件先 grep/offset、编辑后只读改动区域」；不新增 `version`、不做缓存
+- [x] 投影测试覆盖连续窗口、UTF-8 边界、续读提示、其他工具不变；相关测试全绿
