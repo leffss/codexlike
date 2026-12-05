@@ -368,6 +368,24 @@ async function main() {
         { exact: true }
       )
       .waitFor({ state: "detached" });
+    // A live user terminal is independent of task execution admission.
+    const terminal = await window.evaluate(async (excludedId) => {
+      const task = (await window.codexlike.tasks.list()).find(
+        (item) => item.id !== excludedId
+      );
+      return window.codexlike.terminals.create({ taskId: task.id });
+    }, protectedTask.id);
+    assert(terminal.ok, `创建存活终端失败：${JSON.stringify(terminal)}`);
+    await panel.getByTestId("changes-refresh").click();
+    // Refresh temporarily removes the trusted check token; await its completion.
+    await window.waitForFunction(() => {
+      const button = document.querySelector('[data-testid="changes-commit"]');
+      return button && !button.disabled;
+    });
+    assert(
+      await panel.getByTestId("changes-commit").isEnabled(),
+      "仅终端存活不能阻止提交"
+    );
     await panel.getByTestId("changes-commit").click();
     await panel
       .getByTestId("changes-commit-feedback")
@@ -380,6 +398,19 @@ async function main() {
     );
     await fileItem.waitFor({ state: "detached", timeout: 10_000 });
     const commitSubject = git(repo, "log", "-1", "--pretty=%s").trim();
+    assert(
+      (
+        await window.evaluate(
+          (id) => window.codexlike.terminals.session(id),
+          terminal.sessionId
+        )
+      )?.status === "running",
+      "提交不能终止存活终端"
+    );
+    await window.evaluate(
+      (id) => window.codexlike.terminals.kill(id),
+      terminal.sessionId
+    );
     assert(
       commitSubject === "添加 e2e-change.txt 示例文件（人工修订）",
       `git 落库的提交消息异常：${commitSubject}`

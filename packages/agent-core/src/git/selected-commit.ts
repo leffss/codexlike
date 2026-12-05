@@ -208,6 +208,7 @@ export async function commitSelection(
     .env("GIT_LITERAL_PATHSPECS", "1");
   let committedHash: string | null = null;
   let warning: string | undefined;
+  let result: GitCommitResult | undefined;
   try {
     await isolated.raw([
       ...prepare,
@@ -270,7 +271,12 @@ export async function commitSelection(
     ).trim();
     if (!after || after === beforeHead) {
       if (failure) throw failure;
-      return { committed: false, commitHash: null, reason: "没有可提交的变更" };
+      result = {
+        committed: false,
+        commitHash: null,
+        reason: "没有可提交的变更",
+      };
+      return result;
     }
     committedHash = after;
     if (failure) warning = `提交已创建，但后续处理失败：${String(failure)}`;
@@ -312,20 +318,36 @@ export async function commitSelection(
     } finally {
       if (owned) rmSync(lock, { force: true });
     }
-    return {
+    result = {
       committed: true,
       commitHash: committedHash,
       ...(warning ? { warning } : {}),
     };
+    return result;
   } catch (error) {
-    if (committedHash)
-      return {
+    if (committedHash) {
+      result = {
         committed: true,
         commitHash: committedHash,
         warning: `提交已创建，但后续处理失败：${String(error)}`,
       };
+      return result;
+    }
     throw error;
   } finally {
-    rmSync(temp, { recursive: true, force: true });
+    try {
+      rmSync(temp, { recursive: true, force: true });
+    } catch (error) {
+      // Cleanup can fail on Windows after HEAD has already advanced. Preserve
+      // the successful result and hash so callers never offer a blind retry.
+      // If the operation threw, retain that original failure as well.
+      if (result)
+        result.warning = [
+          result.warning,
+          `${result.committed ? "提交已创建，" : ""}临时状态清理未完成：${String(error)}`,
+        ]
+          .filter(Boolean)
+          .join("；");
+    }
   }
 }
