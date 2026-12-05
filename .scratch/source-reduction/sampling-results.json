@@ -1,0 +1,186 @@
+{
+  "generatedAt": "2026-12-05T14:00:54.942Z",
+  "kind": "scripted-mechanism-validation",
+  "disclaimer": "脚本化机制验证：MockLanguageModelV4 按固定脚本驱动工具调用，fake PTY 按真实定时器注入输出；不是真实模型行为，不代表真实任务降幅。真实任务抽样本轮未执行。",
+  "source": "createAgentTask + createSqliteTaskStore（真实 SQLite 落库）+ 真实 createBuiltinTools/createTerminalSessionTools + 真实 TerminalSessionManager + fake PtyPort；full-access 审批放行",
+  "commands": [
+    {
+      "shape": "build",
+      "policy": "old",
+      "terminalReads": 7,
+      "totalToolCalls": 8,
+      "durationMs": 1935,
+      "readsWithOutput": 6,
+      "emptyReads": 1,
+      "readModes": [
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-build-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        }
+      ],
+      "finalText": "pnpm build 已处理完成"
+    },
+    {
+      "shape": "build",
+      "policy": "new",
+      "terminalReads": 1,
+      "totalToolCalls": 2,
+      "durationMs": 3484,
+      "readsWithOutput": 1,
+      "emptyReads": 0,
+      "readModes": [
+        {
+          "sessionId": "session-build-new",
+          "wait": true,
+          "timeoutMs": 15000
+        }
+      ],
+      "finalText": "pnpm build 已处理完成"
+    },
+    {
+      "shape": "test",
+      "policy": "old",
+      "terminalReads": 4,
+      "totalToolCalls": 5,
+      "durationMs": 1643,
+      "readsWithOutput": 3,
+      "emptyReads": 1,
+      "readModes": [
+        {
+          "sessionId": "session-test-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-test-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-test-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-test-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        }
+      ],
+      "finalText": "pnpm test 已处理完成"
+    },
+    {
+      "shape": "test",
+      "policy": "new",
+      "terminalReads": 1,
+      "totalToolCalls": 2,
+      "durationMs": 3230,
+      "readsWithOutput": 1,
+      "emptyReads": 0,
+      "readModes": [
+        {
+          "sessionId": "session-test-new",
+          "wait": true,
+          "timeoutMs": 15000
+        }
+      ],
+      "finalText": "pnpm test 已处理完成"
+    },
+    {
+      "shape": "dev-server",
+      "policy": "old",
+      "terminalReads": 2,
+      "totalToolCalls": 3,
+      "durationMs": 649,
+      "readsWithOutput": 1,
+      "emptyReads": 1,
+      "readModes": [
+        {
+          "sessionId": "session-dev-server-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        },
+        {
+          "sessionId": "session-dev-server-old",
+          "waitFor": "output",
+          "timeoutMs": 500
+        }
+      ],
+      "finalText": "pnpm dev 已处理完成"
+    },
+    {
+      "shape": "dev-server",
+      "policy": "new",
+      "terminalReads": 1,
+      "totalToolCalls": 2,
+      "durationMs": 138,
+      "readsWithOutput": 1,
+      "emptyReads": 0,
+      "readModes": [
+        {
+          "sessionId": "session-dev-server-new",
+          "waitFor": "output",
+          "timeoutMs": 15000
+        }
+      ],
+      "finalText": "pnpm dev 已处理完成"
+    }
+  ],
+  "summary": {
+    "old": {
+      "terminalReads": 13,
+      "totalToolCalls": 16
+    },
+    "new": {
+      "terminalReads": 3,
+      "totalToolCalls": 6
+    },
+    "terminalReadsReductionPct": 76.9,
+    "totalToolCallsReductionPct": 62.5,
+    "perCommandNewTerminalReads": {
+      "build": 1,
+      "test": 1,
+      "dev-server": 1
+    },
+    "allNewCommandsWithinTwoReads": true
+  },
+  "readFile": {
+    "path": "big.ts",
+    "readFileCalls": 2,
+    "duplicateReads": 1,
+    "projectionHints": 2,
+    "firstReadLinesShown": "1–117",
+    "note": "脚本化观察：同一文件同一范围连续读两次（中间无编辑）；重复读不会被自动拦截。"
+  }
+}
