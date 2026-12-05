@@ -380,3 +380,139 @@ describe("拟议方案的审阅入口", () => {
     );
   });
 });
+
+/** 轮组组头位置（按出现顺序） */
+function roundHeaderPositions(html: string): number[] {
+  return [...html.matchAll(/data-testid="tool-call-group"/g)].map(
+    (match) => match.index ?? 0
+  );
+}
+
+/** 两个轮组组头之间夹着一个边界段（时序原位） */
+function expectBetweenHeaders(html: string, boundaryTestId: string): void {
+  const headers = roundHeaderPositions(html);
+  expect(headers).toHaveLength(2);
+  const boundary = html.indexOf(`data-testid="${boundaryTestId}"`);
+  expect(boundary).toBeGreaterThan(headers[0] ?? 0);
+  expect(boundary).toBeLessThan(headers[1] ?? 0);
+}
+
+describe("工具轮次组的边界段呈现（ADR 0041 票 03）", () => {
+  it("失败卡单行常驻可见，夹在同轮前后两组之间，组头序号重复", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1" }),
+      toolSeg("c2", { toolRoundId: "r1" }),
+      toolSeg("fail", {
+        toolRoundId: "r1",
+        isError: true,
+        output: "命令执行失败",
+      }),
+      toolSeg("c3", { toolRoundId: "r1" }),
+      toolSeg("c4", { toolRoundId: "r1" }),
+    ]);
+    // 同一工具轮次被失败卡切成的两组同号
+    expect(html.match(/第 1 轮工具调用 · 2 个调用/g)).toHaveLength(2);
+    expect(html.match(/data-round-number="1"/g)).toHaveLength(2);
+    // 组默认收起：只有失败卡以原卡单行呈现，且带失败状态
+    expect(html.match(/data-testid="tool-call-card"/g)).toHaveLength(1);
+    expect(html).toContain('data-testid="tool-call-status"');
+    expect(html).toContain("失败：");
+    expect(html).not.toContain('data-testid="tool-call-group-items"');
+    // 失败卡时序原位：在两个组头之间
+    expectBetweenHeaders(html, "tool-call-card");
+  });
+
+  it("terminal_read 锚点独立可展开，夹在同轮前后两组之间且自身不出现轮组头", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1" }),
+      toolSeg("c2", { toolRoundId: "r1" }),
+      toolSeg("rd1", {
+        toolName: "terminal_read",
+        arguments: JSON.stringify({ sessionId: "s-a" }),
+        toolRoundId: "r1",
+      }),
+      toolSeg("c3", { toolRoundId: "r1" }),
+      toolSeg("c4", { toolRoundId: "r1" }),
+    ]);
+    expect(html.match(/第 1 轮工具调用 · 2 个调用/g)).toHaveLength(2);
+    expect(html).toContain('data-testid="terminal-read-marker"');
+    expect(html).toContain("读取终端「s-a」· 1 次");
+    expect(html).not.toContain('data-testid="tool-call-card"');
+    expectBetweenHeaders(html, "terminal-read-marker");
+  });
+
+  it("update_plan 每次更新独立标记行，夹在同轮前后两组之间", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1" }),
+      toolSeg("c2", { toolRoundId: "r1" }),
+      toolSeg("p1", {
+        toolName: "update_plan",
+        arguments: JSON.stringify([{ content: "一步", status: "in_progress" }]),
+        toolRoundId: "r1",
+      }),
+      toolSeg("c3", { toolRoundId: "r1" }),
+      toolSeg("c4", { toolRoundId: "r1" }),
+    ]);
+    expect(html.match(/第 1 轮工具调用 · 2 个调用/g)).toHaveLength(2);
+    expect(html.match(/data-testid="plan-marker-row"/g)).toHaveLength(1);
+    expect(html).not.toContain('data-testid="tool-call-card"');
+    expectBetweenHeaders(html, "plan-marker-row");
+  });
+
+  it("子代理标记行夹在同轮前后两组之间", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1" }),
+      toolSeg("c2", { toolRoundId: "r1" }),
+      subagentSeg(),
+      toolSeg("c3", { toolRoundId: "r1" }),
+      toolSeg("c4", { toolRoundId: "r1" }),
+    ]);
+    expect(html.match(/第 1 轮工具调用 · 2 个调用/g)).toHaveLength(2);
+    expect(html).toContain('data-testid="subagent-stream-marker"');
+    expect(html).not.toContain('data-testid="tool-call-card"');
+    expectBetweenHeaders(html, "subagent-stream-marker");
+  });
+
+  it("思考段夹在同轮前后两组之间", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1" }),
+      toolSeg("c2", { toolRoundId: "r1" }),
+      thinkingSeg(),
+      toolSeg("c3", { toolRoundId: "r1" }),
+      toolSeg("c4", { toolRoundId: "r1" }),
+    ]);
+    expect(html.match(/第 1 轮工具调用 · 2 个调用/g)).toHaveLength(2);
+    expect(html).toContain('data-testid="thinking-block"');
+    expect(html).not.toContain('data-testid="tool-call-card"');
+    expectBetweenHeaders(html, "thinking-block");
+  });
+
+  it("普通终端工具（spawn_terminal / terminal_write）照常收成轮组", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolName: "spawn_terminal", toolRoundId: "r1" }),
+      toolSeg("c2", { toolName: "terminal_write", toolRoundId: "r1" }),
+    ]);
+    expect(html).toContain("第 1 轮工具调用 · 2 个调用");
+    expect(html.match(/data-testid="tool-call-group"/g)).toHaveLength(1);
+  });
+
+  it("旧数据同类组的失败卡保持旧组形态（含失败提示），不按新规则析出", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1"),
+      toolSeg("c2", { isError: true }),
+      toolSeg("c3"),
+    ]);
+    expect(html).toContain('data-testid="tool-call-group"');
+    expect(html).toContain('data-testid="tool-call-group-name"');
+    expect(html).toContain('data-testid="tool-call-group-error"');
+    expect(html).not.toContain("轮工具调用");
+    expect(html).not.toContain('data-testid="tool-call-card"');
+  });
+});

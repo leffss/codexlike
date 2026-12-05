@@ -8,11 +8,13 @@ import {
   screen,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { InteractionRecord } from "@codexlike/agent-core";
 
 import { MessageStream } from "../src/components/MessageStream";
 import { SubagentRailPanelBody } from "../src/components/SubagentRailPanel";
 import type {
   AssistantSegment,
+  InteractionSegment,
   MessageSegment,
   SubagentSegment,
   ToolCallSegment,
@@ -499,5 +501,111 @@ describe("工具轮次组开合（ADR 0041 票 02）", () => {
     ).toBe("false");
     // 组收起：原卡不再逐张占用过程区
     expect(screen.queryByTestId("tool-call-card")).toBeNull();
+  });
+});
+
+describe("工具轮次组边界（ADR 0041 票 03）", () => {
+  const approval: InteractionRecord = {
+    request: {
+      id: "approval-boundary",
+      taskId: "s1",
+      turnId: "u1",
+      toolCallId: "ask-1",
+      kind: "approval",
+      source: { kind: "main" },
+      createdAt: "2026-12-05T08:00:00Z",
+      toolName: "run_terminal_command",
+      command: "pnpm test",
+      commandWord: "pnpm",
+    },
+    status: "pending",
+    response: null,
+    resolvedAt: null,
+    cancelReason: null,
+  };
+
+  function interaction(id: string): InteractionSegment {
+    return {
+      kind: "interaction",
+      id,
+      seq: 1,
+      turnId: "u1",
+      responseId: null,
+      interaction: approval,
+    };
+  }
+
+  it("失败卡不在任何轮组内：展开前后两组后仍单列可见、保持原序", () => {
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          tool("b1", { toolRoundId: "rr-bound" }),
+          tool("b2", { toolRoundId: "rr-bound" }),
+          tool("bad", {
+            toolRoundId: "rr-bound",
+            isError: true,
+            output: "命令执行失败",
+          }),
+          tool("b3", { toolRoundId: "rr-bound" }),
+          tool("b4", { toolRoundId: "rr-bound" }),
+        ]}
+        taskId="s1"
+      />
+    );
+    // 两组默认收起：只有失败卡以原卡单行常驻
+    expect(screen.getAllByTestId("tool-call-card")).toHaveLength(1);
+    expect(screen.getByTestId("tool-call-status").textContent).toContain(
+      "失败"
+    );
+    expect(screen.getAllByTestId("tool-call-group-toggle")).toHaveLength(2);
+    expect(screen.queryAllByTestId("tool-call-group-items")).toHaveLength(0);
+
+    // 展开前一组：失败卡不属于该组
+    fireEvent.click(screen.getAllByTestId("tool-call-group-toggle")[0]!);
+    expect(screen.getAllByTestId("tool-call-group-items")).toHaveLength(1);
+    let cards = screen.getAllByTestId("tool-call-card");
+    expect(cards).toHaveLength(3);
+    let failed = cards.find((card) => card.textContent?.includes("失败："));
+    expect(failed).toBeTruthy();
+    for (const group of screen.getAllByTestId("tool-call-group-items")) {
+      expect(group.contains(failed!)).toBe(false);
+    }
+
+    // 再展开后一组：失败卡仍单列，且两组展开体都不包含它
+    fireEvent.click(screen.getAllByTestId("tool-call-group-toggle")[1]!);
+    const groups = screen.getAllByTestId("tool-call-group-items");
+    expect(groups).toHaveLength(2);
+    cards = screen.getAllByTestId("tool-call-card");
+    expect(cards).toHaveLength(5);
+    failed = cards.find((card) => card.textContent?.includes("失败："));
+    expect(failed).toBeTruthy();
+    for (const group of groups) {
+      expect(group.contains(failed!)).toBe(false);
+    }
+  });
+
+  it("交互问答段打断同轮工具组：前后两组各自成组，问答保持独立", () => {
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          tool("i1", { toolRoundId: "rr-ask" }),
+          tool("i2", { toolRoundId: "rr-ask" }),
+          interaction("ask-1"),
+          tool("i3", { toolRoundId: "rr-ask" }),
+          tool("i4", { toolRoundId: "rr-ask" }),
+        ]}
+        taskId="s1"
+      />
+    );
+    const toggles = screen.getAllByTestId("tool-call-group-toggle");
+    expect(toggles).toHaveLength(2);
+    for (const toggle of toggles) {
+      expect(toggle.textContent).toContain("第 1 轮工具调用 · 2 个调用");
+    }
+    expect(screen.getByTestId("interaction-history")).toBeTruthy();
+    // 组默认收起：问答是唯一展开可见的过程内容
+    expect(screen.queryAllByTestId("tool-call-card")).toHaveLength(0);
   });
 });
