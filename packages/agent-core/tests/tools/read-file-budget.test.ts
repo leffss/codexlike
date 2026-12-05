@@ -69,6 +69,13 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 describe("read_file 读取与结果预算（真实文件）", () => {
   let workspace: string;
   const tool = createReadFileTool();
+
+  it("描述引导避免同范围重读与大文件整读，不承诺版本字段", () => {
+    expect(tool.description).toContain("同一文件同一范围已读过且内容未变不要重读");
+    expect(tool.description).toContain("大文件先用 grep / offset 定位");
+    expect(tool.description).toContain("编辑后只读改动区域");
+    expect(tool.description).not.toContain("version");
+  });
   const context = () => ({
     workspacePath: workspace,
     taskId: "read-budget",

@@ -174,6 +174,70 @@ export function clipToolText(
   return new TextDecoder().decode(data.subarray(start, end));
 }
 
+const READ_FILE_WINDOW_BODY_BUDGET = 7 * 1024;
+
+/**
+ * read_file 超大结果的连续前缀投影（ADR 0042）：从输出自身的「行号\\t内容」
+ * 行解析连续窗口，只保留完整行，并提示已显示范围与下一 offset。
+ * 非编号行（错误信息等）、或首行本身超出窗口时返回 null，交回通用投影。
+ */
+function projectReadFileWindow(
+  output: string,
+  identity: string,
+  sourceNote: string,
+  info: ToolResultSnapshotInfo | undefined,
+  budget: number
+): string | null {
+  const lines = output.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const numbered: { lineNumber: number; text: string }[] = [];
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const match = /^(\d+)\t/.exec(line);
+    if (!match) {
+      // read_file 达到行数上限时在末尾追加非编号标记；内容行仍是连续编号行。
+      if (
+        numbered.length > 0 &&
+        index === lines.length - 1 &&
+        line.startsWith("[已截断：")
+      )
+        break;
+      return null;
+    }
+    numbered.push({ lineNumber: Number(match[1]), text: line });
+  }
+  if (numbered.length === 0) return null;
+
+  const totalLines = numbered.length;
+  const firstLine = numbered[0]!.lineNumber;
+  const lastLine = numbered[totalLines - 1]!.lineNumber;
+  const hint = (shownLine: number) =>
+    info
+      ? `[共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；完整内容可用 read_tool_result 分页补读；快照 ${info.ref}]`
+      : `[共 ${totalLines} 行，已显示 ${firstLine}–${shownLine} 行；续读用 read_file offset=${shownLine + 1}；完整内容保存失败，省略部分无法补读]`;
+  // 用最大行号预留提示长度：选出的窗口只会更短，总投影必在预算内。
+  const reserved = encoder.encode(identity + hint(lastLine) + sourceNote).length;
+  const bodyBudget = Math.min(
+    READ_FILE_WINDOW_BODY_BUDGET,
+    budget - reserved
+  );
+  if (bodyBudget <= 0) return null;
+
+  let window = "";
+  let windowBytes = 0;
+  let shownLine = firstLine - 1;
+  for (const entry of numbered) {
+    const piece = `${entry.text}\n`;
+    const pieceBytes = encoder.encode(piece).length;
+    if (windowBytes + pieceBytes > bodyBudget) break;
+    window += piece;
+    windowBytes += pieceBytes;
+    shownLine = entry.lineNumber;
+  }
+  if (shownLine < firstLine) return null;
+  return `${identity}${window}${hint(shownLine)}${sourceNote}`;
+}
+
 /** Deterministic bounded evidence, with room left for the reference and metadata. */
 export function projectToolResult(
   output: string,
@@ -200,6 +264,18 @@ export function projectToolResult(
       /* Original result remains usable when arguments are malformed. */
     }
     identity = `[工具 ${clipToolText(tool.toolName, 256)} · ${tool.isError ? "返回错误" : "返回成功"}${target ? `：${clipToolText(target, 512)}` : ""}]\n`;
+  }
+  // 仅主投影预算（8192）启用连续窗口；完成判定等更低预算保留通用证据投影，
+  // 其「不能补读」文案替换继续生效。
+  if (tool?.toolName === "read_file" && budget === TOOL_RESULT_TEXT_BUDGET) {
+    const specialized = projectReadFileWindow(
+      output,
+      identity,
+      sourceNote,
+      info,
+      budget
+    );
+    if (specialized !== null) return specialized;
   }
   const errors = output
     .split(/\r?\n/)
