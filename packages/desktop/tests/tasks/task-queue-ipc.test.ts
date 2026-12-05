@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,11 @@ import { createSqliteInputQueueStore } from "../../src/tasks/input-queue-store";
 import { createSqliteTaskQueueStore } from "../../src/tasks/task-queue-store";
 import { createProfileStore } from "../../src/profiles/profile-store";
 import { listenMock } from "./mock-server";
+import { execFileSync } from "node:child_process";
+import { createServer as createSocketServer, type Socket } from "node:net";
+import { createWorktreeAdmission } from "../../src/git/worktree-admission";
+import { registerGitHandlers } from "../../src/git/git-ipc";
+import { IPC } from "../../src/shared/ipc";
 
 /**
  * 任务排队 IPC/任务层集成（任务并发上限票 02 / ADR 0022）：执行中任务数
@@ -54,6 +59,16 @@ async function setup(options?: { limit?: number }) {
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const workspace = join(root, "project");
   mkdirSync(workspace);
+  execFileSync("git", ["-C", workspace, "init", "-b", "main"]);
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" });
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.local");
+  writeFileSync(join(workspace, "a.txt"), "base");
+  git("add", "a.txt");
+  git("commit", "-m", "base");
+  writeFileSync(join(workspace, "a.txt"), "changed");
+  const admission = createWorktreeAdmission();
   const dbPath = join(root, "nested", "tasks.db");
   const persistence = createSqliteTaskStore(dbPath);
   const queueStore = createSqliteInputQueueStore(dbPath);
@@ -165,6 +180,7 @@ async function setup(options?: { limit?: number }) {
   // 上限注入：可变变量模拟主进程设置缓存（调大/调小直接改值即生效）
   let concurrencyLimit = options?.limit ?? 2;
   const runtime = registerTaskHandlers({
+    admission,
     manager,
     profiles,
     getWindow: () => window,
@@ -181,6 +197,7 @@ async function setup(options?: { limit?: number }) {
     runtime.freeze();
     await runtime.stopAndDrain();
   });
+  registerGitHandlers({ manager, profiles, admission });
   const project = manager.addProject(workspace);
   /** 对已挂起的响应直接发 finish（让进行中的回复结束） */
   async function finish(text: string) {
@@ -200,6 +217,12 @@ async function setup(options?: { limit?: number }) {
     );
   }
   return {
+    admission,
+    workspace,
+    manager,
+    git,
+    gitInvoke: (name: keyof typeof IPC.git, ...args: unknown[]) =>
+      handlers.get(IPC.git[name])!({}, ...args),
     profile,
     project,
     safeStorage,
@@ -217,6 +240,158 @@ async function setup(options?: { limit?: number }) {
     },
   };
 }
+
+it("提交期间新任务首条与后续直发按输入队列保序，解除后只运行一次", async () => {
+  const app = await setup();
+  const release = await app.admission.acquireCommit(app.workspace);
+  const task = await invoke("start", {
+    requestId: "commit-delayed-start",
+    projectId: app.project.id,
+    text: "提交期首条",
+    providerProfileId: app.profile.id,
+  });
+  await invoke("send", task.id, "提交期第二条", app.profile.id);
+  expect(invoke("execution", task.id).running).toBe(false);
+  expect(app.hasRequest("提交期首条")).toBe(false);
+  expect(app.hasRequest("提交期第二条")).toBe(false);
+  release();
+  await app.holdReply("提交期首条");
+  expect(app.hasRequest("提交期第二条")).toBe(false);
+  await app.finish("提交期首条");
+  await app.holdReply("提交期第二条");
+  await app.finish("提交期第二条");
+});
+
+it("提交等待保留全局FIFO队首；移除等待队首可推进独立工作区后继", async () => {
+  const app = await setup({ limit: 1 });
+  const active = await invoke("start", {
+    requestId: "fifo-active",
+    projectId: null,
+    text: "占席",
+    providerProfileId: app.profile.id,
+  });
+  await app.holdReply("占席");
+  const release = await app.admission.acquireCommit(app.workspace);
+  const head = await invoke("start", {
+    requestId: "fifo-head",
+    projectId: app.project.id,
+    text: "受锁队首",
+    providerProfileId: app.profile.id,
+  });
+  const next = await invoke("start", {
+    requestId: "fifo-next",
+    projectId: null,
+    text: "独立后继",
+    providerProfileId: app.profile.id,
+  });
+  expect(
+    invoke("list").find((task: any) => task.id === head.id).activity.queued
+  ).toBe(true);
+  await app.finish("占席");
+  await waitFor(() =>
+    expect(invoke("execution", active.id).running).toBe(false)
+  );
+  expect(invoke("execution", next.id).running).toBe(false);
+  invoke("interrupt", head.id);
+  await app.holdReply("独立后继");
+  release();
+  expect(app.hasRequest("受锁队首")).toBe(false);
+  await app.finish("独立后继");
+}, 30_000);
+
+it("同树子目录的真实运行与等待问答阻止IPC提交，独立Worktree不互锁", async () => {
+  const app = await setup();
+  const child = join(app.workspace, "child");
+  mkdirSync(child);
+  const reader = app.manager.create({ workspacePath: app.workspace });
+  const active = await invoke("start", {
+    requestId: "active-child",
+    projectId: null,
+    workspacePath: child,
+    text: `${ASK_PREFIX}保护提交`,
+    providerProfileId: app.profile.id,
+  });
+  await waitFor(() =>
+    expect(invoke("execution", active.id).waitingForUser).toBe(true)
+  );
+  const checked = await app.gitInvoke("status", reader.id);
+  expect(checked.blockedReason).toContain("正在执行");
+  await expect(
+    app.gitInvoke("commit", reader.id, "blocked", ["a.txt"], checked.checkToken)
+  ).rejects.toThrow("正在执行");
+  const linked = join(app.workspace, "..", "linked");
+  app.git("worktree", "add", "-b", "linked", linked);
+  const other = app.manager.create({ workspacePath: linked });
+  writeFileSync(join(linked, "a.txt"), "linked change");
+  const independent = await app.gitInvoke("status", other.id);
+  expect(independent.blockedReason).toBeUndefined();
+  expect(
+    await app.gitInvoke(
+      "commit",
+      other.id,
+      "independent",
+      ["a.txt"],
+      independent.checkToken
+    )
+  ).toMatchObject({ committed: true });
+}, 30_000);
+
+it("真实hook在途保护二次提交与同树发送，hook拒绝后自动唤醒原输入", async () => {
+  const app = await setup();
+  const task = await invoke("start", {
+    requestId: "hook-task",
+    projectId: app.project.id,
+    text: "先前回合",
+    providerProfileId: app.profile.id,
+  });
+  await app.finish("先前回合");
+  await waitFor(() => expect(invoke("execution", task.id).running).toBe(false));
+  let reached!: (socket: Socket) => void;
+  const hookReached = new Promise<Socket>((resolve) => {
+    reached = resolve;
+  });
+  const server = createSocketServer((socket) => {
+    socket.on("error", () => {});
+    reached(socket);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanup.push(() => {
+    server.close();
+  });
+  const port = (server.address() as { port: number }).port;
+  const script = join(app.workspace, ".git", "hooks", "barrier.cjs");
+  writeFileSync(
+    script,
+    `require("node:net").connect(${port}, "127.0.0.1").on("end", () => process.exit(1));`
+  );
+  writeFileSync(
+    join(app.workspace, ".git", "hooks", "pre-commit"),
+    `#!/bin/sh\nnode "${script.replaceAll("\\", "/")}"\n`
+  );
+  const checked = await app.gitInvoke("status", task.id);
+  const commit = app.gitInvoke(
+    "commit",
+    task.id,
+    "must fail",
+    ["a.txt"],
+    checked.checkToken
+  );
+  const rejected = expect(commit).rejects.toThrow();
+  const socket = await hookReached;
+  cleanup.push(() => {
+    socket.destroy();
+  });
+  await expect(
+    app.gitInvoke("commit", task.id, "second", ["a.txt"], checked.checkToken)
+  ).rejects.toThrow("正在提交");
+  await invoke("send", task.id, "hook后继续", app.profile.id);
+  expect(invoke("execution", task.id).running).toBe(false);
+  socket.end();
+  await rejected;
+  await app.holdReply("hook后继续");
+  await app.finish("hook后继续");
+  expect(app.git("log", "-1", "--format=%s").trim()).toBe("base");
+}, 30_000);
 
 it("上限 2 时第 3 个任务的首条执行入队不执行；结束一个后自动开跑，顺序严格 FIFO", async () => {
   const app = await setup({ limit: 2 });

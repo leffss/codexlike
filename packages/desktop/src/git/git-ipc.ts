@@ -11,6 +11,7 @@ import { ipcMain, type IpcMainInvokeEvent } from "electron";
 
 import type { ProfileStore } from "../profiles/profile-store";
 import { IPC } from "../shared/ipc";
+import type { WorktreeAdmission } from "./worktree-admission";
 
 /**
  * 改动面板 + git 集成的 IPC 指令（工单 05）。
@@ -20,6 +21,7 @@ import { IPC } from "../shared/ipc";
 export function registerGitHandlers(options: {
   manager: TaskManager;
   profiles: ProfileStore;
+  admission?: WorktreeAdmission;
 }): void {
   const { manager } = options;
   // Self-contained authenticated baseline: polling never evicts a live selection,
@@ -96,13 +98,20 @@ export function registerGitHandlers(options: {
       const record = findTask(taskId);
       try {
         const status = await createGitService(record.workspacePath).status();
+        await options.admission?.refresh(record.workspacePath);
         if (status.checkToken)
           status.checkToken = issueCheck(
             record.id,
             record.workspacePath,
             status
           );
-        return status;
+        return {
+          ...status,
+          blockedReason:
+            status.blockedReason ??
+            options.admission?.reason(record.workspacePath) ??
+            undefined,
+        };
       } catch (error) {
         throw new Error(
           `读取 git 状态失败：${error instanceof Error ? error.message : String(error)}`,
@@ -184,6 +193,9 @@ export function registerGitHandlers(options: {
         throw new Error("必须明确选择文件");
       const checked = readCheck(checkToken, record.id, record.workspacePath);
       if (!checked) throw new Error("检查状态已过期，请刷新后重新选择");
+      const release = await options.admission?.acquireCommit(
+        record.workspacePath
+      );
       try {
         const result = await createGitService(
           record.workspacePath
@@ -227,6 +239,8 @@ export function registerGitHandlers(options: {
           `提交失败：${error instanceof Error ? error.message : String(error)}`,
           { cause: error }
         );
+      } finally {
+        release?.();
       }
     }
   );

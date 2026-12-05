@@ -9,6 +9,7 @@ import {
 } from "@codexlike/agent-core/node";
 import type { GitStatus } from "@codexlike/agent-core";
 import { registerGitHandlers } from "../../src/git/git-ipc";
+import { createWorktreeAdmission } from "../../src/git/worktree-admission";
 import { createProfileStore } from "../../src/profiles/profile-store";
 import { IPC } from "../../src/shared/ipc";
 
@@ -29,7 +30,7 @@ afterEach(() => {
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   return handlers.get(channel)!({}, ...args);
 }
-function setup() {
+function setup(admission = createWorktreeAdmission()) {
   const workspace = mkdtempSync(join(tmpdir(), "selected-ipc-"));
   cleanups.push(() => rmSync(workspace, { recursive: true, force: true }));
   const git = (...args: string[]) =>
@@ -54,8 +55,8 @@ function setup() {
       decryptString: async (bytes) => bytes.toString(),
     },
   });
-  registerGitHandlers({ manager, profiles });
-  return { task, other, workspace, git };
+  registerGitHandlers({ manager, profiles, admission });
+  return { task, other, workspace, git, manager, admission };
 }
 it("IPC 只接受宿主为此任务发出的检查凭证与明确范围，真实提交复核文件", async () => {
   const { task, other, workspace, git } = setup();
@@ -134,3 +135,17 @@ it.each(["branch", "head", "index"])(
   },
   30_000
 );
+it("同树任务执行时宿主拒绝提交，结束后解除保护", async () => {
+  const { task, admission, workspace, git } = setup();
+  admission.setRunningWorkspaces(() => [workspace]);
+  const status = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  expect(status.blockedReason).toContain("正在执行");
+  await expect(
+    invoke(IPC.git.commit, task.id, "msg", ["a.txt"], status.checkToken)
+  ).rejects.toThrow("正在执行");
+  expect(git("log", "-1", "--format=%s").trim()).toBe("base");
+  admission.setRunningWorkspaces(() => []);
+  expect(
+    await invoke(IPC.git.commit, task.id, "msg", ["a.txt"], status.checkToken)
+  ).toMatchObject({ committed: true });
+}, 30_000);

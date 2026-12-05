@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { execFileSync } from "node:child_process";
+import { createWorktreeAdmission } from "../../src/git/worktree-admission";
 import {
   GOAL_TEXT_MAX_LENGTH,
   type GoalRecord,
@@ -24,6 +26,54 @@ const waitFor = (check: () => unknown) => vi.waitFor(check, { timeout: 8000 });
 const settle = (ms = 300) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const GOAL = "让示例测试全部通过";
+
+it("提交暂缓目标恢复，Stop能撤销等待且不会把目标误暂停为启动失败", async () => {
+  const admission = createWorktreeAdmission();
+  const app = await setupGoalApp({ admission });
+  const task = await app.newTask("commit-resume");
+  execFileSync("git", ["-C", task.workspacePath, "init", "-b", "main"]);
+  await pauseGoal(app, task.id, await startGoal(app, task.id));
+  const before = app.goalOf(task.id);
+  const release = await admission.acquireCommit(task.workspacePath);
+  const resumed = invoke("goal-resume", task.id);
+  invoke("interrupt", task.id);
+  await resumed;
+  expect(app.goalOf(task.id)).toEqual(before);
+  expect(app.hasRequestWhere(isContinuation)).toBe(false);
+  release();
+  const releaseAgain = await admission.acquireCommit(task.workspacePath);
+  const resumeAgain = invoke("goal-resume", task.id);
+  releaseAgain();
+  await resumeAgain;
+  await holdContinuation(app);
+  expect(app.goalOf(task.id)?.status).toBe("active");
+  invoke("interrupt", task.id);
+  await app.idle(task.id);
+}, 30_000);
+
+it("目标验证与两轮准备窗口保持执行事实，提交不能穿透", async () => {
+  const admission = createWorktreeAdmission();
+  const app = await setupGoalApp({ admission });
+  const task = await app.newTask("commit-verification");
+  execFileSync("git", ["-C", task.workspacePath, "init", "-b", "main"]);
+  const round = await startGoal(app, task.id);
+  round.write("本轮工作");
+  round.finish();
+  const verdict = await app.nextVerdict();
+  await expect(admission.acquireCommit(task.workspacePath)).rejects.toThrow(
+    "正在执行"
+  );
+  const gate = app.armProfileGate();
+  verdict.respond(FAILED);
+  await gate.reached;
+  await expect(admission.acquireCommit(task.workspacePath)).rejects.toThrow(
+    "正在执行"
+  );
+  gate.release();
+  await holdContinuation(app);
+  invoke("interrupt", task.id);
+  await app.idle(task.id);
+}, 30_000);
 
 /** 续跑轮请求：最后一条 user 消息是续跑指令 */
 const isContinuation = (lastUserText: string) =>
