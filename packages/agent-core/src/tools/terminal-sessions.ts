@@ -248,15 +248,10 @@ interface ReadWaitNote {
 }
 
 /**
- * read 的截断格式化：超长保尾部（增量读取的语义是「追最新进展」），附中文标记。
- * wait 说明本次等待为何结束：静默/超时结果必须明确「会话仍在运行」——持久
- * shell 的命令结束只回提示符，静默不等于命令结束。
+ * 数据段：淘汰/超长警告 + 正文（超长保尾部——增量读取的语义是「追最新
+ * 进展」；preview=false 给 captured 快照，不截断）。结果文案与中断文案共用。
  */
-function formatReadOutput(
-  result: TerminalReadResult,
-  preview = true,
-  wait?: ReadWaitNote
-): string {
+function readDataLines(result: TerminalReadResult, preview: boolean): string[] {
   const lines: string[] = [];
   // 水位之前的未读被缓冲上限淘汰：警告前置（数据起点之前有缺失）
   if (result.truncated === true) {
@@ -273,6 +268,21 @@ function formatReadOutput(
   } else if (data.length > 0) {
     lines.push(data);
   }
+  return lines;
+}
+
+/**
+ * read 的截断格式化：超长保尾部（增量读取的语义是「追最新进展」），附中文标记。
+ * wait 说明本次等待为何结束：静默/超时结果必须明确「会话仍在运行」——持久
+ * shell 的命令结束只回提示符，静默不等于命令结束。
+ */
+function formatReadOutput(
+  result: TerminalReadResult,
+  preview = true,
+  wait?: ReadWaitNote
+): string {
+  const lines = readDataLines(result, preview);
+  const hasData = result.data.length > 0;
   if (result.status === "exited") {
     lines.push("[会话已退出——以上是退出前的最后输出，缓冲保留可继续读取]");
     lines.push(
@@ -280,7 +290,7 @@ function formatReadOutput(
     );
   } else if (wait?.settled === "timeout") {
     const seconds = (wait.waitedMs / 1000).toFixed(1);
-    if (data.length === 0) {
+    if (!hasData) {
       // 无输出的超时仍以「[暂无新输出」开头：ui 侧 read 锚点
       // （packages/ui/src/lib/terminal-read-view.ts isNoOutputRead）按此前缀
       // 判定空读，改前缀须两处同步并让超时读不再走空读极简呈现
@@ -294,7 +304,7 @@ function formatReadOutput(
     lines.push(
       "[输出已静默 2 秒——会话仍在运行（静默不代表命令结束，可再次 terminal_read 继续等待）]"
     );
-  } else if (data.length === 0) {
+  } else if (!hasData) {
     // 空读标记文案是跨包契约：ui 侧 read 锚点（packages/ui/src/lib/
     // terminal-read-view.ts isNoOutputRead）按前缀「[暂无新输出」判定空读
     // 并在锚点行展开态做极简呈现——改措辞须保留前缀，否则空读静默变
@@ -304,6 +314,60 @@ function formatReadOutput(
     );
   }
   return lines.join("\n");
+}
+
+/**
+ * 中断格式化（ADR 0042「中断语义」）：已读输出在前、中断标记在后；无输出
+ * 时只回明确的中断提示（不产生空结果）。
+ */
+function formatInterruptedRead(
+  result: TerminalReadResult,
+  preview: boolean
+): string {
+  const lines = readDataLines(result, preview);
+  if (result.data.length === 0) {
+    lines.push("已被用户中断，读取未完成；会话仍在运行。");
+  } else {
+    lines.push(
+      "[已被用户中断，读取未完成——会话仍在运行；以上是中断前已读到的输出]"
+    );
+  }
+  return lines.join("\n");
+}
+
+/** captured 快照（读取结果与中断结果共用截断口径） */
+function capturedOf(
+  outcome: TerminalReadResult,
+  output: string
+): NonNullable<ToolResult["captured"]> {
+  return {
+    output,
+    completeness: outcome.truncated ? "source-limited" : "complete",
+    ...(outcome.truncated
+      ? {
+          sourceNote:
+            "本次增量之前的未读输出已被会话环形缓冲覆盖，无法从此快照恢复；快照只保留本次实际可用增量。",
+        }
+      : {}),
+  };
+}
+
+/**
+ * 中断结果：isError 保持 true（中断不是成功）；中断前已读输出同时进入
+ * output 与 captured 快照（快照可回看，不只错误文案）。
+ */
+function interruptedResult(
+  partial: TerminalReadResult | undefined
+): ToolResult {
+  const result: TerminalReadResult = partial ?? {
+    data: "",
+    status: "running",
+  };
+  return {
+    output: formatInterruptedRead(result, true),
+    isError: true,
+    captured: capturedOf(result, formatInterruptedRead(result, false)),
+  };
 }
 
 /** terminal_list 单行：稳定标识 + 展示信息 + 复用/收尾判断依据 */
@@ -374,8 +438,10 @@ function waitBudgetOf(
  * - 分片因输出提前返回不会缩短总等待时长：预算始终按墙钟 deadline 计算。
  *
  * 管理器每次 read 都推进水位，跨分片的增量由本函数拼接（result.data /
- * partial.data）。中断返回中断前已累积的输出片段；本票仍只回中断文案，
- * 保留已读输出由 02 票使用该 partial 字段。
+ * partial.data）。中断时先收回在飞分片再返回 partial：abort 只让
+ * raceWithAbort 放弃等待，不取消管理器 read——它仍会在数据到达/分片到点
+ * 时推进水位，不等它 settle 就会把该分片已消费的输出永久丢掉（中断响应
+ * 因此最多多一个分片 READ_WAIT_SLICE_MS 的延迟）。
  */
 async function readWithWait(
   manager: TerminalSessionManager,
@@ -407,6 +473,14 @@ async function readWithWait(
     ...(truncated ? { truncated: true } : {}),
   });
   while (true) {
+    // 已中断：不再启动新分片（上一个分片若在飞，已在下方收回）
+    if (signal?.aborted === true) {
+      return {
+        kind: "aborted",
+        waitedMs: Date.now() - startedAt,
+        partial: accumulated(),
+      };
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 0) {
       return {
@@ -417,11 +491,18 @@ async function readWithWait(
       };
     }
     const slice = Math.min(READ_WAIT_SLICE_MS, remaining);
-    const outcome = await raceWithAbort(
-      manager.read(sessionId, { waitMs: slice }),
-      signal
-    );
+    const inFlight = manager.read(sessionId, { waitMs: slice });
+    const outcome = await raceWithAbort(inFlight, signal);
     if (outcome === "aborted") {
+      // 收回在飞分片：管理器 read 不会被 abort 取消，它可能已取走增量并
+      // 推进了水位——必须等它 settle 并并入 partial，否则数据永久丢失
+      // （后续读取从推进后的水位继续，拿不到这一段）。
+      const recovered = await inFlight;
+      if (recovered !== undefined) {
+        last = recovered;
+        if (recovered.data.length > 0) data += recovered.data;
+        if (recovered.truncated === true) truncated = true;
+      }
       return {
         kind: "aborted",
         waitedMs: Date.now() - startedAt,
@@ -475,16 +556,7 @@ function readResultOf(
   return {
     output: formatReadOutput(outcome, true, wait),
     isError: false,
-    captured: {
-      output: formatReadOutput(outcome, false, wait),
-      completeness: outcome.truncated ? "source-limited" : "complete",
-      ...(outcome.truncated
-        ? {
-            sourceNote:
-              "本次增量之前的未读输出已被会话环形缓冲覆盖，无法从此快照恢复；快照只保留本次实际可用增量。",
-          }
-        : {}),
-    },
+    captured: capturedOf(outcome, formatReadOutput(outcome, false, wait)),
   };
 }
 
@@ -677,13 +749,12 @@ export function createTerminalSessionTools(
       const waitMs =
         waitFor === "none" ? 0 : waitBudgetOf(waitFor, requestedTimeout);
       if (waitFor === "none" || waitMs === 0) {
-        const outcome = await raceWithAbort(
-          manager.read(sessionId),
-          context.signal
-        );
+        const inFlight = manager.read(sessionId);
+        const outcome = await raceWithAbort(inFlight, context.signal);
         if (outcome === "aborted") {
-          // 中断即返：会话留存（ADR 0033），水位未消费的输出等下次读取
-          return fail("已被用户中断，读取未完成；会话仍在运行。");
+          // 中断即返但保住在飞读取的输出：raceWithAbort 不取消管理器 read，
+          // 它可能已取走增量并推进水位——不收回就会永久丢失。
+          return interruptedResult(await inFlight);
         }
         if (outcome === undefined) {
           return fail(`终端会话不存在：${sessionId}。`);
@@ -698,8 +769,8 @@ export function createTerminalSessionTools(
         context.signal
       );
       if (waited.kind === "aborted") {
-        // 中断即返：会话留存（ADR 0033），已累积片段保留给 02 票展示
-        return fail("已被用户中断，读取未完成；会话仍在运行。");
+        // 中断即返：会话留存（ADR 0033），中断前已读输出随结果返回
+        return interruptedResult(waited.partial);
       }
       if (waited.kind === "missing") {
         return fail(`终端会话不存在：${sessionId}。`);

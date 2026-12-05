@@ -1043,6 +1043,133 @@ describe("terminal_read（工具级，fake 管理器）", () => {
     expect(result.output).toContain("会话仍在运行");
     expect(elapsed).toBeLessThan(5_000);
   });
+
+  it("中断发生在已读到输出之后：保留中断前输出（含在飞分片）与中断标记，后续读取不重复", async () => {
+    let calls = 0;
+    let releaseInFlight: (() => void) | undefined;
+    let markInFlight: (() => void) | undefined;
+    const inFlightStarted = new Promise<void>((resolve) => {
+      markInFlight = resolve;
+    });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () => {
+        calls += 1;
+        if (calls === 1) {
+          return { data: "step1\n", status: "running" as const };
+        }
+        if (calls === 2) {
+          // 在飞分片（deferred，不排 setTimeout）：abort 到达后数据才返回。
+          // 管理器 read 不会被 abort 取消，它仍会推进水位——工具必须把它
+          // 并入中断结果，否则该分片已消费的输出永久丢失。
+          markInFlight?.();
+          return new Promise<{ data: string; status: "running" }>((resolve) => {
+            releaseInFlight = () =>
+              resolve({ data: "step2\n", status: "running" });
+          });
+        }
+        return { data: "step3\n", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const controller = new AbortController();
+    const pending = terminalRead.execute(
+      { sessionId: "session-1", wait: true, timeoutMs: 30_000 },
+      context({ signal: controller.signal })
+    );
+    await inFlightStarted;
+    controller.abort();
+    releaseInFlight?.();
+
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    // 输出在前、中断标记在后
+    expect(result.output).toContain("step1");
+    expect(result.output).toContain("step2");
+    expect(result.output).toContain("以上是中断前已读到的输出");
+    expect(result.output).toContain("会话仍在运行");
+    expect(result.output.indexOf("step2")).toBeLessThan(
+      result.output.indexOf("以上是中断前已读到的输出")
+    );
+    // captured 快照同样包含已读输出（可回看），不只错误文案
+    expect(result.captured?.output).toContain("step1");
+    expect(result.captured?.output).toContain("step2");
+
+    // 后续读取从正确水位继续：不重复返回中断前已读内容
+    const next = await terminalRead.execute(
+      { sessionId: "session-1" },
+      context()
+    );
+    expect(next.isError).toBe(false);
+    expect(next.output).toContain("step3");
+    expect(next.output).not.toContain("step1");
+    expect(next.output).not.toContain("step2");
+    expect(calls).toBe(3);
+  });
+
+  it("无输出时中断：返回明确中断提示（isError），不产生空结果", async () => {
+    let releaseInFlight: (() => void) | undefined;
+    let markInFlight: (() => void) | undefined;
+    const inFlightStarted = new Promise<void>((resolve) => {
+      markInFlight = resolve;
+    });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () => {
+        markInFlight?.();
+        // 在飞分片延后到 abort 之后才返回空增量（真实 manager 的分片定时）
+        return new Promise<{ data: string; status: "running" }>((resolve) => {
+          releaseInFlight = () => resolve({ data: "", status: "running" });
+        });
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const controller = new AbortController();
+    const pending = terminalRead.execute(
+      { sessionId: "session-1", wait: true, timeoutMs: 30_000 },
+      context({ signal: controller.signal })
+    );
+    await inFlightStarted;
+    controller.abort();
+    releaseInFlight?.();
+
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.output).toBe("已被用户中断，读取未完成；会话仍在运行。");
+    // 快照不是空串：中断提示同样可回看
+    expect(result.captured?.output).toContain("已被用户中断");
+  });
+
+  it("立即读恰逢中断：在飞读取的输出同样保留（abort 不丢水位已消费内容）", async () => {
+    let releaseInFlight: (() => void) | undefined;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () =>
+        new Promise<{ data: string; status: "running" }>((resolve) => {
+          releaseInFlight = () =>
+            resolve({ data: "instant\n", status: "running" });
+        }),
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const controller = new AbortController();
+    const pending = terminalRead.execute(
+      { sessionId: "session-1" },
+      context({ signal: controller.signal })
+    );
+    controller.abort();
+    releaseInFlight?.();
+
+    const result = await pending;
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("instant");
+    expect(result.output).toContain("已被用户中断");
+  });
 });
 
 describe("terminal_list（工具级，fake 管理器）", () => {
