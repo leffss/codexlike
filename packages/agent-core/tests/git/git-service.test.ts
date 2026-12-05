@@ -196,6 +196,33 @@ describe("git 服务：createTaskBranch（类型/<slug> 任务分支）", () => 
 });
 
 describe("git 服务：明确选择提交", () => {
+  it("双点前缀合法文件可检视并单独提交，不影响普通未选文件", async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, "..notes"), "selected notes\n");
+    writeFileSync(join(repo, "ordinary.txt"), "unselected ordinary\n");
+    const service = createGitService(repo);
+    const checked = await service.status();
+    expect(checked.files.map((file) => file.path).sort()).toEqual([
+      "..notes",
+      "ordinary.txt",
+    ]);
+    const diff = await service.selectedDiff(["..notes"], checked);
+    expect(diff).toContain("selected notes");
+    expect(diff).not.toContain("unselected ordinary");
+    expect(
+      await service.commitSelected("selected notes", ["..notes"], checked)
+    ).toMatchObject({ committed: true });
+    expect(git(repo, "show", "HEAD:..notes")).toBe("selected notes\n");
+    expect(git(repo, "ls-tree", "--name-only", "HEAD", "ordinary.txt")).toBe(
+      ""
+    );
+    expect(readFileSync(join(repo, "ordinary.txt"), "utf8")).toBe(
+      "unselected ordinary\n"
+    );
+    expect((await service.status()).files.map((file) => file.path)).toEqual([
+      "ordinary.txt",
+    ]);
+  });
   it.each(["merge", "rebase", "cherry-pick"])(
     "真实 %s 冲突阻止普通提交但保留 diff，外部中止后恢复所选提交",
     async (operation) => {

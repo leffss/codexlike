@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { ApprovalMode } from "../task/approval";
 
@@ -70,14 +70,14 @@ function tryRealpath(path: string): string | undefined {
   }
 }
 
-/** path.relative 在 win32 上不区分大小写；结果以 `..` 开头即在工作区外 */
+/** path.relative 在 win32 上不区分大小写；结果为父目录段或跨盘绝对路径即在工作区外 */
 function assertInside(
   workspaceReal: string,
   normalized: string,
   originalTarget: string
 ): void {
   const rel = relative(workspaceReal, normalized);
-  if (rel.startsWith("..") || isAbsolute(rel)) {
+  if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     throw new Error(
       `路径越界：${originalTarget} 解析到工作区（${workspaceReal}）之外，操作被拒绝`
     );

@@ -66,3 +66,11 @@
 通过的 Electron 运行仍有非致命日志：终端显式 kill 收尾时 node-pty 的 ConPTY console-list helper 报 `AttachConsole failed`；goal-continuation 关闭应用时一次在途 git:status 读取遇到已 finalized 的 SQLite statement。两者未使场景失败；终端在提交后存活、最终提交/index、目标/队列和重启断言均已通过。本票不据此宣称整个终端适配器或退出期日志已无问题。
 
 任意外部编辑器、既有终端及其他 Git 客户端仍可能并发写入；应用不提供跨进程全局锁。hooks 或外部修改不会被无条件回滚。最终 Standards/Spec 审查、发现处理及 05/spec 关单仍待父代理完成。
+
+## 最终双轴审查修复验证（2026-12-06）
+
+基线 `a9f3669`；[REVIEW.md](REVIEW.md) 分 Standards / Spec 记录原始发现与处理。P2：合法 `..notes` 被父目录前缀误判而使整个 status 失败，在已确认的真实 GitService seam 先红灯复现，再改为完整父目录段判断。status / selectedDiff / commitSelected 回归证明合法名可列出、检视及单独提交，普通未选文件保留。P3：四个发送分支复用一个 `QueueEnqueueInput` 快照，保留准入、await 与占位顺序。
+
+所有重型命令串行执行，直接取退出码：真实 Git/清理/selected-diff/workspace 安全四文件 50 passed + 1 既有 Windows 文件 symlink skip（exit 0，87.13 秒）；宿主准入/真实 Git IPC/输入队列/任务排队/目标/live-task 九文件 116 passed（exit 0，92.34 秒）；全仓 typecheck 与 lint 各 exit 0（lint 8 个既有 warnings）。产品源码冻结后统一 `pnpm build` exit 0，再分别实跑 Electron changes、goal-continuation、input-queue-pause，全部 exit 0。changes 现有完整 fixture 改为合法 `..notes`，保留真实写盘、消息生成、范围复核、commit/index、存活终端及重启断言；goal-continuation 同样验证重启。
+
+边界未扩大：父目录越界、绝对路径与链接 realpath 校验保留，既有 workspace 安全回归全过；文件 symlink 的 Windows skip 不代表 POSIX 行为已验证。changes 终端 kill 收尾仍有既有非致命 ConPTY AttachConsole failed 日志；不在本轮泛化修复。未跑全部 Electron 或打包发行。本次不更改 05/spec 状态，最终关闭由父代理处理。
