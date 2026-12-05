@@ -43,6 +43,7 @@ async function main() {
   const protectedReached = new Promise((resolve) => {
     markProtected = resolve;
   });
+  const commitRequests = [];
   const { server, port } = await startMockProvider((ctx, { body }) => {
     if (body.includes("提交保护进行中")) {
       protectedRound = ctx;
@@ -52,6 +53,7 @@ async function main() {
     }
     if (!body.includes('"stream":true')) {
       // 生成提交消息：非流式 JSON（generateCommitMessage 走一次不发工具的请求）
+      commitRequests.push(body);
       ctx.respondJson({
         id: "chatcmpl-commit",
         object: "chat.completion",
@@ -215,14 +217,14 @@ async function main() {
     const branchShown = await panel.getByTestId("changes-branch").textContent();
     console.log(`[e2e] 一键创建分支：${branchShown}`);
 
-    // 5) 默认不选、检视不勾选；原消息生成功能等待所选 diff 接入。
+    // 5) 仅使用所选 diff 生成，然后核对范围变化与手写提交。
     assert(
       await panel.getByTestId("changes-commit").isDisabled(),
       "空选择必须禁用提交"
     );
     assert(
       await panel.getByTestId("changes-generate-message").isDisabled(),
-      "旧全量消息生成入口必须禁用"
+      "空选择必须禁用消息生成"
     );
     await panel
       .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
@@ -234,7 +236,22 @@ async function main() {
       "提交计数错误"
     );
     const messageBox = panel.getByTestId("changes-commit-message");
-    await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）"); // 可编辑
+    await panel.getByTestId("changes-generate-message").click();
+    await window.waitForFunction(
+      () =>
+        document.querySelector('[data-testid="changes-commit-message"]')
+          ?.value === "添加 e2e-change.txt 示例文件"
+    );
+    assert(commitRequests.length === 1, "生成应只调用一次模型");
+    assert(commitRequests[0].includes("e2e-change.txt"), "所选 diff 缺失");
+    assert(
+      !commitRequests[0].includes("README.md") &&
+        !commitRequests[0].includes("working other") &&
+        !commitRequests[0].includes("staged other"),
+      "未选 diff 不得进入模型输入"
+    );
+    await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
+    console.log("[e2e] 所选 diff 生成，仅输入选中文件内容");
     // Content invalidation is local; new files never expand the selection.
     await panel
       .getByRole("checkbox", { name: "提交 README.md", exact: true })
@@ -282,8 +299,13 @@ async function main() {
     await panel
       .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
       .check();
+    // Filling an unchanged value is not an edit: explicitly revise the retained draft.
+    await messageBox.fill("");
     await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
-    console.log("[e2e] 内容/分支复核局部失效与清空选择，草稿保留");
+    await panel
+      .getByTestId("changes-draft-review")
+      .waitFor({ state: "detached" });
+    console.log("[e2e] 内容/分支复核局部失效与清空选择，草稿保留并编辑确认");
 
     // 同树另一子目录任务运行时，界面原因与直接宿主拒绝必须一致。
     const child = join(repo, "child");

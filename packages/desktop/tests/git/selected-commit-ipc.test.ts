@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,7 +57,7 @@ function setup(admission = createWorktreeAdmission()) {
     },
   });
   registerGitHandlers({ manager, profiles, admission });
-  return { task, other, workspace, git, manager, admission };
+  return { task, other, workspace, git, profiles, manager, admission };
 }
 it("IPC 只接受宿主为此任务发出的检查凭证与明确范围，真实提交复核文件", async () => {
   const { task, other, workspace, git } = setup();
@@ -87,7 +88,7 @@ it("IPC 只接受宿主为此任务发出的检查凭证与明确范围，真实
   expect(git("show", "HEAD:a.txt")).toBe("changed after check");
   await expect(
     invoke(IPC.git.commitMessage, task.id, "profile")
-  ).rejects.toThrow("所选文件");
+  ).rejects.toThrow("明确选择");
 }, 30_000);
 
 it("unchanged refresh reuses task check token and successful commit retires it", async () => {
@@ -148,4 +149,105 @@ it("同树任务执行时宿主拒绝提交，结束后解除保护", async () =
   expect(
     await invoke(IPC.git.commit, task.id, "msg", ["a.txt"], status.checkToken)
   ).toMatchObject({ committed: true });
+}, 30_000);
+
+it("生成输入来自宿主复核的所选 diff，拒绝空范围和过期内容并真实入账", async () => {
+  const { task, workspace, profiles, manager } = setup();
+  writeFileSync(join(workspace, "unselected.txt"), "SECRET_UNSELECTED_DIFF");
+  manager.appendUserMessage(task.id, { content: "SECRET_TASK_HISTORY" });
+  const bodies: string[] = [];
+  let hold = false;
+  let release!: () => void;
+  let received!: () => void;
+  const pendingReceived = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  const server = createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => {
+      body += chunk;
+    });
+    req.on("end", () => {
+      bodies.push(body);
+      res.setHeader("content-type", "application/json");
+      const respond = () =>
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                message: { role: "assistant", content: "更新所选内容" },
+                finish_reason: "stop",
+              },
+            ],
+            usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+          })
+        );
+      if (hold) {
+        release = respond;
+        received();
+      } else respond();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  cleanups.push(() => server.close());
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("missing port");
+  const profile = await profiles.create({
+    name: "local",
+    baseURL: `http://127.0.0.1:${address.port}/v1`,
+    apiKey: "local-only",
+    models: ["mock"],
+  });
+  const checked = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  await expect(
+    invoke(IPC.git.commitMessage, task.id, profile.id, [], checked.checkToken)
+  ).rejects.toThrow("明确选择");
+  await expect(
+    invoke(IPC.git.commitMessage, task.id, profile.id, ["a.txt"], "forged")
+  ).rejects.toThrow("检查状态");
+  expect(
+    await invoke(
+      IPC.git.commitMessage,
+      task.id,
+      profile.id,
+      ["a.txt"],
+      checked.checkToken
+    )
+  ).toBe("更新所选内容");
+  expect(bodies).toHaveLength(1);
+  expect(bodies[0]).toContain("selected");
+  expect(bodies[0]).not.toContain("SECRET_UNSELECTED_DIFF");
+  expect(bodies[0]).not.toContain("unselected.txt");
+  expect(bodies[0]).not.toContain("SECRET_TASK_HISTORY");
+  expect(
+    manager.list().find((record) => record.id === task.id)?.mainInputTokens
+  ).toBe(7);
+  writeFileSync(join(workspace, "a.txt"), "stale change");
+  await expect(
+    invoke(
+      IPC.git.commitMessage,
+      task.id,
+      profile.id,
+      ["a.txt"],
+      checked.checkToken
+    )
+  ).rejects.toThrow("变化");
+  expect(bodies).toHaveLength(1);
+  const fresh = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  hold = true;
+  const pending = invoke(
+    IPC.git.commitMessage,
+    task.id,
+    profile.id,
+    ["a.txt"],
+    fresh.checkToken
+  );
+  await pendingReceived;
+  writeFileSync(join(workspace, "a.txt"), "changed during model request");
+  release();
+  await expect(pending).rejects.toThrow("变化");
+  expect(
+    manager.list().find((record) => record.id === task.id)?.mainInputTokens
+  ).toBe(14);
+  expect(bodies).toHaveLength(2);
 }, 30_000);

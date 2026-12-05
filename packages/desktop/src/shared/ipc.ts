@@ -307,7 +307,7 @@ export const IPC = {
     diff: "git:diff",
     /** 一键创建任务分支（`taskBranchName` 由任务名生成 `类型/<slug>`，中文剥除、≤50 字符） */
     createBranch: "git:create-branch",
-    /** 由模型按任务内容生成提交消息草稿（一次不发工具的请求） */
+    /** 由模型按已选 diff 生成提交消息草稿（一次不发工具的请求） */
     commitMessage: "git:commit-message",
     /** 提交当前全部变更（消息可编辑后传入） */
     commit: "git:commit",
@@ -1021,12 +1021,14 @@ export interface CodexLikeApi {
     diff(taskId: string, path: string, oldPath?: string): Promise<GitFileDiff>;
     /** 创建（或切换到已存在的）任务分支 */
     createBranch(taskId: string): Promise<GitBranchResult>;
-    /** 模型按任务内容生成提交消息草稿（可编辑后提交）；失败抛中文异常 */
+    /** 模型按已选 diff 生成提交消息草稿（可编辑后提交）；失败抛中文异常 */
     generateCommitMessage(
       taskId: string,
-      providerProfileId: string
+      providerProfileId: string,
+      paths: string[],
+      checkToken: string
     ): Promise<string>;
-    /** 提交当前全部变更；无变更时 committed=false */
+    /** 仅提交明确选择的文件，使用宿主发出的检查凭证复核 */
     commit(
       taskId: string,
       message: string,
