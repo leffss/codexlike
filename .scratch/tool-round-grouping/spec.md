@@ -1,8 +1,10 @@
 # Spec：工具调用按工具轮次聚合呈现
 
-Status: ready-for-agent
+Status: done
 
 决策权威来源：ADR 0041（docs/adr/0041-tool-calls-group-by-tool-round.md）；本文修订 ADR 0015 的「工具分组保留」边界，叠加在 ADR 0036 的工具卡默认单行收起之上；ADR 0033 的 `terminal_read` 锚点不变。词条：GLOSSARY「工具轮次」「过程段」「消息段」「轮次」。探索事实与验收基线见同目录 notes.md。
+
+> 2026-12-05 收尾：六票全部合入 `codex/tool-round-grouping`（最终 HEAD `2cf5dc4`）；验收证据见 `issues/04-e2e-and-density-acceptance.md` 的 Comments 与 `acceptance.md`。
 
 ## Problem Statement
 
