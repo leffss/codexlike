@@ -132,6 +132,13 @@ export function RailPanel(props: {
   const terminalSessions = useTerminalSessions(taskId, props.restoredTerminals);
 
   const { status, files, loading, error, refresh, version } = props.git;
+  const [commitPaths, setCommitPaths] = useState<string[]>([]);
+  const [commitCheckToken, setCommitCheckToken] = useState("");
+  const [selectionTask, setSelectionTask] = useState(taskId);
+  if (selectionTask !== taskId) {
+    setSelectionTask(taskId);
+    setCommitPaths([]);
+  }
 
   // ===== 拖拽分栏：宽度内存态（会话内保持；不持久化） =====
   const layoutRef = useRef<HTMLDivElement | null>(null);
@@ -501,7 +508,25 @@ export function RailPanel(props: {
                   </li>
                 )}
                 {files.map((file) => (
-                  <li key={file.path}>
+                  <li key={file.path} className="flex items-center">
+                    <input
+                      type="checkbox"
+                      aria-label={`提交 ${file.path}`}
+                      data-testid="changes-file-checkbox"
+                      title={file.blockedReason}
+                      disabled={Boolean(file.blockedReason)}
+                      checked={commitPaths.includes(file.path)}
+                      onChange={(event) => {
+                        if (commitPaths.length === 0)
+                          setCommitCheckToken(status?.checkToken ?? "");
+                        setCommitPaths((previous) =>
+                          event.target.checked
+                            ? [...previous, file.path]
+                            : previous.filter((path) => path !== file.path)
+                        );
+                      }}
+                      className="ml-3"
+                    />
                     <button
                       type="button"
                       data-testid="changes-file-item"
@@ -528,6 +553,11 @@ export function RailPanel(props: {
                         {file.path}
                       </span>
                     </button>
+                    {file.blockedReason && (
+                      <span className="text-xs text-danger-fg">
+                        {file.blockedReason}
+                      </span>
+                    )}
                   </li>
                 ))}
                 {!loading && files.length === 0 && (
@@ -556,6 +586,27 @@ export function RailPanel(props: {
                   taskId={taskId}
                   taskTitle={props.taskTitle ?? ""}
                   selectedProfileId={props.selectedProfileId}
+                  paths={commitPaths}
+                  checkToken={commitCheckToken}
+                  blockedReason={status.blockedReason}
+                  onInvalidate={(paths) =>
+                    setCommitPaths((previous) =>
+                      paths === undefined
+                        ? []
+                        : previous.filter((path) => !paths.includes(path))
+                    )
+                  }
+                  onSelectAll={() => {
+                    setCommitCheckToken(status.checkToken ?? "");
+                    setCommitPaths(
+                      commitPaths.length
+                        ? []
+                        : files
+                            .filter((file) => !file.blockedReason)
+                            .map((file) => file.path)
+                    );
+                  }}
+                  onSuccess={() => setCommitPaths([])}
                   onCommitted={refresh}
                 />
               </div>

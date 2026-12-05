@@ -22,4 +22,6 @@
 
 ## Comments
 
+- 2026-12-05 票 01 交接：提交宿主入口仍是 `registerGitHandlers` 的 `IPC.git.commit`，已改为 `taskId,message,paths,checkToken`；可信 `checks` snapshot map 位于宿主注册函数内。core `commitSelected` 负责所有 Git 操作及最后 hooks gate。请在宿主提交入口准入后持有实际工作树级占用、整个 await commitSelected 的 finally 释放；不要把 Git 临时 index/真实 index.lock 当应用任务执行互斥。`GitStatus.blockedReason` 目前仅特殊 Git 操作，可扩展显示执行保护但不要覆盖 core 的禁用原因。当前尚无执行准入保护，UI 局部 busy 不能代替本票。
+
 - 2026-12-05：依赖 01 的提交入口与操作结果约定，不依赖 02 的选择记忆。代码涉及队列和目标多个入口，必须先画清准入与释放顺序，再改现有协调处，不新增通用调度框架。

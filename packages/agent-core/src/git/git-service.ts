@@ -4,6 +4,7 @@ import { relative } from "node:path";
 import { simpleGit } from "simple-git";
 
 import { resolveInWorkspace } from "../tools/workspace";
+import { checkedState, commitSelection, fingerprint } from "./selected-commit";
 
 /**
  * git 服务（spec「git 集成」）：改动面板的数据源。
@@ -21,6 +22,8 @@ export interface GitFileChange {
   kind: GitChangeKind;
   /** 仅重命名：原路径 */
   oldPath?: string;
+  fingerprint?: string;
+  blockedReason?: string;
 }
 
 export interface GitStatus {
@@ -29,6 +32,9 @@ export interface GitStatus {
   branch: string | null;
   /** 工作区范围内的变更文件（工作区为 repo 子目录时只列子目录内） */
   files: GitFileChange[];
+  checkToken?: string;
+  repositoryState?: string;
+  blockedReason?: string;
 }
 
 /** 单文件 diff（Monaco 双栏视图的数据形状）：HEAD 侧 vs 工作区侧 */
@@ -55,6 +61,11 @@ export interface GitService {
   createTaskBranch(name: string): Promise<GitBranchResult>;
   /** 提交当前全部变更（含 untracked，等价 `git add -A` + `git commit`） */
   commitAll(message: string): Promise<GitCommitResult>;
+  commitSelected(
+    message: string,
+    paths: string[],
+    checked: GitStatus
+  ): Promise<GitCommitResult>;
 }
 
 export interface GitBranchResult {
@@ -69,6 +80,9 @@ export interface GitCommitResult {
   commitHash: string | null;
   /** 未提交原因（中文，如「没有可提交的变更」） */
   reason?: string;
+  warning?: string;
+  invalidation?: "repository" | "files";
+  invalidPaths?: string[];
 }
 
 /** git status 的 index/workdir 两列 code 合成面板显示的单一变更类型 */
@@ -138,6 +152,7 @@ export function createGitService(workspacePath: string): GitService {
       }
       // -u 展开被折叠的 untracked 目录到文件级（agent 新写文件的面板语义）
       const porcelain = await git.raw([
+        "--no-optional-locks",
         "status",
         "--porcelain=v1",
         "-z",
@@ -149,18 +164,31 @@ export function createGitService(workspacePath: string): GitService {
       // porcelain 路径相对 repo 根：工作区为子目录时过滤到范围内并改写为工作区相对路径
       const lowered = prefix.toLowerCase();
       const files = parseStatusPorcelainZ(porcelain)
-        .filter((file) => file.path.toLowerCase().startsWith(lowered))
+        .filter(
+          (file) =>
+            file.path.toLowerCase().startsWith(lowered) ||
+            file.oldPath?.toLowerCase().startsWith(lowered)
+        )
         .map((file) => ({
           ...file,
+          ...(file.oldPath !== undefined &&
+          (!file.oldPath.toLowerCase().startsWith(lowered) ||
+            !file.path.toLowerCase().startsWith(lowered))
+            ? { blockedReason: "跨工作区重命名请使用外部 Git 工具处理" }
+            : {}),
           path: file.path.slice(prefix.length),
           ...(file.oldPath !== undefined
             ? { oldPath: file.oldPath.slice(prefix.length) }
             : {}),
         }));
+      for (const file of files)
+        file.fingerprint = fingerprint(workspacePath, file);
+      const checked = await checkedState(workspacePath);
       return {
         isGitRepo: true,
         branch: branch === "" ? null : branch,
         files,
+        ...checked,
       };
     },
 
@@ -210,6 +238,12 @@ export function createGitService(workspacePath: string): GitService {
         }
         throw error;
       }
+    },
+
+    async commitSelected(message, paths, checked) {
+      return commitSelection(workspacePath, message, paths, checked, () =>
+        this.status()
+      );
     },
 
     async commitAll(message: string): Promise<GitCommitResult> {

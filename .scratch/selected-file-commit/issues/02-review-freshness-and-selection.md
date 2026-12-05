@@ -21,3 +21,5 @@
 ## Comments
 
 - 2026-12-05：依赖 01 的提交与检查状态约定。与票 03 无业务阻塞关系，可独立推进；触及共同宿主 interface 时协调变更，不能各维护一套可信状态。
+- 2026-12-05 票 01 交接：`GitStatus.checkToken/repositoryState` 与 `GitFileChange.fingerprint` 已由 core.status 生成；IPC 宿主 `checks` 保存可信状态（全局上限 256 条，长期勾选凭证保留策略可在本票调整）。提交传 `paths, checkToken`；不要把渲染端 fingerprint 当可信状态。`GitCommitResult.invalidation` 为 `repository|files`，后者带 `invalidPaths`；宿主对 hook 失败后也复核真实状态并返回失效范围。
+- 2026-12-05 UI 接口：`RailPanel` 的 `commitPaths/commitCheckToken` 当前独立于 `selectedPath`，首次勾选冻结 token；基础版本切任务清空，不包含本票要求的按任务记忆。`GitActions` 新 props `paths/checkToken/blockedReason/onInvalidate/onSelectAll/onSuccess`；成功清选择、失败保留草稿并刷新。请本票建立完整刷新生命周期，并在 `useGitStatus.sameStatus` 比较指纹与仓库状态，避免安静刷新吞掉同路径内容变化。checkbox aria 为 `提交 <path>`，testid `changes-file-checkbox`，全选 `changes-select-all`。
