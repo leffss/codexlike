@@ -47,13 +47,41 @@ const TERMINAL_READ_MAX_CHARS = 30_000;
 /** terminal_list includeExited=true 时追加的已退出会话条数上限（回看用） */
 const TERMINAL_LIST_EXITED_LIMIT = 10;
 
-/** terminal_read wait=true 缺省等待毫秒数 */
+/** terminal_read wait=true 缺省等待毫秒数（描述字段由票 03 改写，暂留旧值） */
 const DEFAULT_READ_WAIT_MS = 10_000;
-/** terminal_read 等待毫秒数上限（防模型把对话轮挂死在单次读取上） */
+/** terminal_read 等待毫秒数上限（描述字段由票 03 改写，暂留旧值） */
 const MAX_READ_WAIT_MS = 60_000;
+
+/**
+ * terminal_read 等待模式（ADR 0042「终端等待模式」）：none 立即返回当前
+ * 增量（缺省）；output 有新输出即返回；idle 看到输出后等它安静下来——
+ * 从最后一次观察到输出的时刻起算静默窗口，满 READ_IDLE_SILENCE_MS 返回，
+ * 等待期间完全没有输出则一直等到超时。会话退出无论模式立即返回。
+ */
+type TerminalWaitFor = "none" | "output" | "idle";
+
+const TERMINAL_WAIT_MODES: readonly TerminalWaitFor[] = [
+  "none",
+  "output",
+  "idle",
+];
+
+/** output 模式缺省等待毫秒数（等第一段新输出的最长预算） */
+const DEFAULT_OUTPUT_WAIT_MS = 10_000;
+/** output 模式等待毫秒数上限 */
+const MAX_OUTPUT_WAIT_MS = 60_000;
+/** idle 模式缺省等待毫秒数（完全无输出时等满；有输出则按静默窗口返回） */
+const DEFAULT_IDLE_WAIT_MS = 60_000;
+/** idle 模式等待毫秒数上限（10 分钟） */
+const MAX_IDLE_WAIT_MS = 600_000;
+/**
+ * idle 模式的静默窗口：最后一次观察到输出后的无输出持续时间。2 秒是启发式
+ * 信号（命令结束 ≠ 会话退出），结果文案必须明确「会话仍在运行」。
+ */
+const READ_IDLE_SILENCE_MS = 2_000;
 /**
  * wait 读取的分片粒度：中断响应以分为片单位（abort 后挂着的最后一个分片
- * 最多再推进 250ms 水位），单次 60s 等待不可中断地吞掉整个窗口。
+ * 最多再推进 250ms 水位），单次长等待不可中断地吞掉整个窗口。
  */
 const READ_WAIT_SLICE_MS = 250;
 
@@ -214,8 +242,26 @@ function raceWithAbort<T>(
   });
 }
 
-/** read 的截断格式化：超长保尾部（增量读取的语义是「追最新进展」），附中文标记 */
-function formatReadOutput(result: TerminalReadResult, preview = true): string {
+/** 等待结束原因：exited 由会话状态决定，其余说明等待为何返回 */
+type ReadWaitSettled = "output" | "silence" | "timeout" | "exited";
+
+/** formatReadOutput 的等待附加信息（none 立即读不携带） */
+interface ReadWaitNote {
+  settled: ReadWaitSettled;
+  /** 实际等待毫秒数：超时文案必须交代等了多久 */
+  waitedMs: number;
+}
+
+/**
+ * read 的截断格式化：超长保尾部（增量读取的语义是「追最新进展」），附中文标记。
+ * wait 说明本次等待为何结束：静默/超时结果必须明确「会话仍在运行」——持久
+ * shell 的命令结束只回提示符，静默不等于命令结束。
+ */
+function formatReadOutput(
+  result: TerminalReadResult,
+  preview = true,
+  wait?: ReadWaitNote
+): string {
   const lines: string[] = [];
   // 水位之前的未读被缓冲上限淘汰：警告前置（数据起点之前有缺失）
   if (result.truncated === true) {
@@ -237,12 +283,30 @@ function formatReadOutput(result: TerminalReadResult, preview = true): string {
     lines.push(
       `[退出码：${result.exitCode ?? "未知"}${result.signal === undefined ? "" : `；信号：${result.signal}`}]`
     );
+  } else if (wait?.settled === "timeout") {
+    const seconds = (wait.waitedMs / 1000).toFixed(1);
+    if (data.length === 0) {
+      // 无输出的超时仍以「[暂无新输出」开头：ui 侧 read 锚点
+      // （packages/ui/src/lib/terminal-read-view.ts isNoOutputRead）按此前缀
+      // 判定空读，改前缀须两处同步并让超时读不再走空读极简呈现
+      lines.push(`[暂无新输出——会话仍在运行；已等待 ${seconds} 秒，等待超时]`);
+    } else {
+      lines.push(
+        `[等待超时：累计等待 ${seconds} 秒——会话仍在运行（不代表命令已结束，可再次 terminal_read 继续读取）]`
+      );
+    }
+  } else if (wait?.settled === "silence") {
+    lines.push(
+      "[输出已静默 2 秒——会话仍在运行（静默不代表命令结束，可再次 terminal_read 继续等待）]"
+    );
   } else if (data.length === 0) {
     // 空读标记文案是跨包契约：ui 侧 read 锚点（packages/ui/src/lib/
     // terminal-read-view.ts isNoOutputRead）按前缀「[暂无新输出」判定空读
-    // 并在锚点行展开态做极简呈现——改措辞须两处同步，否则空读静默变
+    // 并在锚点行展开态做极简呈现——改措辞须保留前缀，否则空读静默变
     // 「+N 字符」增量行
-    lines.push("[暂无新输出——会话运行中，可用 wait=true 等待新输出]");
+    lines.push(
+      '[暂无新输出——会话运行中，可用 waitFor:"output" 等待新输出，或 wait=true 等输出安静]'
+    );
   }
   return lines.join("\n");
 }
@@ -278,33 +342,155 @@ function formatSessionRef(
   return `${record.sessionId}（${record.name}，${creatorLabel(record, context)}）`;
 }
 
+/** waitFor 解析：显式 waitFor 优先于 wait；wait=true 是 idle 的兼容别名 */
+function resolveWaitFor(args: Record<string, unknown>): TerminalWaitFor {
+  const explicit = optionalString(args, "waitFor");
+  if (explicit !== undefined) {
+    if (!(TERMINAL_WAIT_MODES as readonly string[]).includes(explicit)) {
+      throw new Error(
+        `参数 waitFor 只能是 ${TERMINAL_WAIT_MODES.join(" / ")}，收到：${explicit}`
+      );
+    }
+    return explicit as TerminalWaitFor;
+  }
+  return args["wait"] === true ? "idle" : "none";
+}
+
+/** 等待预算：output 缺省 10 秒 / 上限 60 秒；idle 缺省 60 秒 / 上限 10 分钟 */
+function waitBudgetOf(
+  mode: Exclude<TerminalWaitFor, "none">,
+  requestedMs: number | undefined
+): number {
+  if (mode === "output") {
+    return Math.min(requestedMs ?? DEFAULT_OUTPUT_WAIT_MS, MAX_OUTPUT_WAIT_MS);
+  }
+  return Math.min(requestedMs ?? DEFAULT_IDLE_WAIT_MS, MAX_IDLE_WAIT_MS);
+}
+
 /**
- * wait=true 的读取：按 READ_WAIT_SLICE_MS 分片轮询管理器 read，任一片有新
- * 输出 / 会话退出即返回，总预算（waitMs）耗尽返回最后一次空增量。中断信号
- * 在片间即时生效（raceWithAbort），返回 "aborted"；管理器状态不受影响——
- * 会话留存、缓冲与水位语义与正常读取一致。
+ * 等待模式读取（ADR 0042）：按 READ_WAIT_SLICE_MS 分片轮询管理器 read，
+ * 分片让中断在 250ms 内生效。
+ *
+ * - output：任一分片出现新输出即返回；
+ * - idle：本轮等待观察到过输出后，从最后一次输出的时刻起算静默窗口，静默
+ *   满 READ_IDLE_SILENCE_MS 返回；等待期间完全没有输出则一直等到总预算
+ *   （totalMs，按墙钟 deadline 计）耗尽；
+ * - 会话真正退出（status=exited）无论模式立即返回；
+ * - 分片因输出提前返回不会缩短总等待时长：预算始终按墙钟 deadline 计算。
+ *
+ * 管理器每次 read 都推进水位，跨分片的增量由本函数拼接（result.data /
+ * partial.data）。中断返回中断前已累积的输出片段；本票仍只回中断文案，
+ * 保留已读输出由 02 票使用该 partial 字段。
  */
 async function readWithWait(
   manager: TerminalSessionManager,
   sessionId: string,
+  mode: Exclude<TerminalWaitFor, "none">,
   totalMs: number,
   signal: AbortSignal | undefined
-): Promise<TerminalReadResult | undefined | "aborted"> {
-  let remaining = totalMs;
+): Promise<
+  | { kind: "missing" }
+  | {
+      kind: "settled";
+      result: TerminalReadResult;
+      waitedMs: number;
+      settled: ReadWaitSettled;
+    }
+  | { kind: "aborted"; waitedMs: number; partial: TerminalReadResult }
+> {
+  const startedAt = Date.now();
+  const deadline = startedAt + totalMs;
+  let data = "";
+  let truncated = false;
   let last: TerminalReadResult | undefined;
-  while (remaining > 0) {
+  let lastOutputAt: number | undefined;
+  const accumulated = (): TerminalReadResult => ({
+    data,
+    status: last?.status ?? "running",
+    ...(last?.exitCode === undefined ? {} : { exitCode: last.exitCode }),
+    ...(last?.signal === undefined ? {} : { signal: last.signal }),
+    ...(truncated ? { truncated: true } : {}),
+  });
+  while (true) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      return {
+        kind: "settled",
+        result: accumulated(),
+        waitedMs: Date.now() - startedAt,
+        settled: "timeout",
+      };
+    }
     const slice = Math.min(READ_WAIT_SLICE_MS, remaining);
-    remaining -= slice;
     const outcome = await raceWithAbort(
       manager.read(sessionId, { waitMs: slice }),
       signal
     );
-    if (outcome === "aborted") return "aborted";
-    if (outcome === undefined) return undefined;
+    if (outcome === "aborted") {
+      return {
+        kind: "aborted",
+        waitedMs: Date.now() - startedAt,
+        partial: accumulated(),
+      };
+    }
+    if (outcome === undefined) return { kind: "missing" };
     last = outcome;
-    if (outcome.data.length > 0 || outcome.status !== "running") return outcome;
+    if (outcome.data.length > 0) {
+      data += outcome.data;
+      lastOutputAt = Date.now();
+    }
+    if (outcome.truncated === true) truncated = true;
+    if (outcome.status !== "running") {
+      return {
+        kind: "settled",
+        result: accumulated(),
+        waitedMs: Date.now() - startedAt,
+        settled: "exited",
+      };
+    }
+    if (mode === "output") {
+      if (outcome.data.length > 0) {
+        return {
+          kind: "settled",
+          result: accumulated(),
+          waitedMs: Date.now() - startedAt,
+          settled: "output",
+        };
+      }
+    } else if (
+      outcome.data.length === 0 &&
+      lastOutputAt !== undefined &&
+      Date.now() - lastOutputAt >= READ_IDLE_SILENCE_MS
+    ) {
+      return {
+        kind: "settled",
+        result: accumulated(),
+        waitedMs: Date.now() - startedAt,
+        settled: "silence",
+      };
+    }
   }
-  return last;
+}
+
+/** 读取结果 → 工具结果（output 与 captured 快照共用同一文案与截断口径） */
+function readResultOf(
+  outcome: TerminalReadResult,
+  wait?: ReadWaitNote
+): ToolResult {
+  return {
+    output: formatReadOutput(outcome, true, wait),
+    isError: false,
+    captured: {
+      output: formatReadOutput(outcome, false, wait),
+      completeness: outcome.truncated ? "source-limited" : "complete",
+      ...(outcome.truncated
+        ? {
+            sourceNote:
+              "本次增量之前的未读输出已被会话环形缓冲覆盖，无法从此快照恢复；快照只保留本次实际可用增量。",
+          }
+        : {}),
+    },
+  };
 }
 
 /** 五件终端会话工具（createBuiltinTools 在注入管理器时追加进工具表） */
@@ -459,6 +645,12 @@ export function createTerminalSessionTools(
           type: "boolean",
           description: "是否阻塞等待新输出（缺省 false：立即返回当前增量）",
         },
+        waitFor: {
+          type: "string",
+          enum: ["none", "output", "idle"],
+          description:
+            "等待模式：none 立即返回（缺省）；output 有新输出即返回；idle 观察到输出后静默 2 秒返回、等待期间完全没有输出则等到超时（wait=true 等同 idle，显式 waitFor 优先于 wait）",
+        },
         timeoutMs: {
           type: "integer",
           description: `等待新输出的最长毫秒数（wait=true 时生效；缺省 ${DEFAULT_READ_WAIT_MS}，上限 ${MAX_READ_WAIT_MS}）`,
@@ -471,7 +663,7 @@ export function createTerminalSessionTools(
     async execute(rawArgs, context) {
       const args = parseToolArgs(rawArgs);
       const sessionId = expectString(args, "sessionId");
-      const wait = args["wait"] === true;
+      const waitFor = resolveWaitFor(args);
       const requestedTimeout = optionalNumber(args, "timeoutMs");
       const record = manager.session(sessionId);
       if (record === undefined) {
@@ -482,39 +674,41 @@ export function createTerminalSessionTools(
           `终端会话 ${record.name} 不属于当前任务（归属：${record.taskId}），无法读取。`
         );
       }
-      const waitMs = wait
-        ? Math.min(
-            requestedTimeout === undefined
-              ? DEFAULT_READ_WAIT_MS
-              : requestedTimeout,
-            MAX_READ_WAIT_MS
-          )
-        : 0;
-      const outcome =
-        waitMs === 0
-          ? await raceWithAbort(manager.read(sessionId), context.signal)
-          : await readWithWait(manager, sessionId, waitMs, context.signal);
-      if (outcome === "aborted") {
-        // 中断即返：会话留存（ADR 0033），水位未消费的输出等下次读取
+      // none 忽略 timeoutMs；显式 timeoutMs=0 等同不等待，走立即读
+      const waitMs =
+        waitFor === "none" ? 0 : waitBudgetOf(waitFor, requestedTimeout);
+      if (waitFor === "none" || waitMs === 0) {
+        const outcome = await raceWithAbort(
+          manager.read(sessionId),
+          context.signal
+        );
+        if (outcome === "aborted") {
+          // 中断即返：会话留存（ADR 0033），水位未消费的输出等下次读取
+          return fail("已被用户中断，读取未完成；会话仍在运行。");
+        }
+        if (outcome === undefined) {
+          return fail(`终端会话不存在：${sessionId}。`);
+        }
+        return readResultOf(outcome);
+      }
+      const waited = await readWithWait(
+        manager,
+        sessionId,
+        waitFor,
+        waitMs,
+        context.signal
+      );
+      if (waited.kind === "aborted") {
+        // 中断即返：会话留存（ADR 0033），已累积片段保留给 02 票展示
         return fail("已被用户中断，读取未完成；会话仍在运行。");
       }
-      if (outcome === undefined) {
+      if (waited.kind === "missing") {
         return fail(`终端会话不存在：${sessionId}。`);
       }
-      return {
-        output: formatReadOutput(outcome),
-        isError: false,
-        captured: {
-          output: formatReadOutput(outcome, false),
-          completeness: outcome.truncated ? "source-limited" : "complete",
-          ...(outcome.truncated
-            ? {
-                sourceNote:
-                  "本次增量之前的未读输出已被会话环形缓冲覆盖，无法从此快照恢复；快照只保留本次实际可用增量。",
-              }
-            : {}),
-        },
-      };
+      return readResultOf(waited.result, {
+        settled: waited.settled,
+        waitedMs: waited.waitedMs,
+      });
     },
   });
 

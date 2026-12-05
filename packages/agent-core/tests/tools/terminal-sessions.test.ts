@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createTerminalSessionTools,
@@ -416,6 +416,10 @@ describe("terminal_write（工具级，fake 管理器）", () => {
 });
 
 describe("terminal_read（工具级，fake 管理器）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("缺省立即读：不带等待参数，有增量时原样返回数据", async () => {
     const readOptions: ({ waitMs?: number } | undefined)[] = [];
     const manager = fakeManager({
@@ -439,7 +443,51 @@ describe("terminal_read（工具级，fake 管理器）", () => {
     expect(readOptions).toEqual([undefined]);
   });
 
-  it("wait=true 无输出：按 timeoutMs 分片等待后返回等待提示（分片 ≤250ms）", async () => {
+  it("waitFor='none'：忽略 timeoutMs，立即读一次不进入等待", async () => {
+    const readOptions: ({ waitMs?: number } | undefined)[] = [];
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        readOptions.push(options);
+        return { data: "", status: "running" };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const result = await terminalRead.execute(
+      { sessionId: "session-1", waitFor: "none", timeoutMs: 60_000 },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(readOptions).toEqual([undefined]);
+    expect(result.output).toContain("暂无新输出");
+  });
+
+  it("wait=false 且无 waitFor：等同 none，立即返回当前增量", async () => {
+    const readOptions: ({ waitMs?: number } | undefined)[] = [];
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        readOptions.push(options);
+        return { data: "now\n", status: "running" };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const result = await terminalRead.execute(
+      { sessionId: "session-1", wait: false, timeoutMs: 60_000 },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("now");
+    expect(readOptions).toEqual([undefined]);
+  });
+
+  it("wait=true（idle）无输出：按 timeoutMs 分片等待，超时返回等待提示（分片 ≤250ms）", async () => {
     const readOptions: ({ waitMs?: number } | undefined)[] = [];
     const manager = fakeManager({
       session: () => record(),
@@ -464,6 +512,9 @@ describe("terminal_read（工具级，fake 管理器）", () => {
 
     expect(result.isError).toBe(false);
     expect(result.output).toContain("暂无新输出");
+    expect(result.output).toContain("会话仍在运行");
+    expect(result.output).toContain("等待超时");
+    expect(result.output).toContain("1.5 秒");
     // 分片轮询：单次等待 ≤250ms，总耗时贴近 timeoutMs 而非单次挂死
     expect(readOptions.length).toBeGreaterThanOrEqual(5);
     for (const option of readOptions) {
@@ -473,7 +524,7 @@ describe("terminal_read（工具级，fake 管理器）", () => {
     expect(elapsed).toBeLessThan(10_000);
   }, 15_000);
 
-  it("wait=true 中途出新输出：立即返回不等满 timeoutMs", async () => {
+  it("waitFor='output'：出现新输出立即返回，不做静默等待", async () => {
     let calls = 0;
     const manager = fakeManager({
       session: () => record(),
@@ -488,27 +539,383 @@ describe("terminal_read（工具级，fake 管理器）", () => {
 
     const startedAt = Date.now();
     const result = await terminalRead.execute(
-      { sessionId: "session-1", wait: true, timeoutMs: 30_000 },
+      { sessionId: "session-1", waitFor: "output", timeoutMs: 30_000 },
       context()
     );
     const elapsed = Date.now() - startedAt;
 
+    expect(result.isError).toBe(false);
     expect(result.output).toContain("progress 50%");
+    expect(result.output).not.toContain("静默");
     expect(calls).toBe(2);
-    expect(elapsed).toBeLessThan(5_000);
+    expect(elapsed).toBeLessThan(1_000);
   }, 15_000);
 
-  it("wait=true 超上限 timeoutMs：clamp 到 60000（描述声明上限）", async () => {
-    const manager = fakeManager({ session: () => record() });
+  it("waitFor='output' 超时：缺省等满 10 秒，返回等待时长与会话仍在运行", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
     const tools = createTerminalSessionTools({ manager });
     const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
 
-    expect(terminalRead.description).toContain("上限 60 秒");
-    // 超上限取值走 clamp（实现 Math.min）；传递路径由 1500ms 行为用例覆盖，
-    // 60s 真等不可接受（全量测试时长红线），clamp 逻辑以描述断言夹住
-    expect(terminalRead.parameters.properties).toMatchObject({
-      timeoutMs: expect.objectContaining({ type: "integer" }),
+    let settled = false;
+    const pending = terminalRead
+      .execute({ sessionId: "session-1", waitFor: "output" }, context())
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("暂无新输出");
+    expect(result.output).toContain("等待超时");
+    expect(result.output).toContain("10.0 秒");
+    expect(result.output).toContain("会话仍在运行");
+  }, 20_000);
+
+  it("waitFor='output' 超上限 timeoutMs：按 60 秒夹紧", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
     });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute(
+        { sessionId: "session-1", waitFor: "output", timeoutMs: 5_000_000 },
+        context()
+      )
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(59_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("60.0 秒");
+    expect(result.output).toContain("等待超时");
+  }, 20_000);
+
+  it("waitFor='idle'：输出后静默 2 秒才返回，分片输出累积", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let calls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        calls += 1;
+        if (calls === 1) {
+          return { data: "line1\n", status: "running" as const };
+        }
+        if (calls === 2) {
+          return { data: "line2\n", status: "running" as const };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute(
+        { sessionId: "session-1", waitFor: "idle", timeoutMs: 60_000 },
+        context()
+      )
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(1_750);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("line1");
+    expect(result.output).toContain("line2");
+    expect(result.output).toContain("静默 2 秒");
+    expect(result.output).toContain("会话仍在运行");
+    expect(result.output).not.toContain("退出码");
+  }, 20_000);
+
+  it("waitFor='idle' 等待期间完全无输出：一直等到缺省 60 秒超时", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute({ sessionId: "session-1", waitFor: "idle" }, context())
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(59_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("暂无新输出");
+    expect(result.output).toContain("等待超时");
+    expect(result.output).toContain("60.0 秒");
+    expect(result.output).toContain("会话仍在运行");
+  }, 20_000);
+
+  it("waitFor='idle' 超上限 timeoutMs：按 10 分钟夹紧", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute(
+        { sessionId: "session-1", waitFor: "idle", timeoutMs: 999_999_999 },
+        context()
+      )
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(599_900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("600.0 秒");
+    expect(result.output).toContain("等待超时");
+  }, 30_000);
+
+  it("waitFor='idle' 输出后一直无静默直到超时：返回已累积输出并标注仍在运行", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let calls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        calls += 1;
+        if (calls === 1) {
+          return { data: "started\n", status: "running" as const };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute(
+        { sessionId: "session-1", waitFor: "idle", timeoutMs: 1_000 },
+        context()
+      )
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(900);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+
+    const result = await pending;
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("started");
+    expect(result.output).toContain("等待超时");
+    expect(result.output).toContain("1.0 秒");
+    expect(result.output).toContain("会话仍在运行");
+  }, 20_000);
+
+  it("等待中会话退出：无论模式立即返回输出与退出码", async () => {
+    let calls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () => {
+        calls += 1;
+        if (calls === 1) return { data: "", status: "running" as const };
+        return {
+          data: "bye\n",
+          status: "exited" as const,
+          exitCode: 3,
+        };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const startedAt = Date.now();
+    const result = await terminalRead.execute(
+      { sessionId: "session-1", waitFor: "idle", timeoutMs: 60_000 },
+      context()
+    );
+    const elapsed = Date.now() - startedAt;
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("bye");
+    expect(result.output).toContain("会话已退出");
+    expect(result.output).toContain("退出码：3");
+    expect(calls).toBe(2);
+    expect(elapsed).toBeLessThan(1_000);
+  }, 15_000);
+
+  it("wait=true 等同 waitFor='idle'：输出后同样静默 2 秒", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    let calls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        calls += 1;
+        if (calls === 1) {
+          return { data: "built\n", status: "running" as const };
+        }
+        await new Promise((resolve) =>
+          setTimeout(resolve, options?.waitMs ?? 0)
+        );
+        return { data: "", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    let settled = false;
+    const pending = terminalRead
+      .execute(
+        { sessionId: "session-1", wait: true, timeoutMs: 30_000 },
+        context()
+      )
+      .then((value) => {
+        settled = true;
+        return value;
+      });
+    await vi.advanceTimersByTimeAsync(1_750);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(250);
+
+    const result = await pending;
+    expect(result.output).toContain("built");
+    expect(result.output).toContain("静默 2 秒");
+  }, 20_000);
+
+  it("waitFor 优先于 wait：wait=true + waitFor='none' 立即返回", async () => {
+    const readOptions: ({ waitMs?: number } | undefined)[] = [];
+    const manager = fakeManager({
+      session: () => record(),
+      read: async (_sessionId, options) => {
+        readOptions.push(options);
+        return { data: "", status: "running" };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const result = await terminalRead.execute(
+      {
+        sessionId: "session-1",
+        wait: true,
+        waitFor: "none",
+        timeoutMs: 30_000,
+      },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(readOptions).toEqual([undefined]);
+  });
+
+  it("waitFor 优先于 wait：wait=false + waitFor='output' 仍等到新输出", async () => {
+    let calls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () => {
+        calls += 1;
+        if (calls === 1) return { data: "", status: "running" as const };
+        return { data: "ready\n", status: "running" as const };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const result = await terminalRead.execute(
+      {
+        sessionId: "session-1",
+        wait: false,
+        waitFor: "output",
+        timeoutMs: 30_000,
+      },
+      context()
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("ready");
+    expect(calls).toBe(2);
+  }, 15_000);
+
+  it("waitFor 非法取值：中文参数错误（isError），不读取会话", async () => {
+    let readCalls = 0;
+    const manager = fakeManager({
+      session: () => record(),
+      read: async () => {
+        readCalls += 1;
+        return { data: "", status: "running" };
+      },
+    });
+    const tools = createTerminalSessionTools({ manager });
+    const terminalRead = tools.find((tool) => tool.name === "terminal_read")!;
+
+    const result = await terminalRead.execute(
+      { sessionId: "session-1", waitFor: "forever" },
+      context()
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("waitFor");
+    expect(result.output).toContain("none / output / idle");
+    expect(readCalls).toBe(0);
   });
 
   it("已退出会话可读：不拒绝，输出附退出说明（帮用户诊断场景）", async () => {
