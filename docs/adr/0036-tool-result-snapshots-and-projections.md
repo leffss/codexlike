@@ -1,5 +1,5 @@
 ---
-status: partially amended by ADR-0041（工具卡单行收起规则不变，另叠加按工具轮次成组层）
+status: partially amended by ADR-0041（工具卡单行收起规则不变，另叠加按工具轮次成组层）与 ADR-0042（read_file 连续投影；其余工具投影规则不变）
 ---
 
 # 工具结果快照与呈现、模型投影分离

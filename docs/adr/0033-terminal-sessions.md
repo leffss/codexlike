@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: partially amended by ADR-0042（terminal_read 等待模式改为 none/output/idle，wait=true 等同 idle；会话创建、复用、权限与锚点规则不变）
 ---
 
 # 终端会话：双端共用的任务级持久 shell 会话
