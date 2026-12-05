@@ -5,6 +5,7 @@ import {
 } from "@codexlike/agent-core";
 import {
   createContext,
+  Fragment,
   useContext,
   useCallback,
   useLayoutEffect,
@@ -61,6 +62,9 @@ import {
   groupConsecutiveTools,
   groupToolRounds,
   groupTurns,
+  isHideableProcessItem,
+  summarizeProcessItems,
+  type ProcessSummary,
   type ToolSequenceItem,
   type TurnView,
 } from "../lib/turn-view";
@@ -219,6 +223,12 @@ export function MessageStream(props: {
   runStartedAt?: number | null;
   /** /compact 压缩进行中提示（不可重复触发期间显示在消息流底部） */
   compacting?: boolean;
+  /**
+   * 只看正文（ADR 0041 二期票 06）：开启后每轮过程段收成一行摘要，
+   * 默认收起、展开恢复完整过程序列；失败卡/交互/错误/compact 摘要与
+   * 最终正文始终可见。缺省（false）保持票 02/03/05 现行呈现。
+   */
+  finalTextOnly?: boolean;
   emptyHint?: ReactNode;
   taskId?: string | null;
   loading?: boolean;
@@ -615,6 +625,7 @@ export function MessageStream(props: {
                       key={turn.turnId}
                       turn={turn}
                       now={now}
+                      finalTextOnly={props.finalTextOnly === true}
                       questionDraft={props.questionDraft}
                       taskTitle={props.taskTitle}
                       planIndexById={planIndexById}
@@ -697,6 +708,8 @@ function RunningElapsed(props: { startedAt?: number | null }) {
 function TurnGroupItem(props: {
   turn: TurnView;
   now: Date;
+  /** 只看正文（ADR 0041 二期票 06）：过程段收成一行摘要 */
+  finalTextOnly?: boolean;
   questionDraft?: (requestId: string) => SavedQuestionDraft | undefined;
   taskTitle?: string | null;
   /** 计划段序号（跨轮累计，流内标记行「计划更新 N」用，ADR 0016） */
@@ -721,6 +734,16 @@ function TurnGroupItem(props: {
       turn.segments
     )
   );
+  // 只看正文（ADR 0041 二期票 06）：摘要只统计被收起的过程段；
+  // 开合按呈现轮次记忆，流式更新不会把用户展开的摘要收回。
+  const summary =
+    props.finalTextOnly === true
+      ? summarizeProcessItems(sequence, turn.finalAssistantId)
+      : null;
+  const { open: summaryOpen, toggle: toggleSummary } = useCollapseState(
+    `process-summary-${turn.turnId}`,
+    false
+  );
   return (
     <li
       data-testid="message-turn"
@@ -736,39 +759,55 @@ function TurnGroupItem(props: {
             questionDraft={props.questionDraft}
           />
         )}
-        {sequence.map((item) => (
-          <ToolSequenceView
-            key={
-              item.kind === "group"
-                ? `group-${item.segments[0]?.id}`
-                : item.kind === "terminal-read"
-                  ? `terminal-read-${item.sessionId}`
-                  : item.kind === "thinking-fold"
-                    ? `thinking-fold-${item.turnId}`
-                    : `single-${item.segment.id}`
-            }
-            item={item}
-            showActions={
-              !turn.running &&
-              (item.kind === "single" || item.kind === "passthrough") &&
-              item.segment.id === turn.finalAssistantId
-            }
-            processAssistant={
-              item.kind === "passthrough" &&
-              item.segment.kind === "assistant" &&
-              item.segment.id !== turn.finalAssistantId
-            }
-            now={props.now}
-            failed={failed}
-            questionDraft={props.questionDraft}
-            taskTitle={props.taskTitle}
-            planIndexById={props.planIndexById}
-            terminalNames={props.terminalNames}
-            onOpenSubagent={props.onOpenSubagent}
-            onOpenTerminal={props.onOpenTerminal}
-            onDismissStatus={props.onDismissStatus}
-          />
-        ))}
+        {sequence.map((item, index) => {
+          const key =
+            item.kind === "group"
+              ? `group-${item.segments[0]?.id}`
+              : item.kind === "terminal-read"
+                ? `terminal-read-${item.sessionId}`
+                : item.kind === "thinking-fold"
+                  ? `thinking-fold-${item.turnId}`
+                  : `single-${item.segment.id}`;
+          const hidden =
+            summary !== null &&
+            !summaryOpen &&
+            isHideableProcessItem(item, turn.finalAssistantId);
+          return (
+            <Fragment key={key}>
+              {summary !== null && index === summary.firstIndex && (
+                <ProcessSummaryRow
+                  summary={summary}
+                  open={summaryOpen}
+                  onToggle={toggleSummary}
+                />
+              )}
+              {!hidden && (
+                <ToolSequenceView
+                  item={item}
+                  showActions={
+                    !turn.running &&
+                    (item.kind === "single" || item.kind === "passthrough") &&
+                    item.segment.id === turn.finalAssistantId
+                  }
+                  processAssistant={
+                    item.kind === "passthrough" &&
+                    item.segment.kind === "assistant" &&
+                    item.segment.id !== turn.finalAssistantId
+                  }
+                  now={props.now}
+                  failed={failed}
+                  questionDraft={props.questionDraft}
+                  taskTitle={props.taskTitle}
+                  planIndexById={props.planIndexById}
+                  terminalNames={props.terminalNames}
+                  onOpenSubagent={props.onOpenSubagent}
+                  onOpenTerminal={props.onOpenTerminal}
+                  onDismissStatus={props.onDismissStatus}
+                />
+              )}
+            </Fragment>
+          );
+        })}
       </ol>
     </li>
   );
@@ -1063,6 +1102,47 @@ function ThinkingFoldBlock(props: {
           ))}
         </ol>
       )}
+    </li>
+  );
+}
+
+/**
+ * 只看正文摘要行（ADR 0041 二期票 06）：该轮第一段可收起过程内容处的一行
+ * 「过程 N 段 · 共 X 秒」；原生 button，键盘可聚焦/触发，默认收起。展开
+ * 后本行仍是可回看的组头，完整过程序列按原时序在其后逐段渲染。段数与
+ * 用时只统计被收起的段，缺打点或全部常驻可见时不出现用时/摘要。
+ */
+function ProcessSummaryRow(props: {
+  summary: ProcessSummary;
+  open: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <li
+      data-testid="process-summary"
+      data-count={props.summary.count}
+      className="text-xs"
+    >
+      <button
+        type="button"
+        data-testid="process-summary-toggle"
+        aria-expanded={props.open}
+        onClick={props.onToggle}
+        className="flex w-full items-center gap-2 rounded-lg bg-surface-muted px-3.5 py-[9px] text-left text-xs hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <DisclosureArrow open={props.open} />
+        <span data-testid="process-summary-title" className="shrink-0">
+          过程 {props.summary.count} 段
+        </span>
+        {props.summary.durationMs !== null && (
+          <span
+            data-testid="process-summary-duration"
+            className="ml-auto shrink-0 font-mono text-xs text-fg-subtle"
+          >
+            · 共 {formatDurationCn(props.summary.durationMs)}
+          </span>
+        )}
+      </button>
     </li>
   );
 }

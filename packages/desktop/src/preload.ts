@@ -216,6 +216,10 @@ const api: CodexLikeApi = {
     get: () => ipcRenderer.invoke(IPC.themeSettings.get),
     set: (theme) => ipcRenderer.invoke(IPC.themeSettings.set, theme),
   },
+  displaySettings: {
+    get: () => ipcRenderer.invoke(IPC.displaySettings.get),
+    set: (input) => ipcRenderer.invoke(IPC.displaySettings.set, input),
+  },
   traySettings: {
     get: () => ipcRenderer.invoke(IPC.traySettings.get),
     set: (input) => ipcRenderer.invoke(IPC.traySettings.set, input),

@@ -25,6 +25,7 @@ import {
 } from "../lib/execution-settings-form";
 import { validateTerminalTimeouts } from "../lib/terminal-settings";
 import { useTheme } from "../lib/theme";
+import { useFinalTextOnly } from "../lib/final-text-only";
 import { SettingsLayout } from "./SettingsLayout";
 
 /** 编辑中态：'new' 新建；其余为正在编辑的 Profile id */
@@ -209,9 +210,12 @@ function ModelSettingsSection() {
 /**
  * 外观主题区（ADR 0006）：light / dark 二选一，点击即生效并持久化
  * （与顶栏快捷切换同一 ThemeProvider 通道，无需保存按钮）。默认浅色。
+ * 只看正文开关（ADR 0041 二期票 06）：全局显示偏好，默认关闭；
+ * 开启后每轮过程收成一行摘要，关掉恢复完整过程序列。
  */
 function ThemeSettingsSection() {
   const { theme, setTheme } = useTheme();
+  const { finalTextOnly, setFinalTextOnly } = useFinalTextOnly();
 
   return (
     <section className="flex flex-col gap-3">
@@ -252,6 +256,27 @@ function ThemeSettingsSection() {
             深色{theme === "dark" ? "（当前）" : ""}
           </button>
         </div>
+      </div>
+
+      <div
+        data-testid="final-text-only-settings"
+        className="flex flex-col gap-2 rounded-lg bg-surface-muted px-4 py-3"
+      >
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
+          <input
+            type="checkbox"
+            id="setting-final-text-only"
+            data-testid="final-text-only-toggle"
+            className="accent-accent"
+            checked={finalTextOnly}
+            onChange={(e) => setFinalTextOnly(e.target.checked)}
+          />
+          只看正文
+        </label>
+        <p className="text-xs text-fg-muted">
+          开启后每轮过程（思考、工具调用、中间正文等）收成一行摘要，展开摘要可
+          回看完整过程；失败工具卡、交互问答与最终正文始终直接可见。重启后保持。
+        </p>
       </div>
     </section>
   );

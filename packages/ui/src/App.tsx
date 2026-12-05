@@ -8,6 +8,7 @@ import { ApplicationExit } from "./components/ApplicationExit";
 import { WindowControls } from "./components/WindowControls";
 
 import { ThemeProvider, useTheme } from "./lib/theme";
+import { FinalTextOnlyProvider } from "./lib/final-text-only";
 import { SettingsPage } from "./pages/SettingsPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 
@@ -229,10 +230,12 @@ export function App(props: {
 }) {
   return (
     <ThemeProvider>
-      <AppShell
-        initialView={props.initialView}
-        initialTarget={props.initialTarget}
-      />
+      <FinalTextOnlyProvider>
+        <AppShell
+          initialView={props.initialView}
+          initialTarget={props.initialTarget}
+        />
+      </FinalTextOnlyProvider>
     </ThemeProvider>
   );
 }

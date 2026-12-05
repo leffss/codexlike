@@ -33,7 +33,10 @@ type Sections = Record<SectionId, ReactNode>;
 type SearchEntry = [title: string, keywords: string, control?: string];
 
 const settingsSearch: Record<SectionId, SearchEntry[]> = {
-  appearance: [["外观主题", "浅色 深色 亮色 暗色 light dark"]],
+  appearance: [
+    ["外观主题", "浅色 深色 亮色 暗色 light dark"],
+    ["只看正文", "过程 摘要 收起 折叠 思考 工具调用 消息流", "final-text-only"],
+  ],
   startup: [
     ["登录时启动", "开机启动 自启动 后台 驻留 托盘", "tray-launch-at-login"],
   ],

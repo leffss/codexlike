@@ -21,6 +21,7 @@ import type {
   TerminalSettings,
 } from "@codexlike/desktop/ipc";
 import { SettingsPage } from "../src/pages/SettingsPage";
+import { FinalTextOnlyProvider } from "../src/lib/final-text-only";
 
 const profile: ProviderProfile = {
   id: "profile",
@@ -87,6 +88,10 @@ function setup() {
       set: vi.fn(async (input: { launchAtLogin: boolean }) => input),
       onLaunchAtLoginChanged: vi.fn(() => () => {}),
     },
+    displaySettings: {
+      get: vi.fn(async () => ({ finalTextOnly: false })),
+      set: vi.fn(async (input: { finalTextOnly: boolean }) => input),
+    },
     mcp: {
       overview: vi.fn<CodexLikeApi["mcp"]["overview"]>(async () => ({
         servers: [],
@@ -105,6 +110,7 @@ function section(name: string) {
 }
 
 const categoryOfSection = {
+  外观: "应用偏好",
   启动与托盘: "应用偏好",
   执行: "执行环境",
   终端执行: "执行环境",
@@ -426,4 +432,45 @@ describe("SettingsPage Profile 上下文窗口", () => {
       );
     }
   );
+});
+
+describe("只看正文设置（ADR 0041 二期票 06）", () => {
+  it("默认关闭；切换后立即更新并持久化", async () => {
+    const api = setup();
+    render(
+      <FinalTextOnlyProvider>
+        <SettingsPage />
+      </FinalTextOnlyProvider>
+    );
+    const region = openSection("外观");
+    const toggle = (await region.findByTestId(
+      "final-text-only-toggle"
+    )) as HTMLInputElement;
+    await waitFor(() => expect(api.displaySettings.get).toHaveBeenCalled());
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    await waitFor(() =>
+      expect(api.displaySettings.set).toHaveBeenCalledWith({
+        finalTextOnly: true,
+      })
+    );
+  });
+
+  it("启动时读取已保存的开启状态并回显为选中", async () => {
+    const api = setup();
+    api.displaySettings.get.mockResolvedValue({ finalTextOnly: true });
+    render(
+      <FinalTextOnlyProvider>
+        <SettingsPage />
+      </FinalTextOnlyProvider>
+    );
+    const region = openSection("外观");
+    const toggle = (await region.findByTestId(
+      "final-text-only-toggle"
+    )) as HTMLInputElement;
+    await waitFor(() => expect(toggle.checked).toBe(true));
+    expect(api.displaySettings.set).not.toHaveBeenCalled();
+  });
 });

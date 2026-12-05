@@ -64,6 +64,7 @@ import { goalPauseReason, goalRoundNumber } from "../lib/goal-view";
 import { NewTaskStart } from "../components/NewTaskStart";
 import { MessageComposer } from "../components/MessageComposer";
 import { MessageStream } from "../components/MessageStream";
+import { useFinalTextOnly } from "../lib/final-text-only";
 import { TaskQueuedNotice } from "../components/TaskQueuedNotice";
 import { ProcessPillsBar } from "../components/ProcessPillsBar";
 import {
@@ -171,6 +172,9 @@ export function WorkspacePage(props: {
     )
   );
   const workspaceState = props.state ?? localState;
+  // 只看正文（ADR 0041 二期票 06）：全局开关由 App 顶层 Provider 持有，
+  // 设置页切换后回到工作台立即按新值呈现（无需重开任务）。
+  const { finalTextOnly } = useFinalTextOnly();
   useSyncExternalStore(
     workspaceState.subscribe,
     workspaceState.version,
@@ -2403,6 +2407,7 @@ export function WorkspacePage(props: {
                     streaming={streaming}
                     runStartedAt={runStartedAt}
                     compacting={compacting}
+                    finalTextOnly={finalTextOnly}
                     contentWidthClass={contentWidthClass}
                     followSignal={followSignal}
                     taskTitle={current?.title ?? null}
