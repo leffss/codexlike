@@ -21,7 +21,8 @@ export function createReadFileTool(options: ReadFileToolOptions = {}) {
     description:
       "读取工作区内的文本文件，输出带行号的内容（格式「行号\\t该行内容」）。" +
       `单次最多 ${maxLines} 行，可用 offset（1 起始行号）与 limit 分段读取。` +
-      "编辑文件前先用它确认上下文。",
+      "编辑文件前先用它确认上下文；同一文件同一范围已读过且内容未变不要重读，" +
+      "大文件先用 grep / offset 定位，编辑后只读改动区域，不整文件重读。",
     parameters: {
       type: "object",
       properties: {
