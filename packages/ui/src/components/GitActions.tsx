@@ -1,6 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { taskBranchName } from "@codexlike/agent-core";
+
+import { commitDrafts as drafts } from "../lib/commit-drafts";
 
 /**
  * git 提交动作组（右栏「改动」tab 底部，prototype/panels-redesign 变体 A
@@ -15,6 +17,7 @@ export function GitActions(props: {
   selectedProfileId: string;
   paths: string[];
   checkToken: string;
+  selectionVersion: number;
   blockedReason?: string;
   onInvalidate: (paths?: string[]) => void;
   onSelectAll: () => void;
@@ -25,7 +28,30 @@ export function GitActions(props: {
 }) {
   const [branchBusy, setBranchBusy] = useState(false);
   const [branchFeedback, setBranchFeedback] = useState<string | null>(null);
-  const [commitDraft, setCommitDraft] = useState("");
+  const bridge = typeof window === "undefined" ? undefined : window.codexlike;
+  let taskDrafts = bridge ? drafts.get(bridge) : undefined;
+  if (!taskDrafts) {
+    taskDrafts = new Map();
+    if (bridge) drafts.set(bridge, taskDrafts);
+  }
+  const saved = taskDrafts.get(props.taskId);
+  const [commitDraft, setCommitDraft] = useState(saved?.text ?? "");
+  const [reviewedVersion, setReviewedVersion] = useState(
+    saved?.reviewedVersion ?? props.selectionVersion
+  );
+  taskDrafts.set(props.taskId, { text: commitDraft, reviewedVersion });
+  const active = useRef(true);
+  const editVersion = useRef(0);
+  const generationScope = useRef("");
+  generationScope.current = `${props.taskId}:${props.selectionVersion}:${editVersion.current}`;
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const draftNeedsReview =
+    commitDraft !== "" && reviewedVersion !== props.selectionVersion;
   const [commitBusy, setCommitBusy] = useState<"generate" | "commit" | null>(
     null
   );
@@ -36,6 +62,7 @@ export function GitActions(props: {
     setBranchFeedback(null);
     try {
       const result = await window.codexlike.git.createBranch(props.taskId);
+      if (!active.current) return;
       setBranchFeedback(
         result.created
           ? `已创建并切换到分支 ${result.branch}`
@@ -43,16 +70,18 @@ export function GitActions(props: {
       );
       props.onCommitted();
     } catch (error) {
+      if (!active.current) return;
       setBranchFeedback(
         `创建分支失败：${error instanceof Error ? error.message : String(error)}`
       );
     } finally {
-      setBranchBusy(false);
+      if (active.current) setBranchBusy(false);
     }
   }
 
   /** 模型按任务内容生成提交消息草稿（一次不发工具的请求；可编辑、失败可手写） */
   async function generateMessage() {
+    const scope = generationScope.current;
     setCommitBusy("generate");
     setCommitFeedback(null);
     try {
@@ -60,13 +89,16 @@ export function GitActions(props: {
         props.taskId,
         props.selectedProfileId
       );
+      if (!active.current || scope !== generationScope.current) return;
       setCommitDraft(draft);
+      setReviewedVersion(props.selectionVersion);
     } catch (error) {
+      if (!active.current) return;
       setCommitFeedback(
         `${error instanceof Error ? error.message : String(error)}（可直接手动填写后提交）`
       );
     } finally {
-      setCommitBusy(null);
+      if (active.current) setCommitBusy(null);
     }
   }
 
@@ -84,6 +116,7 @@ export function GitActions(props: {
         props.paths,
         props.checkToken
       );
+      if (!active.current) return;
       if (result.committed) {
         setCommitFeedback(
           `已提交（${result.commitHash?.slice(0, 7) ?? ""}）${result.warning ? `：${result.warning}` : ""}`
@@ -102,12 +135,13 @@ export function GitActions(props: {
         props.onCommitted();
       }
     } catch (error) {
+      if (!active.current) return;
       setCommitFeedback(
         `提交失败：${error instanceof Error ? error.message : String(error)}`
       );
       props.onCommitted();
     } finally {
-      setCommitBusy(null);
+      if (active.current) setCommitBusy(null);
     }
   }
 
@@ -117,6 +151,7 @@ export function GitActions(props: {
       <button
         type="button"
         onClick={props.onSelectAll}
+        disabled={props.disabled || commitBusy !== null}
         data-testid="changes-select-all"
         className="text-xs text-fg-muted"
       >
@@ -144,11 +179,20 @@ export function GitActions(props: {
       <textarea
         data-testid="changes-commit-message"
         value={commitDraft}
-        onChange={(event) => setCommitDraft(event.target.value)}
+        onChange={(event) => {
+          editVersion.current += 1;
+          setCommitDraft(event.target.value);
+          setReviewedVersion(props.selectionVersion);
+        }}
         placeholder="提交消息（可由模型生成，可编辑）"
         rows={2}
         className="w-full resize-none rounded-lg bg-surface-muted p-2 text-sm text-fg transition-shadow duration-150 ease-out placeholder:text-fg-subtle focus:input-focus-ring focus:outline-none"
       />
+      {draftNeedsReview && (
+        <p data-testid="changes-draft-review" className="text-xs text-warn-fg">
+          选择或内容已变化，请重新核对提交消息（可编辑确认或重新生成）
+        </p>
+      )}
       <div className="flex gap-2">
         <button
           type="button"
