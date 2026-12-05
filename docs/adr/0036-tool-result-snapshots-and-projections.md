@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: partially amended by ADR-0041（工具卡单行收起规则不变，另叠加按工具轮次成组层）
 ---
 
 # 工具结果快照与呈现、模型投影分离

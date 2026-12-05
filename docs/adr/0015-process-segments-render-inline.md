@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: partially amended by ADR-0041（工具卡改为按工具轮次成组呈现；其余过程段与逐段平铺规则不变）
 ---
 
 # 过程段逐段呈现，取代已工作折叠区
