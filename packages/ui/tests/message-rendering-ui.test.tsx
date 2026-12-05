@@ -15,6 +15,8 @@ import type {
   AssistantSegment,
   MessageSegment,
   SubagentSegment,
+  ToolCallSegment,
+  UserSegment,
 } from "../src/lib/task-view";
 
 const { parsed } = vi.hoisted(() => ({ parsed: [] as string[] }));
@@ -42,6 +44,38 @@ function text(
     responseId: id,
     content,
     streaming,
+  };
+}
+
+function userMessage(): UserSegment {
+  return {
+    kind: "user",
+    id: "u1",
+    seq: 1,
+    turnId: "u1",
+    responseId: null,
+    content: "跑一下",
+    at: 0,
+  };
+}
+
+function tool(
+  id: string,
+  extra: Partial<ToolCallSegment> = {}
+): ToolCallSegment {
+  return {
+    kind: "tool-call",
+    id,
+    seq: 1,
+    turnId: "u1",
+    responseId: null,
+    taskId: "s1",
+    toolName: "read_file",
+    arguments: '{"path":"a.txt"}',
+    output: "输出",
+    isError: false,
+    running: false,
+    ...extra,
   };
 }
 
@@ -376,5 +410,94 @@ describe("/status 报告块（ADR 0031：回消息流带关闭按钮）", () => 
     expect(block.textContent).toContain("mock-model");
     fireEvent.click(screen.getByTestId("message-status-close"));
     expect(onDismissStatus).toHaveBeenCalledWith("status-1");
+  });
+});
+
+describe("工具轮次组开合（ADR 0041 票 02）", () => {
+  it("默认收起；组头是原生按钮（键盘可操作），点击展开原卡、再次点击收起", () => {
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          tool("rc1", { toolRoundId: "rr-1" }),
+          tool("rc2", { toolRoundId: "rr-1" }),
+        ]}
+        taskId="s1"
+      />
+    );
+    const toggle = screen.getByTestId("tool-call-group-toggle");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect((toggle as HTMLButtonElement).type).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("tool-call-group-items")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getAllByTestId("tool-call-card")).toHaveLength(2);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("tool-call-group-items")).toBeNull();
+  });
+
+  it("手动展开后流式更新保持展开；内层卡开合不收起组", () => {
+    const base: MessageSegment[] = [
+      userMessage(),
+      tool("rc3", { toolRoundId: "rr-2" }),
+      tool("rc4", { toolRoundId: "rr-2" }),
+    ];
+    const view = render(<MessageStream items={base} taskId="s1" />);
+    fireEvent.click(screen.getByTestId("tool-call-group-toggle"));
+
+    // 内层卡展开参数/输出：组仍保持展开
+    fireEvent.click(screen.getAllByTestId("tool-call-toggle")[0]!);
+    expect(screen.getByTestId("tool-call-body")).toBeTruthy();
+    expect(
+      screen.getByTestId("tool-call-group-toggle").getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(screen.getByTestId("tool-call-group-items")).toBeTruthy();
+
+    // 后续流式更新（追加正文 delta）：手动展开状态不被重置
+    view.rerender(
+      <MessageStream
+        items={[...base, text("stream-1", "继续输出", true)]}
+        taskId="s1"
+        streaming
+      />
+    );
+    expect(
+      screen.getByTestId("tool-call-group-toggle").getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(screen.getByTestId("tool-call-group-items")).toBeTruthy();
+  });
+
+  it("运行中的轮次逐卡显示；最后一张卡结束后自动成组", () => {
+    const running: MessageSegment[] = [
+      userMessage(),
+      tool("rc5", { toolRoundId: "rr-3" }),
+      tool("rc6", { toolRoundId: "rr-3", running: true }),
+    ];
+    const view = render(
+      <MessageStream items={running} taskId="s1" streaming />
+    );
+    expect(screen.queryByTestId("tool-call-group-toggle")).toBeNull();
+    expect(screen.getAllByTestId("tool-call-card")).toHaveLength(2);
+
+    view.rerender(
+      <MessageStream
+        items={[
+          userMessage(),
+          tool("rc5", { toolRoundId: "rr-3" }),
+          tool("rc6", { toolRoundId: "rr-3" }),
+        ]}
+        taskId="s1"
+        streaming
+      />
+    );
+    expect(
+      screen.getByTestId("tool-call-group-toggle").getAttribute("aria-expanded")
+    ).toBe("false");
+    // 组收起：原卡不再逐张占用过程区
+    expect(screen.queryByTestId("tool-call-card")).toBeNull();
   });
 });
