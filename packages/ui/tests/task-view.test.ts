@@ -358,6 +358,24 @@ describe("initialTranscript（历史恢复 → 消息段时序序列）", () => 
     });
   });
 
+  it("工具轮次 id（票 01）：记录映射进工具卡段；旧记录段上缺省", () => {
+    const view = initialTranscript([
+      {
+        kind: "tool-call",
+        call: toolRecord({ id: "c1", toolRoundId: "round-1" }),
+      },
+      { kind: "tool-call", call: toolRecord({ id: "c2" }) },
+    ]);
+    expect(seg(view, 0)).toMatchObject({
+      kind: "tool-call",
+      id: "c1",
+      toolRoundId: "round-1",
+    });
+    const legacy = seg(view, 1);
+    if (legacy.kind !== "tool-call") throw new Error("应为工具卡段");
+    expect(legacy.toolRoundId).toBeUndefined();
+  });
+
   it("历史开头的无轮主消息（如 compact 摘要）自成兜底轮，不报错", () => {
     const view = initialTranscript([
       {
@@ -1448,5 +1466,56 @@ describe("终端会话段（ADR 0033 票 04：消息流成员 + rail tab 列表�
     expect(merged[0]?.snapshot).toBe("同进程定格的快照（更新）");
     // 重启形态：list-for 为空，恢复记录原样成为数据源
     expect(mergeTerminalRecords(restored, [])).toEqual(restored);
+  });
+});
+
+describe("工具轮次 id 实时映射（票 01，ADR 0041）", () => {
+  it("tool-call 建段、tool-result 完成、错过 tool-call 的迟到补齐都保留轮次 id", () => {
+    // 正常路径：tool-call 建运行中段，tool-result 完成
+    let items = applyTaskEvent([], {
+      type: "tool-call",
+      call: toolRecord({ id: "c1", toolRoundId: "round-1" }),
+    });
+    expect(seg(items, 0)).toMatchObject({
+      kind: "tool-call",
+      id: "c1",
+      running: true,
+      toolRoundId: "round-1",
+    });
+    items = applyTaskEvent(items, {
+      type: "tool-result",
+      call: toolRecord({
+        id: "c1",
+        toolRoundId: "round-1",
+        output: "文件正文",
+      }),
+    });
+    expect(seg(items, 0)).toMatchObject({
+      kind: "tool-call",
+      id: "c1",
+      running: false,
+      toolRoundId: "round-1",
+    });
+
+    // 迟到路径：错过 tool-call，由 tool-result 直接补齐终态卡
+    const late = applyTaskEvent([], {
+      type: "tool-result",
+      call: toolRecord({ id: "c2", toolRoundId: "round-2" }),
+    });
+    expect(seg(late, 0)).toMatchObject({
+      kind: "tool-call",
+      id: "c2",
+      running: false,
+      toolRoundId: "round-2",
+    });
+
+    // 旧数据（无 id）事件仍照常落段，段上缺省
+    const legacy = applyTaskEvent([], {
+      type: "tool-call",
+      call: toolRecord({ id: "c3" }),
+    });
+    const legacySegment = seg(legacy, 0);
+    if (legacySegment.kind !== "tool-call") throw new Error("应为工具卡段");
+    expect(legacySegment.toolRoundId).toBeUndefined();
   });
 });

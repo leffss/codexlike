@@ -796,6 +796,85 @@ describe("createSqliteTaskStore（SQLite 任务持久化）", () => {
     migrated.close();
   });
 
+  it("工具轮次 id 随工具调用记录落库：重开库往返保留，缺省记录读回缺失（ADR 0041 票 01）", () => {
+    const dbPath = tempDbPath();
+    const store = createSqliteTaskStore(dbPath);
+    store.insertTask(taskRecord());
+    store.insertToolCall({
+      id: "round-call-1",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"a.txt"}',
+      output: "内容",
+      isError: false,
+      toolRoundId: "round-1",
+      createdAt: "2026-11-10T08:00:04.000Z",
+    });
+    store.insertToolCall({
+      id: "round-call-2",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"b.txt"}',
+      output: "内容",
+      isError: false,
+      createdAt: "2026-11-10T08:00:05.000Z",
+    });
+    // 同库读回
+    expect(store.listToolCalls("task-1")[0]?.toolRoundId).toBe("round-1");
+    store.close();
+
+    const reopened = createSqliteTaskStore(dbPath);
+    const calls = reopened.listToolCalls("task-1");
+    expect(calls[0]?.toolRoundId).toBe("round-1");
+    // 无轮次 id 的记录（旧数据等价）读回缺失，不产生空串
+    expect(calls[1]?.toolRoundId).toBeUndefined();
+    reopened.close();
+  });
+
+  it("旧库迁移（票 01）：tool_calls 无 tool_round_id 列的存量库打开后补列，旧行读回空值且新写入正常", async () => {
+    const dbPath = tempDbPath();
+    // 票 01 之前的生产库形状：tool_calls 无 tool_round_id 列
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`CREATE TABLE tasks (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_path TEXT NOT NULL,
+      provider_profile_id TEXT, model TEXT, status TEXT NOT NULL, approval_mode TEXT NOT NULL DEFAULT 'assist',
+      workspace_mode TEXT NOT NULL DEFAULT 'local', archived_at TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    )`);
+    raw.exec(`CREATE TABLE tool_calls (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+      tool_name TEXT NOT NULL,
+      arguments TEXT NOT NULL,
+      output TEXT NOT NULL,
+      is_error INTEGER NOT NULL,
+      reasoning TEXT,
+      created_at TEXT NOT NULL
+    )`);
+    raw.exec(`INSERT INTO tasks (id, title, workspace_path, status, created_at, updated_at)
+      VALUES ('task-1', 'demo', 'C:\\work\\demo', 'idle', '2026-11-10T08:00:00.000Z', '2026-11-10T08:00:00.000Z')`);
+    raw.exec(`INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, created_at)
+      VALUES ('legacy-call', 'task-1', 'read_file', '{"path":"old.txt"}', '旧内容', 0, '2026-11-10T08:00:02.000Z')`);
+    raw.close();
+
+    const migrated = createSqliteTaskStore(dbPath);
+    // 旧行读回：toolRoundId 自然缺失（undefined），不推断、不回填、不报错
+    expect(migrated.listToolCalls("task-1")[0]?.toolRoundId).toBeUndefined();
+    // 迁移后可按新 schema 写入轮次 id 并读回
+    migrated.insertToolCall({
+      id: "new-call",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"new.txt"}',
+      output: "新内容",
+      isError: false,
+      toolRoundId: "round-new",
+      createdAt: "2026-11-10T08:00:03.000Z",
+    });
+    expect(migrated.listToolCalls("task-1")[1]?.toolRoundId).toBe("round-new");
+    migrated.close();
+  });
+
   it("工单 03 时代的旧库（messages 无 mentions/aborted 列）打开时幂等迁移，旧数据可读", async () => {
     const dbPath = tempDbPath();
     // 手工建工单 03 时代的旧 schema（messages 无 mentions / aborted 列，07 踩坑样例）

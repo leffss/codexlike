@@ -107,6 +107,11 @@ export interface ToolCallSegment extends SegmentBase {
   output: string;
   snapshot?: ToolResultSnapshotInfo;
   resultSaveStatus?: "saved" | "failed";
+  /**
+   * 工具轮次 id（ADR 0041）：同一工具轮次（一次模型响应发出的一批调用）共享；
+   * 旧记录缺省，不从时间戳或文本推断。
+   */
+  toolRoundId?: string;
   isError: boolean;
   /** tool-call 事件已到、tool-result 未到 */
   running?: boolean;
@@ -530,6 +535,8 @@ export function initialTranscript(
         output: call.output,
         snapshot: call.snapshot,
         resultSaveStatus: call.resultSaveStatus,
+        // 工具轮次 id（ADR 0041）：旧记录缺省
+        toolRoundId: call.toolRoundId,
         isError: call.isError,
         running: false,
         // 恢复的记录只有单一时刻：无执行耗时（呈现层省略），at 即发生时刻
@@ -877,6 +884,7 @@ export function applyTaskEvent(
         output: "",
         snapshot: event.call.snapshot,
         resultSaveStatus: event.call.resultSaveStatus,
+        toolRoundId: event.call.toolRoundId,
         isError: false,
         running: true,
         startedAt: nowEpoch(),
@@ -928,6 +936,7 @@ export function applyTaskEvent(
           output: event.call.output,
           snapshot: event.call.snapshot,
           resultSaveStatus: event.call.resultSaveStatus,
+          toolRoundId: event.call.toolRoundId,
           isError: event.call.isError,
           running: false,
           endedAt: nowEpoch(),
@@ -940,6 +949,8 @@ export function applyTaskEvent(
               output: event.call.output,
               snapshot: event.call.snapshot,
               resultSaveStatus: event.call.resultSaveStatus,
+              // 迟到的 tool-result 也可补齐/纠正轮次 id
+              toolRoundId: event.call.toolRoundId ?? item.toolRoundId,
               isError: event.call.isError,
               running: false,
               endedAt: nowEpoch(),

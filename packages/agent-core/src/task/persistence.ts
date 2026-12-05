@@ -104,7 +104,7 @@ export interface TaskPersistence {
   compactedMessages(taskId: string, offset: number): CompactedMessagesPage;
   /** 指定任务的 compact 记录，按时间正序（最后一条为当前生效摘要） */
   listCompacts(taskId: string): CompactRecord[];
-  /** 工具调用记录（一次调用完成时写入一条完整记录） */
+  /** 工具调用记录（一次调用完成时写入一条完整记录；toolRoundId 可缺失，旧库行为 NULL） */
   insertToolCall(call: ToolCallRecord): void;
   insertToolResultSnapshot(snapshot: ToolResultSnapshot): void;
   toolResultSnapshot(taskId: string, ref: string): ToolResultSnapshot | null;
@@ -301,6 +301,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   output TEXT NOT NULL,
   is_error INTEGER NOT NULL,
   reasoning TEXT,
+  tool_round_id TEXT,
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_tool_calls_task_created
@@ -497,6 +498,7 @@ interface ToolCallRow {
   result_save_status: string | null;
   is_error: number;
   reasoning: string | null;
+  tool_round_id: string | null;
   created_at: string;
 }
 
@@ -722,6 +724,11 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   }
   if (!toolCallColumns.some((column) => column.name === "result_save_status"))
     db.exec("ALTER TABLE tool_calls ADD COLUMN result_save_status TEXT");
+  // 旧库迁移（票 01，ADR 0041）：tool_calls 无 tool_round_id 列——工具轮次 id
+  // 随新记录写入；旧行保持 NULL（读回缺失），不从时间戳或文本推断、不回填
+  if (!toolCallColumns.some((column) => column.name === "tool_round_id")) {
+    db.exec("ALTER TABLE tool_calls ADD COLUMN tool_round_id TEXT");
+  }
 
   const taskColumns = db.prepare("PRAGMA table_info(tasks)").all();
   if (!taskColumns.some((column) => column.name === "auto_approve"))
@@ -842,7 +849,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "SELECT * FROM compact_records WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertToolCallStmt = db.prepare(
-    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot, result_save_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot, result_save_status, tool_round_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listToolCallsStmt = db.prepare(
     "SELECT * FROM tool_calls WHERE task_id = ? ORDER BY created_at, rowid"
@@ -1436,7 +1443,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         call.reasoning || null,
         call.createdAt,
         call.snapshot ? JSON.stringify(call.snapshot) : null,
-        call.resultSaveStatus ?? null
+        call.resultSaveStatus ?? null,
+        call.toolRoundId ?? null
       );
     },
 
@@ -1462,6 +1470,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
             : {}),
           // 子代理思考全文（票 02）：空串归一为缺失（不产生空思考）
           ...(row.reasoning ? { reasoning: row.reasoning } : {}),
+          // 工具轮次 id（票 01，ADR 0041）：旧行为 NULL、空串归一为缺失
+          ...(row.tool_round_id ? { toolRoundId: row.tool_round_id } : {}),
           createdAt: row.created_at,
         })
       );

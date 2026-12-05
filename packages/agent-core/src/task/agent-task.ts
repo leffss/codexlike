@@ -753,6 +753,10 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
             // 逐个执行工具：tool-call 事件 → 审批门（工单 04）→ 执行 → tool-result 事件 + 落库。
             // spawn_subagent 委派（工单 13）例外：execute 立即返回（子代理后台运行），
             // tool-result 延迟到本轮全部委派派发完、子代理结束后以真实报告回填。
+            // 工具轮次 id（ADR 0041）：本轮（本次模型响应发出的一批工具调用）
+            // 生成一次，同一轮全部调用共享；随 tool-call / tool-result 事件
+            // 与落库记录携带，不从时间戳或文本推断。
+            const toolRoundId = generateId();
             const resultParts: ToolModelMessage["content"] = [];
             const deferredDelegations: {
               base: ToolCallRecord;
@@ -765,6 +769,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                 toolName: call.toolName,
                 arguments: safeJsonStringify(call.input),
                 output: "",
+                toolRoundId,
                 isError: false,
                 createdAt: now(),
               };
