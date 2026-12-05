@@ -4,7 +4,6 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { GoalVerificationRecord } from "../../src/goal/types";
-import { buildCommitMessagePrompt } from "../../src/git/commit-message";
 import {
   buildGoalContinuationInput,
   isGoalToolActivity,
@@ -999,20 +998,5 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
       "第四轮的普通消息",
       "压缩后的消息",
     ]);
-  });
-
-  it("提交消息生成不把续跑指令当成对话内容：任务记录里只有用户发言与助手回复", () => {
-    const prompt = buildCommitMessagePrompt(
-      [
-        { role: "user", content: "让示例测试全部通过" },
-        { role: "goal-continuation", content: "【目标续跑】请继续推进目标" },
-        { role: "assistant", content: "示例测试已全部通过。" },
-      ],
-      ["src/a.ts"]
-    );
-
-    expect(prompt).toContain("用户：让示例测试全部通过");
-    expect(prompt).toContain("助手：示例测试已全部通过。");
-    expect(prompt).not.toContain("目标续跑");
   });
 });

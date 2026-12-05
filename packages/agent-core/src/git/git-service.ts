@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { relative } from "node:path";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { relative, resolve } from "node:path";
 
 import { simpleGit } from "simple-git";
 
@@ -48,6 +48,7 @@ export interface GitFileDiff {
 
 export interface GitService {
   status(): Promise<GitStatus>;
+  selectedDiff(paths: string[], checked: GitStatus): Promise<string>;
   /**
    * 查看单文件改动（新旧两侧全文，供 Monaco DiffEditor 渲染）。
    * @param path 相对工作区的路径（POSIX 分隔符，来自 status 的 files）
@@ -218,6 +219,84 @@ export function createGitService(workspacePath: string): GitService {
         // 文件已删除 → 保持初始空串
       }
       return { path, original, modified };
+    },
+
+    async selectedDiff(paths, checked) {
+      if (
+        !Array.isArray(paths) ||
+        !paths.length ||
+        new Set(paths).size !== paths.length
+      )
+        throw new Error("必须明确选择文件");
+      const validate = async () => {
+        const current = await this.status();
+        if (
+          !checked.repositoryState ||
+          current.repositoryState !== checked.repositoryState
+        )
+          throw new Error("仓库状态已变化，请刷新后重新选择");
+        for (const path of paths) {
+          if (typeof path !== "string" || !path || path.includes("\0"))
+            throw new Error("文件路径不合法");
+          resolveInWorkspace(workspacePath, path);
+          const file = current.files.find((item) => item.path === path);
+          const previous = checked.files.find((item) => item.path === path);
+          if (
+            !file ||
+            !previous ||
+            file.blockedReason ||
+            file.fingerprint !== previous.fingerprint
+          )
+            throw new Error("已选文件已变化或不在已检查范围，请刷新后重新选择");
+          if (file.oldPath) resolveInWorkspace(workspacePath, file.oldPath);
+        }
+        return current;
+      };
+      const current = await validate();
+      let result = "";
+      for (const path of paths) {
+        if (result.length >= 30_000) {
+          result += "\n（其余所选文件 diff 已省略）";
+          break;
+        }
+        const file = current.files.find((item) => item.path === path)!;
+        const prefix = await workspacePrefixInRepo();
+        let patch = await git
+          .raw([
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "HEAD",
+            "--",
+            `:(top,literal)${prefix}${path}`,
+            ...(file.oldPath ? [`:(top,literal)${prefix}${file.oldPath}`] : []),
+          ])
+          .catch(() => "");
+        if (!patch) {
+          // Git stores a symbolic link's target string, never its referent contents.
+          const absolute = resolve(workspacePath, path);
+          const stat = lstatSync(absolute, { throwIfNoEntry: false });
+          if (stat?.isSymbolicLink()) {
+            const original = await git
+              .raw(["show", `HEAD:${prefix}${file.oldPath ?? path}`])
+              .catch(() => "");
+            patch = `（符号链接）\n--- HEAD\n${original}\n+++ 工作区\n${readlinkSync(absolute)}`;
+          } else {
+            const diff = await this.diffFile(path, file.oldPath);
+            patch =
+              diff.original.includes("\0") || diff.modified.includes("\0")
+                ? "（二进制内容已省略）"
+                : `--- HEAD\n${diff.original}\n+++ 工作区\n${diff.modified}`;
+          }
+        }
+        const section = `\n文件 ${JSON.stringify(path)}（${file.kind}${file.oldPath ? `，原路径 ${JSON.stringify(file.oldPath)}` : ""}）\n${patch}`;
+        const remaining = 30_000 - result.length;
+        result += section.slice(0, remaining);
+        if (section.length > remaining)
+          result += "\n（所选 diff 超过输入上限，后续内容已省略）";
+      }
+      await validate();
+      return result;
     },
 
     async createTaskBranch(name: string): Promise<GitBranchResult> {

@@ -293,8 +293,14 @@ const api: CodexLikeApi = {
     diff: (taskId, path, oldPath) =>
       ipcRenderer.invoke(IPC.git.diff, taskId, path, oldPath),
     createBranch: (taskId) => ipcRenderer.invoke(IPC.git.createBranch, taskId),
-    generateCommitMessage: (taskId, providerProfileId) =>
-      ipcRenderer.invoke(IPC.git.commitMessage, taskId, providerProfileId),
+    generateCommitMessage: (taskId, providerProfileId, paths, checkToken) =>
+      ipcRenderer.invoke(
+        IPC.git.commitMessage,
+        taskId,
+        providerProfileId,
+        paths,
+        checkToken
+      ),
     commit: (taskId, message, paths, checkToken) =>
       ipcRenderer.invoke(IPC.git.commit, taskId, message, paths, checkToken),
   },

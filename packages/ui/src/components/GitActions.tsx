@@ -52,9 +52,17 @@ export function GitActions(props: {
   }, []);
   const draftNeedsReview =
     commitDraft !== "" && reviewedVersion !== props.selectionVersion;
-  const [commitBusy, setCommitBusy] = useState<"generate" | "commit" | null>(
-    null
-  );
+  const generationRequest = useRef(0);
+  const [generation, setGeneration] = useState<{
+    id: number;
+    scope: string;
+  } | null>(null);
+  const [committing, setCommitting] = useState(false);
+  const commitBusy = committing
+    ? "commit"
+    : generation?.scope === generationScope.current
+      ? "generate"
+      : null;
   const [commitFeedback, setCommitFeedback] = useState<string | null>(null);
 
   async function createBranch() {
@@ -79,26 +87,33 @@ export function GitActions(props: {
     }
   }
 
-  /** 模型按任务内容生成提交消息草稿（一次不发工具的请求；可编辑、失败可手写） */
+  /** 模型按已选 diff 生成提交消息草稿（一次不发工具的请求；可编辑、失败可手写） */
   async function generateMessage() {
     const scope = generationScope.current;
-    setCommitBusy("generate");
+    const id = ++generationRequest.current;
+    const isCurrent = () =>
+      active.current &&
+      id === generationRequest.current &&
+      scope === generationScope.current;
+    setGeneration({ id, scope });
     setCommitFeedback(null);
     try {
       const draft = await window.codexlike.git.generateCommitMessage(
         props.taskId,
-        props.selectedProfileId
+        props.selectedProfileId,
+        props.paths,
+        props.checkToken
       );
-      if (!active.current || scope !== generationScope.current) return;
+      if (!isCurrent()) return;
       setCommitDraft(draft);
       setReviewedVersion(props.selectionVersion);
     } catch (error) {
-      if (!active.current) return;
+      if (!isCurrent()) return;
       setCommitFeedback(
         `${error instanceof Error ? error.message : String(error)}（可直接手动填写后提交）`
       );
     } finally {
-      if (active.current) setCommitBusy(null);
+      if (isCurrent()) setGeneration(null);
     }
   }
 
@@ -107,7 +122,7 @@ export function GitActions(props: {
       setCommitFeedback("提交消息不能为空");
       return;
     }
-    setCommitBusy("commit");
+    setCommitting(true);
     setCommitFeedback(null);
     try {
       const result = await window.codexlike.git.commit(
@@ -141,7 +156,7 @@ export function GitActions(props: {
       );
       props.onCommitted();
     } finally {
-      if (active.current) setCommitBusy(null);
+      if (active.current) setCommitting(false);
     }
   }
 
@@ -151,7 +166,7 @@ export function GitActions(props: {
       <button
         type="button"
         onClick={props.onSelectAll}
-        disabled={props.disabled || commitBusy !== null}
+        disabled={props.disabled || committing}
         data-testid="changes-select-all"
         className="text-xs text-fg-muted"
       >
@@ -198,11 +213,16 @@ export function GitActions(props: {
           type="button"
           data-testid="changes-generate-message"
           onClick={() => void generateMessage()}
-          disabled={true}
-          title="所选文件消息生成尚未接入，请手动填写"
+          disabled={
+            committing ||
+            disabled ||
+            !props.paths.length ||
+            !props.selectedProfileId
+          }
+          title="仅依据已选文件 diff 生成提交消息"
           className="flex-1 rounded-md px-3 py-1.5 text-sm text-fg hover:bg-hover disabled:opacity-50"
         >
-          {commitBusy === "generate" ? "生成中…" : "生成提交消息"}
+          {commitBusy === "generate" ? "生成中…（可重新生成）" : "生成提交消息"}
         </button>
         <button
           type="button"
@@ -210,6 +230,8 @@ export function GitActions(props: {
           onClick={() => void commit()}
           disabled={
             commitBusy !== null ||
+            draftNeedsReview ||
+            !commitDraft.trim() ||
             disabled ||
             props.paths.length === 0 ||
             Boolean(props.blockedReason)

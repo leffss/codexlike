@@ -30,3 +30,8 @@
 - 2026-12-06 票 03 验证入口：上述六个 desktop 定向文件 77 tests/typecheck/lint/build 均 exit 0；整合 02 后 changes/goal-continuation/input-queue-pause Electron 均 exit 0。changes 新增同树另一子目录任务在途时 panel 原因、提交 disabled、仍可勾选与直接 IPC 拒绝，再结束活动并实际提交；selected-commit-ipc 与 task-queue-ipc 另有真实 TCP hook 栅栏竞争与 linked Worktree。05 仍需运行自己的完整跨票组合矩阵，尤其 04 消息生成与锁/失效的组合，不可仅复用本票结果宣告全部完成。
 
 - 2026-12-06 票 03 正常 hooks 补充：全仓回归暴露首个 send 新增微任务与取消原因会改变既有删除/归档错误提示；已保留首个发送同步准备入口，取消等待携带原具体原因，原 workbench-ipc 断言未改。新增其30个回归后七文件107 tests exit0；后续对相关新准入增加异步点时请继续保留这组竞争契约。
+
+- 2026-12-06 票 04 接口交接：`generateCommitMessage(taskId,profileId,paths,checkToken)` 必须保留明确范围/宿主凭证；`GitService.selectedDiff` 复用 core status 的 repositoryState/fingerprint，不能把 renderer diff 或任务历史重新接入 prompt。HEAD→工作区 patch 使用 top,literal pathspec，rename 含两端，模型输入有界并明确省略。调用失败不自动重试，宿主 usage 即使空白或后置复核拒收仍入账。
+- 2026-12-06 票 04 UI/验证交接：`changes-generate-message` 空选择禁用，生成中可再次请求；`changes-draft-review` 对范围/内容版本变化提示核对，并禁用提交，编辑或新生成确认当前版本。四个真实 GitActions seam 测试用 deferred IPC 证明请求序号、范围/编辑/任务切换隔离；selected-commit-ipc 使用真实临时 Git 和 held HTTP 证明磁盘变化后迟到结果拒收且 usage 保留；changes Electron 捕获实际请求证明未选 diff 不存在，再执行修改范围/内容与手写提交。05 仍需完整组合验收。新增文件 symlink 的 POSIX 实仓库测试在 Windows 因 EPERM 明确 skip，本机不能声称已验证该平台能力。
+
+- 2026-12-06 票 04 最终实测：整合 03 后全仓 core 901 passed+1 Windows symlink skip / desktop 731 passed+1 原有 skip / UI 968 passed；typecheck、lint、统一 pnpm build 和真实 Electron changes 均通过。changes 已覆盖实际 selected-only 生成请求（README 未选暂存/正文不入输入）、内容/分支失效后的真实编辑确认、03 同树保护、手写最终消息提交及原暂存保留、重启空选择和非 Git 降级。注意相同值 fill 不能当作编辑确认；应真实编辑或重新生成，不能为复用旧 E2E 而取消 draftNeedsReview 禁用。完整验收票仍需独立完成跨票矩阵。

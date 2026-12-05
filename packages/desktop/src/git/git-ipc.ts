@@ -1,6 +1,9 @@
 import { createHmac, randomBytes } from "node:crypto";
 import {
   taskBranchName,
+  createLanguageModelFromProfile,
+  generateCommitMessage,
+  settleTaskUsage,
   createGitService,
   type TaskManager,
   type TaskRecord,
@@ -23,7 +26,7 @@ export function registerGitHandlers(options: {
   profiles: ProfileStore;
   admission?: WorktreeAdmission;
 }): void {
-  const { manager } = options;
+  const { manager, profiles } = options;
   // Self-contained authenticated baseline: polling never evicts a live selection,
   // and the host retains no history of full repository snapshots.
   const signingKey = randomBytes(32);
@@ -168,9 +171,48 @@ export function registerGitHandlers(options: {
     }
   );
 
-  ipcMain.handle(IPC.git.commitMessage, () => {
-    throw new Error("所选文件消息生成尚未接入，请手动填写");
-  });
+  ipcMain.handle(
+    IPC.git.commitMessage,
+    async (
+      _e: IpcMainInvokeEvent,
+      taskId: unknown,
+      profileId: unknown,
+      paths: unknown,
+      checkToken: unknown
+    ) => {
+      const record = findTask(taskId);
+      if (
+        !Array.isArray(paths) ||
+        !paths.length ||
+        paths.some((path) => typeof path !== "string")
+      )
+        throw new Error("必须明确选择文件");
+      const checked = readCheck(checkToken, record.id, record.workspacePath);
+      if (!checked) throw new Error("检查状态已过期，请刷新后重新选择");
+      const git = createGitService(record.workspacePath);
+      const selectedDiff = await git.selectedDiff(paths, checked.status);
+      if (typeof profileId !== "string" || !profileId)
+        throw new Error("生成提交消息需要先选择模型（Provider Profile）");
+      const profile = (await profiles.list()).find(
+        (item) => item.id === profileId
+      );
+      if (!profile)
+        throw new Error("所选 Provider Profile 不存在，请重新选择模型");
+      const { message } = await generateCommitMessage({
+        model: createLanguageModelFromProfile(profile),
+        selectedDiff,
+        onUsage: (usage) =>
+          void settleTaskUsage(
+            usage,
+            (delta) => manager.addUsage(record.id, delta),
+            "main"
+          ),
+      });
+      // A model request may outlive edits on disk. Keep usage, reject its stale draft.
+      await git.selectedDiff(paths, checked.status);
+      return message;
+    }
+  );
 
   ipcMain.handle(
     IPC.git.commit,
