@@ -21,6 +21,7 @@ import {
 } from "../lib/git-change-kind";
 import { languageForPath } from "../lib/diff-language";
 import { useTerminalSessions } from "../lib/use-terminal-sessions";
+import { useCommitSelection } from "../lib/use-commit-selection";
 import { GitActions } from "./GitActions";
 import { RAIL_TAB_ITEMS, type RailTab } from "../lib/inspection-rail";
 import type { useGitStatus } from "../lib/use-git-status";
@@ -132,14 +133,8 @@ export function RailPanel(props: {
   const terminalSessions = useTerminalSessions(taskId, props.restoredTerminals);
 
   const { status, files, loading, error, refresh, version } = props.git;
-  const [commitPaths, setCommitPaths] = useState<string[]>([]);
-  const [commitCheckToken, setCommitCheckToken] = useState("");
-  const [selectionTask, setSelectionTask] = useState(taskId);
-  if (selectionTask !== taskId) {
-    setSelectionTask(taskId);
-    setCommitPaths([]);
-  }
-
+  const selection = useCommitSelection(taskId, status, loading);
+  const commitPaths = selection.paths;
   // ===== 拖拽分栏：宽度内存态（会话内保持；不持久化） =====
   const layoutRef = useRef<HTMLDivElement | null>(null);
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH);
@@ -514,17 +509,11 @@ export function RailPanel(props: {
                       aria-label={`提交 ${file.path}`}
                       data-testid="changes-file-checkbox"
                       title={file.blockedReason}
-                      disabled={Boolean(file.blockedReason)}
+                      disabled={loading || Boolean(file.blockedReason)}
                       checked={commitPaths.includes(file.path)}
-                      onChange={(event) => {
-                        if (commitPaths.length === 0)
-                          setCommitCheckToken(status?.checkToken ?? "");
-                        setCommitPaths((previous) =>
-                          event.target.checked
-                            ? [...previous, file.path]
-                            : previous.filter((path) => path !== file.path)
-                        );
-                      }}
+                      onChange={(event) =>
+                        selection.toggle(file.path, event.target.checked)
+                      }
                       className="ml-3"
                     />
                     <button
@@ -582,31 +571,27 @@ export function RailPanel(props: {
             )}
             {taskId !== null && status?.isGitRepo === true && (
               <div className="shrink-0 border-t border-line">
+                {selection.notice && (
+                  <p
+                    data-testid="changes-selection-feedback"
+                    className="px-3 text-xs text-warn-fg"
+                  >
+                    {selection.notice}
+                  </p>
+                )}
                 <GitActions
+                  key={taskId}
                   taskId={taskId}
                   taskTitle={props.taskTitle ?? ""}
                   selectedProfileId={props.selectedProfileId}
                   paths={commitPaths}
-                  checkToken={commitCheckToken}
+                  checkToken={selection.checkToken}
+                  selectionVersion={selection.version}
+                  disabled={loading || !selection.checkToken}
                   blockedReason={status.blockedReason}
-                  onInvalidate={(paths) =>
-                    setCommitPaths((previous) =>
-                      paths === undefined
-                        ? []
-                        : previous.filter((path) => !paths.includes(path))
-                    )
-                  }
-                  onSelectAll={() => {
-                    setCommitCheckToken(status.checkToken ?? "");
-                    setCommitPaths(
-                      commitPaths.length
-                        ? []
-                        : files
-                            .filter((file) => !file.blockedReason)
-                            .map((file) => file.path)
-                    );
-                  }}
-                  onSuccess={() => setCommitPaths([])}
+                  onInvalidate={selection.invalidate}
+                  onSelectAll={selection.selectAll}
+                  onSuccess={selection.clear}
                   onCommitted={refresh}
                 />
               </div>

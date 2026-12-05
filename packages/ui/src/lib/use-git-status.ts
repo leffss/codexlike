@@ -8,13 +8,18 @@ function sameStatus(previous: GitStatus | null, next: GitStatus): boolean {
     previous !== null &&
     previous.isGitRepo === next.isGitRepo &&
     previous.branch === next.branch &&
+    previous.repositoryState === next.repositoryState &&
+    previous.blockedReason === next.blockedReason &&
+    previous.checkToken === next.checkToken &&
     previous.files.length === next.files.length &&
     next.files.every((file, index) => {
       const earlier = previous.files[index];
       return (
         file.path === earlier?.path &&
         file.kind === earlier.kind &&
-        file.oldPath === earlier.oldPath
+        file.oldPath === earlier.oldPath &&
+        file.fingerprint === earlier.fingerprint &&
+        file.blockedReason === earlier.blockedReason
       );
     })
   );

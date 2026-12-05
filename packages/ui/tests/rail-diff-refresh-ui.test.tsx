@@ -42,6 +42,7 @@ vi.mock("../src/components/MonacoDiff", () => ({
 const status: GitStatus = {
   isGitRepo: true,
   branch: "fix/audit",
+  checkToken: "checked",
   files: [{ path: "same.ts", kind: "modified" }],
 };
 function props(
@@ -136,6 +137,150 @@ describe("右栏同路径 diff 刷新", () => {
       )
     );
   });
+  it("refresh invalidates only changed selections and keeps draft for review", async () => {
+    let next: GitStatus = {
+      ...status,
+      repositoryState: "repo",
+      checkToken: "one",
+      files: [
+        { path: "same.ts", kind: "modified", fingerprint: "one" },
+        { path: "keep.ts", kind: "modified", fingerprint: "keep" },
+      ],
+    };
+    installGit({ status: async () => next });
+    render(<RailPanel {...props()} />);
+    await screen.findAllByTestId("changes-file-item");
+    fireEvent.click(screen.getByTestId("changes-select-all"));
+    fireEvent.change(screen.getByTestId("changes-commit-message"), {
+      target: { value: "my draft" },
+    });
+    next = {
+      ...next,
+      checkToken: "two",
+      files: [
+        { path: "same.ts", kind: "modified", fingerprint: "two" },
+        { path: "keep.ts", kind: "modified", fingerprint: "keep" },
+        { path: "new.ts", kind: "added", fingerprint: "new" },
+      ],
+    };
+    fireEvent.click(screen.getByTestId("changes-refresh"));
+    await waitFor(() =>
+      expect(
+        (
+          screen.getByRole("checkbox", {
+            name: "提交 same.ts",
+          }) as HTMLInputElement
+        ).checked
+      ).toBe(false)
+    );
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "提交 keep.ts",
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true);
+    expect(
+      (
+        screen.getByRole("checkbox", {
+          name: "提交 new.ts",
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(false);
+    expect(
+      (screen.getByTestId("changes-commit-message") as HTMLTextAreaElement)
+        .value
+    ).toBe("my draft");
+    expect(screen.getByTestId("changes-draft-review")).toBeTruthy();
+  });
+
+  it("task selections survive returning and unmount, while late commit cannot clear another task", async () => {
+    const late = deferred<{ committed: boolean; commitHash: string }>();
+    installGit({ status: async () => status, commit: () => late.promise });
+    let view = render(<RailPanel {...props()} />);
+    await screen.findByTestId("changes-file-item");
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByTestId("changes-commit-message"), {
+      target: { value: "task a" },
+    });
+    fireEvent.click(screen.getByTestId("changes-commit"));
+    view.rerender(<RailPanel {...props({ taskId: "b" })} />);
+    await screen.findByTestId("changes-file-item");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      false
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByTestId("changes-commit-message"), {
+      target: { value: "task b" },
+    });
+    await act(async () =>
+      late.resolve({ committed: true, commitHash: "1234567" })
+    );
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      true
+    );
+    expect(
+      (screen.getByTestId("changes-commit-message") as HTMLTextAreaElement)
+        .value
+    ).toBe("task b");
+    view.unmount();
+    view = render(<RailPanel {...props({ taskId: "b" })} />);
+    await screen.findByTestId("changes-file-item");
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+      true
+    );
+    expect(
+      (screen.getByTestId("changes-commit-message") as HTMLTextAreaElement)
+        .value
+    ).toBe("task b");
+  });
+
+  it.each(["repositoryState", "branch"] as const)(
+    "focus refresh clears selection when %s changes",
+    async (field) => {
+      let next: GitStatus = {
+        ...status,
+        repositoryState: "initial",
+        files: [{ path: "same.ts", kind: "modified", fingerprint: "first" }],
+      };
+      installGit({ status: async () => next });
+      render(<RailPanel {...props()} />);
+      await screen.findByTestId("changes-file-item");
+      fireEvent.click(screen.getByRole("checkbox"));
+      next = { ...next, [field]: "changed" };
+      fireEvent.focus(window);
+      await waitFor(() =>
+        expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+          false
+        )
+      );
+      expect(screen.getByTestId("changes-selection-feedback")).toBeTruthy();
+    }
+  );
+
+  it("focus observes same-path content and dynamic blocked reason", async () => {
+    let next: GitStatus = {
+      ...status,
+      files: [{ path: "same.ts", kind: "modified", fingerprint: "first" }],
+    };
+    installGit({ status: async () => next });
+    render(<RailPanel {...props()} />);
+    await screen.findByTestId("changes-file-item");
+    fireEvent.click(screen.getByRole("checkbox"));
+    next = {
+      ...next,
+      blockedReason: "execution active",
+      files: [{ path: "same.ts", kind: "modified", fingerprint: "second" }],
+    };
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(
+        false
+      )
+    );
+    expect(screen.getByText("execution active")).toBeTruthy();
+  });
+
   it.each(["success", "error"] as const)(
     "旧 status 的迟到 %s 不覆盖新 revision/任务，不触发过期 diff",
     async (outcome) => {

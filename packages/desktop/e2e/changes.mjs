@@ -224,6 +224,56 @@ async function main() {
     );
     const messageBox = panel.getByTestId("changes-commit-message");
     await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）"); // 可编辑
+    // Content invalidation is local; new files never expand the selection.
+    await panel
+      .getByRole("checkbox", { name: "提交 README.md", exact: true })
+      .check();
+    writeFileSync(join(repo, "e2e-change.txt"), "reviewed content changed");
+    writeFileSync(join(repo, "fresh.txt"), "new unselected file");
+    await panel.getByTestId("changes-refresh").click();
+    await panel.getByTestId("changes-selection-feedback").waitFor();
+    assert(
+      !(await panel
+        .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+        .isChecked()),
+      "changed content must be deselected"
+    );
+    assert(
+      await panel
+        .getByRole("checkbox", { name: "提交 README.md", exact: true })
+        .isChecked(),
+      "unchanged selection must survive"
+    );
+    assert(
+      !(await panel
+        .getByRole("checkbox", { name: "提交 fresh.txt", exact: true })
+        .isChecked()),
+      "new file must stay unselected"
+    );
+    assert(
+      (await messageBox.inputValue()).includes("人工修订"),
+      "draft must survive invalidation"
+    );
+    await panel.getByTestId("changes-draft-review").waitFor();
+    rmSync(join(repo, "fresh.txt"));
+    git(repo, "switch", "-c", "freshness-check");
+    await panel.getByTestId("changes-refresh").click();
+    await panel
+      .getByTestId("changes-branch")
+      .filter({ hasText: "freshness-check" })
+      .waitFor();
+    assert(
+      !(await panel
+        .getByRole("checkbox", { name: "提交 README.md", exact: true })
+        .isChecked()),
+      "branch change must clear selection"
+    );
+    await panel
+      .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+      .check();
+    await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
+    console.log("[e2e] 内容/分支复核局部失效与清空选择，草稿保留");
+
     await panel.getByTestId("changes-commit").click();
     await panel
       .getByTestId("changes-commit-feedback")
@@ -275,6 +325,32 @@ async function main() {
     );
     rmSync(externalPath);
     await changesPill.waitFor({ state: "hidden", timeout: 12_000 });
+
+    // A renderer/app restart must discard runtime selection memory.
+    writeFileSync(externalPath, "selected before restart");
+    await openRailPanel(window);
+    await window.getByTestId("changes-refresh").click();
+    await window
+      .getByTestId("changes-panel")
+      .getByRole("checkbox", { name: "提交 e2e-external.txt", exact: true })
+      .check();
+    await closeApp(app);
+    const restarted = await launchApp({ homeDir });
+    app = restarted.app;
+    window = restarted.window;
+    await openRailPanel(window);
+    await window
+      .getByTestId("changes-panel")
+      .getByRole("checkbox", { name: "提交 e2e-external.txt", exact: true })
+      .waitFor();
+    assert(
+      !(await window
+        .getByTestId("changes-panel")
+        .getByRole("checkbox", { name: "提交 e2e-external.txt", exact: true })
+        .isChecked()),
+      "restart must clear selections"
+    );
+    console.log("[e2e] 重启后选择为空");
 
     // 6) 非 git 工作区：降级提示、不报错
     await closeApp(app);

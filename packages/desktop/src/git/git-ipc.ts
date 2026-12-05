@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from "node:crypto";
 import {
   taskBranchName,
   createGitService,
@@ -21,16 +22,68 @@ export function registerGitHandlers(options: {
   profiles: ProfileStore;
 }): void {
   const { manager } = options;
-  const checks = new Map<string, { taskId: string; status: GitStatus }>();
+  // Self-contained authenticated baseline: polling never evicts a live selection,
+  // and the host retains no history of full repository snapshots.
+  const signingKey = randomBytes(32);
+  const epochs = new Map<string, number>();
+  function sign(payload: string): string {
+    return createHmac("sha256", signingKey).update(payload).digest("base64url");
+  }
+  function issueCheck(
+    taskId: string,
+    workspacePath: string,
+    status: GitStatus
+  ): string {
+    const { checkToken: _unused, ...baseline } = status;
+    const payload = Buffer.from(
+      JSON.stringify({
+        taskId,
+        workspacePath,
+        epoch: epochs.get(taskId) ?? 0,
+        status: baseline,
+      })
+    ).toString("base64url");
+    return `${payload}.${sign(payload)}`;
+  }
+  function readCheck(
+    token: unknown,
+    taskId: string,
+    workspacePath: string
+  ): { status: GitStatus } | undefined {
+    if (typeof token !== "string") return undefined;
+    const [payload, signature, extra] = token.split(".");
+    if (!payload || !signature || extra || sign(payload) !== signature)
+      return undefined;
+    try {
+      const checked = JSON.parse(
+        Buffer.from(payload, "base64url").toString("utf8")
+      ) as {
+        taskId: string;
+        workspacePath: string;
+        epoch: number;
+        status: GitStatus;
+      };
+      return checked.taskId === taskId &&
+        checked.workspacePath === workspacePath &&
+        checked.epoch === (epochs.get(taskId) ?? 0)
+        ? checked
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
 
   /** IPC 边界不信任渲染进程：taskId 必须对应存在的任务 */
   function findTask(taskId: unknown): TaskRecord {
     if (typeof taskId !== "string") {
       throw new Error("git：taskId 必须是字符串");
     }
-    const record = manager
-      .list()
-      .find((candidate: TaskRecord) => candidate.id === taskId);
+    const records = manager.list();
+    for (const id of epochs.keys())
+      if (!records.some((task) => task.id === id)) epochs.delete(id);
+    const record = records.find(
+      (candidate: TaskRecord) => candidate.id === taskId
+    );
     if (record === undefined) {
       throw new Error("任务不存在或已损坏");
     }
@@ -44,8 +97,11 @@ export function registerGitHandlers(options: {
       try {
         const status = await createGitService(record.workspacePath).status();
         if (status.checkToken)
-          checks.set(status.checkToken, { taskId: record.id, status });
-        while (checks.size > 256) checks.delete(checks.keys().next().value!);
+          status.checkToken = issueCheck(
+            record.id,
+            record.workspacePath,
+            status
+          );
         return status;
       } catch (error) {
         throw new Error(
@@ -126,16 +182,15 @@ export function registerGitHandlers(options: {
         paths.some((path) => typeof path !== "string")
       )
         throw new Error("必须明确选择文件");
-      const checked =
-        typeof checkToken === "string" ? checks.get(checkToken) : undefined;
-      if (!checked || checked.taskId !== record.id)
-        throw new Error("检查状态已过期，请刷新后重新选择");
+      const checked = readCheck(checkToken, record.id, record.workspacePath);
+      if (!checked) throw new Error("检查状态已过期，请刷新后重新选择");
       try {
-        return await createGitService(record.workspacePath).commitSelected(
-          message,
-          paths,
-          checked.status
-        );
+        const result = await createGitService(
+          record.workspacePath
+        ).commitSelected(message, paths, checked.status);
+        if (result.committed)
+          epochs.set(record.id, (epochs.get(record.id) ?? 0) + 1);
+        return result;
       } catch (error) {
         const current = await createGitService(record.workspacePath)
           .status()

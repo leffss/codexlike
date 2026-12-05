@@ -24,3 +24,6 @@
 - 2026-12-05 票 01 交接：旧全量消息生成已在 UI 按钮禁用并 title 提示，同时 `IPC.git.commitMessage` 明确拒绝；原 provider 调用暂移除，`profiles` 注册参数保留供本票接回。不能只重新启用按钮而保留旧全量生成逻辑。`GitActions` 已有 `paths/checkToken` props 与本地 `commitDraft`，02 会提供选择版本/草稿失效挂接；请基于宿主可信 snapshot 的所选 diff 生成，并恢复既有 Profile/usage 逻辑。提交接口现为 `git.commit(taskId,message,paths,checkToken)`，空范围始终禁止。
 
 - 2026-12-05：依赖 02 的选择版本和失效反馈，因此传递依赖 01；不依赖 03 的执行互斥实现。对生成结果的时效复核不能另造与提交检查不一致的文件版本口径。
+
+- 2026-12-05 票 02 交接：`useCommitSelection`（`packages/ui/src/lib/use-commit-selection.ts`）返回 `paths/checkToken/version/notice`，按 renderer 运行期 bridge + task 记忆，刷新按仓库状态与文件 fingerprint 复核。`GitActions.selectionVersion` 接入此 version；`reviewedVersion` 与草稿一起按任务运行期保存，编辑确认或成功生成更新 reviewedVersion；`changes-draft-review` 提示选择/内容变化后重新核对。`generationScope`（task/selectionVersion/editVersion）及 `active` ref 是迟到生成挂点，04 启用生成时还需独立请求序号，避免同一scope重复请求晚到覆盖，并按scope守卫成功/失败/finally；提交是否需强制核对由本票补齐。
+- 2026-12-05 票 02 宿主接口：git-ipc 不再持有256条全局快照缓存；`issueCheck` 为本次宿主随机密钥HMAC签名的 taskId + workspacePath + task epoch + baseline status 自包含凭证，`readCheck(checkToken, record.id, record.workspacePath)` 解签得到 `{status}`；poll不淘汰活跃选择，宿主无历史快照积累，成功提交退休该任务旧凭证，重启密钥轮换。04 请复用 `readCheck` 与 core 一致的 repositoryState/fingerprint复核，勿另造可信版本；renderer不能伪造或编辑基线。

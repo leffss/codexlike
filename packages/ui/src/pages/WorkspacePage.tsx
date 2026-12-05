@@ -1,3 +1,5 @@
+import { forgetCommitSelection } from "../lib/use-commit-selection";
+import { forgetCommitDraft } from "../lib/commit-drafts";
 import type { CollaborationMode } from "@codexlike/agent-core";
 import {
   useCallback,
@@ -1524,6 +1526,8 @@ export function WorkspacePage(props: {
   async function taskDeleted(taskId: string) {
     const affected = currentIdRef.current === taskId;
     workspaceState.removeTask(taskId);
+    forgetCommitSelection(taskId);
+    forgetCommitDraft(taskId);
     setTasks((previous) => previous.filter((item) => item.id !== taskId));
     setRecordsRevision((value) => value + 1);
     if (affected) {

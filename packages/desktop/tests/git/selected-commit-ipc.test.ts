@@ -88,3 +88,49 @@ it("IPC 只接受宿主为此任务发出的检查凭证与明确范围，真实
     invoke(IPC.git.commitMessage, task.id, "profile")
   ).rejects.toThrow("所选文件");
 }, 30_000);
+
+it("unchanged refresh reuses task check token and successful commit retires it", async () => {
+  const { task } = setup();
+  const first = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  const second = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  expect(second.checkToken).toBe(first.checkToken);
+  expect(
+    await invoke(
+      IPC.git.commit,
+      task.id,
+      "selected",
+      ["a.txt"],
+      first.checkToken
+    )
+  ).toMatchObject({ committed: true });
+  await expect(
+    invoke(IPC.git.commit, task.id, "again", ["a.txt"], first.checkToken)
+  ).rejects.toThrow("检查状态");
+}, 30_000);
+
+it.each(["branch", "head", "index"])(
+  "IPC stops stale %s repository baseline without discarding work",
+  async (change) => {
+    const { task, workspace, git } = setup();
+    const checked = (await invoke(IPC.git.status, task.id)) as GitStatus;
+    if (change === "branch") git("switch", "-c", "other");
+    if (change === "head") git("commit", "--allow-empty", "-m", "external");
+    if (change === "index") git("add", "a.txt");
+    const head = git("rev-parse", "HEAD");
+    expect(
+      await invoke(
+        IPC.git.commit,
+        task.id,
+        "stale",
+        ["a.txt"],
+        checked.checkToken
+      )
+    ).toMatchObject({ committed: false, invalidation: "repository" });
+    expect(git("rev-parse", "HEAD")).toBe(head);
+    writeFileSync(
+      join(workspace, "still-usable.txt"),
+      "external remains writable"
+    );
+  },
+  30_000
+);
