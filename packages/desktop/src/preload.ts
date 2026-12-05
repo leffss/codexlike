@@ -295,8 +295,8 @@ const api: CodexLikeApi = {
     createBranch: (taskId) => ipcRenderer.invoke(IPC.git.createBranch, taskId),
     generateCommitMessage: (taskId, providerProfileId) =>
       ipcRenderer.invoke(IPC.git.commitMessage, taskId, providerProfileId),
-    commit: (taskId, message) =>
-      ipcRenderer.invoke(IPC.git.commit, taskId, message),
+    commit: (taskId, message, paths, checkToken) =>
+      ipcRenderer.invoke(IPC.git.commit, taskId, message, paths, checkToken),
   },
   files: {
     saveText: (input) => ipcRenderer.invoke(IPC.files.saveText, input),

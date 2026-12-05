@@ -1,12 +1,9 @@
 import {
   taskBranchName,
   createGitService,
-  createLanguageModelFromProfile,
-  generateCommitMessage,
-  settleTaskUsage,
-  type ProviderProfile,
   type TaskManager,
   type TaskRecord,
+  type GitStatus,
 } from "@codexlike/agent-core/node";
 
 import { ipcMain, type IpcMainInvokeEvent } from "electron";
@@ -23,7 +20,8 @@ export function registerGitHandlers(options: {
   manager: TaskManager;
   profiles: ProfileStore;
 }): void {
-  const { manager, profiles } = options;
+  const { manager } = options;
+  const checks = new Map<string, { taskId: string; status: GitStatus }>();
 
   /** IPC 边界不信任渲染进程：taskId 必须对应存在的任务 */
   function findTask(taskId: unknown): TaskRecord {
@@ -44,7 +42,11 @@ export function registerGitHandlers(options: {
     async (_e: IpcMainInvokeEvent, taskId: unknown) => {
       const record = findTask(taskId);
       try {
-        return await createGitService(record.workspacePath).status();
+        const status = await createGitService(record.workspacePath).status();
+        if (status.checkToken)
+          checks.set(status.checkToken, { taskId: record.id, status });
+        while (checks.size > 256) checks.delete(checks.keys().next().value!);
+        return status;
       } catch (error) {
         throw new Error(
           `读取 git 状态失败：${error instanceof Error ? error.message : String(error)}`,
@@ -101,59 +103,71 @@ export function registerGitHandlers(options: {
     }
   );
 
-  ipcMain.handle(
-    IPC.git.commitMessage,
-    async (_e: IpcMainInvokeEvent, taskId: unknown, profileId: unknown) => {
-      const record = findTask(taskId);
-      if (typeof profileId !== "string" || profileId === "") {
-        throw new Error("生成提交消息需要先选择模型（Provider Profile）");
-      }
-      const profile = (await profiles.list()).find(
-        (candidate: ProviderProfile) => candidate.id === profileId
-      );
-      if (profile === undefined) {
-        throw new Error("所选 Provider Profile 不存在，请重新选择模型");
-      }
-      const model = createLanguageModelFromProfile(profile);
-      const status = await createGitService(record.workspacePath).status();
-      if (!status.isGitRepo) {
-        throw new Error("当前工作区不是 git 仓库");
-      }
-      try {
-        // 按任务内容 + 变更文件列表生成（一次不发工具的请求）
-        const { message } = await generateCommitMessage({
-          model,
-          messages: manager.messages(record.id),
-          changedFiles: status.files.map((file) => file.path),
-          // 任务用量（GLOSSARY「任务用量」，ADR 0029）：commit 消息生成是任务域
-          // 模型调用，真实 usage 入主任务列（空白失败也照报；入账失败不拖垮生成）
-          onUsage: (usage) =>
-            void settleTaskUsage(
-              usage,
-              (delta) => manager.addUsage(record.id, delta),
-              "main"
-            ),
-        });
-        return message;
-      } catch (error) {
-        throw new Error(
-          `生成提交消息失败：${error instanceof Error ? error.message : String(error)}`,
-          { cause: error }
-        );
-      }
-    }
-  );
+  ipcMain.handle(IPC.git.commitMessage, () => {
+    throw new Error("所选文件消息生成尚未接入，请手动填写");
+  });
 
   ipcMain.handle(
     IPC.git.commit,
-    async (_e: IpcMainInvokeEvent, taskId: unknown, message: unknown) => {
+    async (
+      _e: IpcMainInvokeEvent,
+      taskId: unknown,
+      message: unknown,
+      paths: unknown,
+      checkToken: unknown
+    ) => {
       const record = findTask(taskId);
       if (typeof message !== "string" || message.trim() === "") {
         throw new Error("提交消息不能为空");
       }
+      if (
+        !Array.isArray(paths) ||
+        !paths.length ||
+        paths.some((path) => typeof path !== "string")
+      )
+        throw new Error("必须明确选择文件");
+      const checked =
+        typeof checkToken === "string" ? checks.get(checkToken) : undefined;
+      if (!checked || checked.taskId !== record.id)
+        throw new Error("检查状态已过期，请刷新后重新选择");
       try {
-        return await createGitService(record.workspacePath).commitAll(message);
+        return await createGitService(record.workspacePath).commitSelected(
+          message,
+          paths,
+          checked.status
+        );
       } catch (error) {
+        const current = await createGitService(record.workspacePath)
+          .status()
+          .catch(() => null);
+        const reason = `提交失败：${error instanceof Error ? error.message : String(error)}`;
+        if (
+          current &&
+          current.repositoryState !== checked.status.repositoryState
+        )
+          return {
+            committed: false,
+            commitHash: null,
+            reason,
+            invalidation: "repository",
+          };
+        const invalidPaths = current
+          ? paths.filter(
+              (path) =>
+                current.files.find((file) => file.path === path)
+                  ?.fingerprint !==
+                checked.status.files.find((file) => file.path === path)
+                  ?.fingerprint
+            )
+          : [];
+        if (invalidPaths.length)
+          return {
+            committed: false,
+            commitHash: null,
+            reason,
+            invalidation: "files",
+            invalidPaths,
+          };
         throw new Error(
           `提交失败：${error instanceof Error ? error.message : String(error)}`,
           { cause: error }

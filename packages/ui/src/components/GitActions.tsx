@@ -13,6 +13,12 @@ export function GitActions(props: {
   taskTitle: string;
   /** 生成提交消息所用 provider profile（模型请求走真实 IPC） */
   selectedProfileId: string;
+  paths: string[];
+  checkToken: string;
+  blockedReason?: string;
+  onInvalidate: (paths?: string[]) => void;
+  onSelectAll: () => void;
+  onSuccess: () => void;
   /** git 工作区不可用时禁用 */
   disabled?: boolean;
   onCommitted: () => void;
@@ -74,19 +80,32 @@ export function GitActions(props: {
     try {
       const result = await window.codexlike.git.commit(
         props.taskId,
-        commitDraft.trim()
+        commitDraft.trim(),
+        props.paths,
+        props.checkToken
       );
       if (result.committed) {
-        setCommitFeedback(`已提交（${result.commitHash?.slice(0, 7) ?? ""}）`);
+        setCommitFeedback(
+          `已提交（${result.commitHash?.slice(0, 7) ?? ""}）${result.warning ? `：${result.warning}` : ""}`
+        );
         setCommitDraft("");
+        props.onSuccess();
         props.onCommitted();
       } else {
         setCommitFeedback(result.reason ?? "没有可提交的变更");
+        if (result.invalidation)
+          props.onInvalidate(
+            result.invalidation === "repository"
+              ? undefined
+              : result.invalidPaths
+          );
+        props.onCommitted();
       }
     } catch (error) {
       setCommitFeedback(
         `提交失败：${error instanceof Error ? error.message : String(error)}`
       );
+      props.onCommitted();
     } finally {
       setCommitBusy(null);
     }
@@ -97,9 +116,20 @@ export function GitActions(props: {
     <div className="space-y-2 px-3 py-2">
       <button
         type="button"
+        onClick={props.onSelectAll}
+        data-testid="changes-select-all"
+        className="text-xs text-fg-muted"
+      >
+        {props.paths.length ? "取消全选" : "全选"}
+      </button>
+      {props.blockedReason && (
+        <p className="text-xs text-danger-fg">{props.blockedReason}</p>
+      )}
+      <button
+        type="button"
         data-testid="changes-create-branch"
         onClick={() => void createBranch()}
-        disabled={branchBusy || disabled}
+        disabled={branchBusy || disabled || commitBusy !== null}
         className="w-full rounded-md px-3 py-1.5 text-sm text-fg hover:bg-hover disabled:opacity-50"
         title={`创建并切换到分支 ${taskBranchName(props.taskTitle)}`}
       >
@@ -124,7 +154,8 @@ export function GitActions(props: {
           type="button"
           data-testid="changes-generate-message"
           onClick={() => void generateMessage()}
-          disabled={commitBusy !== null || disabled}
+          disabled={true}
+          title="所选文件消息生成尚未接入，请手动填写"
           className="flex-1 rounded-md px-3 py-1.5 text-sm text-fg hover:bg-hover disabled:opacity-50"
         >
           {commitBusy === "generate" ? "生成中…" : "生成提交消息"}
@@ -133,10 +164,17 @@ export function GitActions(props: {
           type="button"
           data-testid="changes-commit"
           onClick={() => void commit()}
-          disabled={commitBusy !== null || disabled}
+          disabled={
+            commitBusy !== null ||
+            disabled ||
+            props.paths.length === 0 ||
+            Boolean(props.blockedReason)
+          }
           className="flex-1 rounded-md bg-ok-bg px-3 py-1.5 text-sm text-ok-fg hover:opacity-85 disabled:opacity-50"
         >
-          {commitBusy === "commit" ? "提交中…" : "提交全部变更"}
+          {commitBusy === "commit"
+            ? "提交中…"
+            : `提交已选 ${props.paths.length} 个文件`}
         </button>
       </div>
       {commitFeedback !== null && (

@@ -103,6 +103,39 @@ function deferred<T>() {
 afterEach(() => cleanup());
 
 describe("右栏同路径 diff 刷新", () => {
+  it("默认不选，查看 diff 不勾选；明确勾选才可提交", async () => {
+    const commit = vi.fn(async () => ({
+      committed: true,
+      commitHash: "1234567",
+    }));
+    installGit({
+      status: async () => ({ ...status, checkToken: "checked" }),
+      diff: async () => ({ original: "old", modified: "new" }),
+      commit,
+    });
+    render(<RailPanel {...props()} />);
+    const item = await screen.findByTestId("changes-file-item");
+    expect(screen.getByTestId("changes-commit").hasAttribute("disabled")).toBe(
+      true
+    );
+    fireEvent.click(item);
+    expect(screen.getByTestId("changes-commit").hasAttribute("disabled")).toBe(
+      true
+    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "提交 same.ts" }));
+    fireEvent.change(screen.getByTestId("changes-commit-message"), {
+      target: { value: "selected" },
+    });
+    fireEvent.click(screen.getByTestId("changes-commit"));
+    await waitFor(() =>
+      expect(commit).toHaveBeenCalledWith(
+        "a",
+        "selected",
+        ["same.ts"],
+        "checked"
+      )
+    );
+  });
   it.each(["success", "error"] as const)(
     "旧 status 的迟到 %s 不覆盖新 revision/任务，不触发过期 diff",
     async (outcome) => {
@@ -195,6 +228,7 @@ describe("右栏同路径 diff 刷新", () => {
         "VERSION_THREE"
       )
     );
+    fireEvent.click(screen.getByRole("checkbox", { name: "提交 same.ts" }));
     version = "VERSION_AFTER_COMMIT";
     fireEvent.change(screen.getByTestId("changes-commit-message"), {
       target: { value: "test commit" },

@@ -1,7 +1,7 @@
 // E2E（工单 05：改动面板 + git 集成）：真实 Electron 应用走完整 git 链路——
 // git repo 工作区（预置基线提交）→ 建任务 → 消息驱动 write_file 产生真实变更
 // → 改动面板列出「新增」文件 → 点开 Monaco 双栏 diff → 一键创建任务分支（类型/<slug>）
-// → 模型生成提交消息（可编辑）→ 一键提交 → 面板刷新干净 + git 命令行侧验证落库
+// → 明确勾选 + 手写消息 → 提交所选 → 验证未选部分暂存保留及 git 落库
 // → 再开非 git 工作区任务，断言面板降级提示不报错。
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:changes（先全仓 build）。
 import { execFileSync } from "node:child_process";
@@ -82,6 +82,9 @@ async function main() {
     writeFileSync(join(repo, "README.md"), "# 基线\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-m", "基线提交");
+    writeFileSync(join(repo, "README.md"), "# staged other\n");
+    git(repo, "add", "README.md");
+    writeFileSync(join(repo, "README.md"), "# working other\n");
     mkdirSync(plain);
 
     // 1) 启动 → 配置 Profile → 建任务 → 消息驱动 write_file（真实写盘）
@@ -201,19 +204,25 @@ async function main() {
     const branchShown = await panel.getByTestId("changes-branch").textContent();
     console.log(`[e2e] 一键创建分支：${branchShown}`);
 
-    // 5) 模型生成提交消息（可编辑）→ 提交 → 面板刷新干净 + git 侧验证
-    await panel.getByTestId("changes-generate-message").click();
-    const messageBox = panel.getByTestId("changes-commit-message");
-    await messageBox.waitFor({ timeout: 10_000 });
-    for (let i = 0; i < 50; i += 1) {
-      const value = await messageBox.inputValue();
-      if (value !== "") break;
-      await new Promise((r) => setTimeout(r, 200));
-    }
+    // 5) 默认不选、检视不勾选；原消息生成功能等待所选 diff 接入。
     assert(
-      (await messageBox.inputValue()) === "添加 e2e-change.txt 示例文件",
-      "模型生成的提交消息未填充到可编辑输入框"
+      await panel.getByTestId("changes-commit").isDisabled(),
+      "空选择必须禁用提交"
     );
+    assert(
+      await panel.getByTestId("changes-generate-message").isDisabled(),
+      "旧全量消息生成入口必须禁用"
+    );
+    await panel
+      .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+      .check();
+    assert(
+      (await panel.getByTestId("changes-commit").textContent()).includes(
+        "提交已选 1 个文件"
+      ),
+      "提交计数错误"
+    );
+    const messageBox = panel.getByTestId("changes-commit-message");
     await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）"); // 可编辑
     await panel.getByTestId("changes-commit").click();
     await panel
@@ -231,10 +240,24 @@ async function main() {
       commitSubject === "添加 e2e-change.txt 示例文件（人工修订）",
       `git 落库的提交消息异常：${commitSubject}`
     );
+    assert(
+      git(repo, "show", "HEAD:README.md") === "# 基线\n",
+      "未选暂存不得进入提交"
+    );
+    assert(
+      git(repo, "show", ":README.md") === "# staged other\n",
+      "未选暂存必须保留"
+    );
+    assert(
+      readFileSync(join(repo, "README.md"), "utf8") === "# working other\n",
+      "未选磁盘必须保留"
+    );
+    git(repo, "restore", "--staged", "--worktree", "README.md");
+    await panel.getByTestId("changes-refresh").click();
     const dirty = git(repo, "status", "--porcelain").trim();
     assert(dirty === "", `提交后工作区仍有残留变更：${dirty}`);
     console.log(
-      "[e2e] 一键提交：模型生成 → 可编辑 → 提交 → 面板刷新，git 侧验证通过"
+      "[e2e] 提交所选：手写消息 → 明确勾选 → 提交 → 未选暂存保留，git 侧验证通过"
     );
 
     await window

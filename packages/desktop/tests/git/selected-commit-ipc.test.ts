@@ -1,0 +1,90 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createTaskManager,
+  createSqliteTaskStore,
+} from "@codexlike/agent-core/node";
+import type { GitStatus } from "@codexlike/agent-core";
+import { registerGitHandlers } from "../../src/git/git-ipc";
+import { createProfileStore } from "../../src/profiles/profile-store";
+import { IPC } from "../../src/shared/ipc";
+
+const { handlers } = vi.hoisted(() => ({
+  handlers: new Map<string, (...args: unknown[]) => unknown>(),
+}));
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: (name: string, fn: (...args: unknown[]) => unknown) =>
+      handlers.set(name, fn),
+  },
+}));
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+  handlers.clear();
+});
+async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
+  return handlers.get(channel)!({}, ...args);
+}
+function setup() {
+  const workspace = mkdtempSync(join(tmpdir(), "selected-ipc-"));
+  cleanups.push(() => rmSync(workspace, { recursive: true, force: true }));
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", workspace, ...args], { encoding: "utf8" });
+  git("init", "-b", "main");
+  git("config", "user.name", "Test");
+  git("config", "user.email", "test@example.local");
+  writeFileSync(join(workspace, "a.txt"), "base");
+  git("add", "a.txt");
+  git("commit", "-m", "base");
+  writeFileSync(join(workspace, "a.txt"), "selected");
+  const persistence = createSqliteTaskStore(":memory:");
+  cleanups.push(() => persistence.close());
+  const manager = createTaskManager({ persistence });
+  const task = manager.create({ workspacePath: workspace });
+  const other = manager.create({ workspacePath: workspace });
+  const profiles = createProfileStore({
+    dir: join(workspace, "profiles"),
+    safeStorage: {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (text) => Buffer.from(text),
+      decryptString: async (bytes) => bytes.toString(),
+    },
+  });
+  registerGitHandlers({ manager, profiles });
+  return { task, other, workspace, git };
+}
+it("IPC 只接受宿主为此任务发出的检查凭证与明确范围，真实提交复核文件", async () => {
+  const { task, other, workspace, git } = setup();
+  const checked = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  await expect(
+    invoke(IPC.git.commit, "missing", "msg", ["a.txt"], checked.checkToken)
+  ).rejects.toThrow("任务不存在");
+  await expect(
+    invoke(IPC.git.commit, task.id, "msg", [], checked.checkToken)
+  ).rejects.toThrow("明确选择");
+  await expect(
+    invoke(IPC.git.commit, other.id, "msg", ["a.txt"], checked.checkToken)
+  ).rejects.toThrow("检查状态");
+  await expect(
+    invoke(IPC.git.commit, task.id, "msg", ["a.txt"], { ...checked })
+  ).rejects.toThrow("检查状态");
+  await expect(
+    invoke(IPC.git.commit, task.id, "msg", ["../escape"], checked.checkToken)
+  ).rejects.toThrow();
+  writeFileSync(join(workspace, "a.txt"), "changed after check");
+  expect(
+    await invoke(IPC.git.commit, task.id, "msg", ["a.txt"], checked.checkToken)
+  ).toMatchObject({ committed: false, invalidation: "files" });
+  const current = (await invoke(IPC.git.status, task.id)) as GitStatus;
+  expect(
+    await invoke(IPC.git.commit, task.id, "msg", ["a.txt"], current.checkToken)
+  ).toMatchObject({ committed: true });
+  expect(git("show", "HEAD:a.txt")).toBe("changed after check");
+  await expect(
+    invoke(IPC.git.commitMessage, task.id, "profile")
+  ).rejects.toThrow("所选文件");
+}, 30_000);

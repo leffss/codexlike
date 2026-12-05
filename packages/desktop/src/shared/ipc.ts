@@ -1027,7 +1027,12 @@ export interface CodexLikeApi {
       providerProfileId: string
     ): Promise<string>;
     /** 提交当前全部变更；无变更时 committed=false */
-    commit(taskId: string, message: string): Promise<GitCommitResult>;
+    commit(
+      taskId: string,
+      message: string,
+      paths: string[],
+      checkToken: string
+    ): Promise<GitCommitResult>;
   };
   openers: {
     /** 候选打开器（仅本机探测到的，资源管理器恒在）与当前生效默认 */

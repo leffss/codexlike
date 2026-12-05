@@ -21,4 +21,6 @@
 
 ## Comments
 
+- 2026-12-05 票 01 交接：旧全量消息生成已在 UI 按钮禁用并 title 提示，同时 `IPC.git.commitMessage` 明确拒绝；原 provider 调用暂移除，`profiles` 注册参数保留供本票接回。不能只重新启用按钮而保留旧全量生成逻辑。`GitActions` 已有 `paths/checkToken` props 与本地 `commitDraft`，02 会提供选择版本/草稿失效挂接；请基于宿主可信 snapshot 的所选 diff 生成，并恢复既有 Profile/usage 逻辑。提交接口现为 `git.commit(taskId,message,paths,checkToken)`，空范围始终禁止。
+
 - 2026-12-05：依赖 02 的选择版本和失效反馈，因此传递依赖 01；不依赖 03 的执行互斥实现。对生成结果的时效复核不能另造与提交检查不一致的文件版本口径。
