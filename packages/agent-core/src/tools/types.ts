@@ -153,6 +153,12 @@ export interface ToolCallRecord {
   snapshot?: ToolResultSnapshotInfo;
   /** Persistence outcome, independent of the executed tool's isError. */
   resultSaveStatus?: "saved" | "failed";
+  /**
+   * 工具轮次 id（ADR 0041，GLOSSARY「工具轮次」）：同一轮次（一次模型响应发出
+   * 的一批工具调用）的全部调用共享，相邻轮次不同。随 tool-call / tool-result
+   * 事件与落库记录携带；旧记录缺省，不从时间戳或文本推断、不回填。
+   */
+  toolRoundId?: string;
   isError: boolean;
   /**
    * 子代理思考过程全文（票 02）：仅 spawn_subagent 委派记录携带
