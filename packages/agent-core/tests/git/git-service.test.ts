@@ -196,6 +196,42 @@ describe("git 服务：createTaskBranch（类型/<slug> 任务分支）", () => 
 });
 
 describe("git 服务：明确选择提交", () => {
+  it.each(["merge", "rebase", "cherry-pick"])(
+    "真实 %s 冲突阻止普通提交但保留 diff，外部中止后恢复所选提交",
+    async (operation) => {
+      const repo = makeRepo();
+      git(repo, "switch", "-c", "feature");
+      writeFileSync(join(repo, "README.md"), "feature version\n");
+      git(repo, "commit", "-am", "feature");
+      git(repo, "switch", "main");
+      writeFileSync(join(repo, "README.md"), "main version\n");
+      git(repo, "commit", "-am", "main");
+      const before = git(repo, "rev-parse", "HEAD");
+      expect(() => git(repo, operation, "feature")).toThrow();
+      const service = createGitService(repo);
+      const blocked = await service.status();
+      expect(blocked.blockedReason).toContain("冲突");
+      expect((await service.diffFile("README.md")).modified).toContain(
+        "<<<<<<<"
+      );
+      expect(
+        await service.commitSelected("blocked", ["README.md"], blocked)
+      ).toMatchObject({ committed: false });
+      git(repo, operation, "--abort");
+      expect(git(repo, "rev-parse", "HEAD")).toBe(before);
+      writeFileSync(join(repo, "README.md"), "reviewed after abort\n");
+      const fresh = await service.status();
+      expect(fresh.blockedReason).toBeUndefined();
+      expect(
+        await service.commitSelected("recovered", ["README.md"], fresh)
+      ).toMatchObject({ committed: true });
+      expect(git(repo, "show", "HEAD:README.md")).toBe(
+        "reviewed after abort\n"
+      );
+    },
+    30_000
+  );
+
   it("提交后外部 index.lock 保持原样，成功及后置警告不会误导重试", async () => {
     const repo = makeRepo();
     writeFileSync(join(repo, "README.md"), "selected\n");
