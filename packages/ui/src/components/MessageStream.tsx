@@ -58,6 +58,7 @@ import {
   formatDurationCn,
   formatWorkDuration,
   groupConsecutiveTools,
+  groupToolRounds,
   groupTurns,
   type ToolSequenceItem,
   type TurnView,
@@ -725,7 +726,10 @@ function TurnGroupItem(props: {
             questionDraft={props.questionDraft}
           />
         )}
-        {foldTerminalReads(groupConsecutiveTools(turn.segments)).map((item) => (
+        {groupToolRounds(
+          foldTerminalReads(groupConsecutiveTools(turn.segments)),
+          turn.segments
+        ).map((item) => (
           <ToolSequenceView
             key={
               item.kind === "group"

@@ -230,6 +230,70 @@ describe("工具组与子代理卡耗时", () => {
   });
 });
 
+describe("工具轮次组头（ADR 0041 票 02）", () => {
+  it("同轮已完成的卡收成一个默认收起的组头，文案含轮次序号与调用数", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("c1", {
+        toolRoundId: "r1",
+        startedAt: 2_000,
+        endedAt: 5_000,
+      }),
+      toolSeg("c2", {
+        toolRoundId: "r1",
+        toolName: "grep",
+        startedAt: 6_000,
+        endedAt: 9_000,
+      }),
+    ]);
+    expect(html).toContain('data-testid="tool-call-group"');
+    expect(html).toContain("第 1 轮工具调用 · 2 个调用");
+    // 组内所有卡都有起止时刻：组头跨度 = max(endedAt) - min(startedAt)
+    expect(html).toContain('data-testid="tool-call-group-duration"');
+    expect(html).toContain("7 秒");
+    // 组默认收起：组头可开合，展开体与原卡不在首帧
+    expect(html).toContain('data-testid="tool-call-group-toggle"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toContain('data-testid="tool-call-group-items"');
+    expect(html).not.toContain('data-testid="tool-call-card"');
+  });
+
+  it("恢复形态（无 endedAt）不显示组头用时；缺一张卡的结束时刻也省略", () => {
+    const restored = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1", startedAt: 2_000 }),
+      toolSeg("c2", { toolRoundId: "r1", startedAt: 3_000 }),
+    ]);
+    expect(restored).toContain("第 1 轮工具调用 · 2 个调用");
+    expect(restored).not.toContain('data-testid="tool-call-group-duration"');
+
+    const partial = streamOf([
+      userSeg(),
+      toolSeg("c3", { toolRoundId: "r2", startedAt: 2_000, endedAt: 5_000 }),
+      toolSeg("c4", { toolRoundId: "r2", startedAt: 6_000 }),
+    ]);
+    expect(partial).not.toContain('data-testid="tool-call-group-duration"');
+  });
+
+  it("单调用轮次直接显示原卡，不套组头；旧数据的同类相邻组头不变", () => {
+    const singleRound = streamOf([
+      userSeg(),
+      toolSeg("c1", { toolRoundId: "r1", startedAt: 2_000, endedAt: 5_000 }),
+    ]);
+    expect(singleRound).not.toContain('data-testid="tool-call-group"');
+    expect(singleRound).toContain('data-testid="tool-call-card"');
+    expect(singleRound).not.toContain("第 1 轮工具调用");
+
+    const legacy = streamOf([
+      userSeg(),
+      toolSeg("c2", { startedAt: 2_000, endedAt: 5_000 }),
+      toolSeg("c3", { startedAt: 6_000, endedAt: 9_000 }),
+    ]);
+    expect(legacy).toContain('data-testid="tool-call-group-name"');
+    expect(legacy).not.toContain("轮工具调用");
+  });
+});
+
 describe("流式指示唯一性（多转圈回归的呈现侧）", () => {
   it("已收敛的思考/正文段不再渲染 spinner，流式段不再内联转圈（统一到底部运行行）", () => {
     const html = streamOf([

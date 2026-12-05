@@ -3,15 +3,19 @@ import { describe, expect, it } from "vitest";
 import type {
   AssistantSegment,
   ErrorSegment,
+  MessageSegment,
   SubagentSegment,
   ThinkingSegment,
   ToolCallSegment,
   UserSegment,
 } from "../src/lib/task-view";
 import {
+  foldTerminalReads,
   formatWorkDuration,
   groupConsecutiveTools,
+  groupToolRounds,
   groupTurns,
+  type ToolSequenceItem,
 } from "../src/lib/turn-view";
 
 /* 段工厂：只填聚合逻辑关心的字段，其余给最小合法值 */
@@ -367,6 +371,115 @@ describe("groupConsecutiveTools：连续同类工具统计分组（spec 用户�
       "single",
       "passthrough",
       "single",
+    ]);
+  });
+});
+
+describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
+  /** 与 MessageStream 相同的呈现管线：同类相邻 → read 锚点 → 按轮成组 */
+  function pipeline(segments: MessageSegment[]): ToolSequenceItem[] {
+    return groupToolRounds(
+      foldTerminalReads(groupConsecutiveTools(segments)),
+      segments
+    );
+  }
+
+  it("同一轮次的已完成卡收成一个轮组，跨轮不合并，单调用轮保持单卡", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r2" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["group", "single"]);
+    const group = items[0];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+    expect(group.toolRoundId).toBe("r1");
+    expect(group.roundNumber).toBe(1);
+    expect(group.hasError).toBe(false);
+    expect(items[1]).toMatchObject({
+      kind: "single",
+      segment: { id: "c3", toolRoundId: "r2" },
+    });
+  });
+
+  it("同一轮次只要还有运行中的卡，整轮逐卡显示；全部结束后成组", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1", running: true }),
+    ];
+    expect(pipeline(segments).map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+    ]);
+    // 最后一张卡结束：下一帧整轮自动成组
+    const completed = segments.map((segment) =>
+      segment.kind === "tool-call" ? { ...segment, running: false } : segment
+    );
+    const items = pipeline(completed);
+    expect(items.map((item) => item.kind)).toEqual(["group"]);
+    const group = items[0];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+  });
+
+  it("旧数据回退同类相邻分组；空 id 卡与有 id 卡互为边界、不合并", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1),
+      toolSeg("c3", "u1", 2),
+      toolSeg("c4", "u1", 3, { toolRoundId: "r1" }),
+      toolSeg("c5", "u1", 4, { toolRoundId: "" }),
+      toolSeg("c6", "u1", 5, { toolRoundId: "" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "group",
+      "single",
+      "group",
+    ]);
+    // 旧数据的同类相邻组不带轮次字段，组头仍按工具名 × 计数呈现
+    const legacy = items[1];
+    if (legacy?.kind !== "group") throw new Error("应为旧同类组");
+    expect(legacy.segments.map((segment) => segment.id)).toEqual(["c2", "c3"]);
+    expect(legacy.toolRoundId).toBeUndefined();
+    expect(legacy.roundNumber).toBeUndefined();
+    // 同一轮次被旧卡隔断：两段各自不足 2 张，保持单卡不回头合并
+    expect(items[0]).toMatchObject({ kind: "single", segment: { id: "c1" } });
+    expect(items[2]).toMatchObject({ kind: "single", segment: { id: "c4" } });
+    // 空串 id 按缺失处理，与旧数据同样走同类相邻分组
+    const emptyId = items[3];
+    if (emptyId?.kind !== "group") throw new Error("应为旧同类组");
+    expect(emptyId.segments.map((segment) => segment.id)).toEqual(["c5", "c6"]);
+  });
+
+  it("轮次序号按原始段中该轮首次出现顺序从 1 编起（单调用轮也占号）", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r2" }),
+      toolSeg("c4", "u1", 3, { toolRoundId: "r3" }),
+      toolSeg("c5", "u1", 4, { toolRoundId: "r3" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "group",
+    ]);
+    const groupAt = (index: number) => {
+      const item = items[index];
+      if (item?.kind !== "group") throw new Error(`第 ${index} 项应为轮组`);
+      return item;
+    };
+    expect(groupAt(0).roundNumber).toBe(1);
+    // 中间的单调用轮（r2）不渲染组头，但仍占用轮次序号
+    expect(groupAt(2).roundNumber).toBe(3);
+    expect(groupAt(2).segments.map((segment) => segment.id)).toEqual([
+      "c4",
+      "c5",
     ]);
   });
 });

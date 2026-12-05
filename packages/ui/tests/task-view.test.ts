@@ -21,6 +21,12 @@ import {
   type MessageSegment,
   type TerminalSegment,
 } from "../src/lib/task-view";
+import {
+  foldTerminalReads,
+  groupConsecutiveTools,
+  groupToolRounds,
+  groupTurns,
+} from "../src/lib/turn-view";
 
 function stored(overrides: Partial<StoredMessage> = {}): StoredMessage {
   return {
@@ -1517,5 +1523,105 @@ describe("工具轮次 id 实时映射（票 01，ADR 0041）", () => {
     const legacySegment = seg(legacy, 0);
     if (legacySegment.kind !== "tool-call") throw new Error("应为工具卡段");
     expect(legacySegment.toolRoundId).toBeUndefined();
+  });
+});
+
+describe("按轮成组：恢复视图与实时视图一致（票 02，ADR 0041）", () => {
+  /** 呈现管线指纹：每项的形态 + 轮组序号与成员（与 MessageStream 同管线） */
+  function fingerprint(items: MessageSegment[]) {
+    return groupTurns(items).flatMap((turn) =>
+      groupToolRounds(
+        foldTerminalReads(groupConsecutiveTools(turn.segments)),
+        turn.segments
+      ).map((item) =>
+        item.kind === "group"
+          ? {
+              kind: "group",
+              roundNumber: item.roundNumber,
+              toolRoundId: item.toolRoundId,
+              ids: item.segments.map((segment) => segment.id),
+            }
+          : item.kind === "single"
+            ? { kind: "single", id: item.segment.id }
+            : { kind: item.kind }
+      )
+    );
+  }
+
+  it("同一轮的工具卡重开任务后仍按轮成组，与实时事件产出相同", () => {
+    // 实时：用户段之后逐条应用 tool-call / tool-result
+    const liveUser: MessageSegment = {
+      kind: "user",
+      id: "u1",
+      seq: 0,
+      turnId: "u1",
+      responseId: null,
+      content: "跑一下",
+      at: 0,
+    };
+    let live = applyTaskEvent([liveUser], {
+      type: "tool-call",
+      call: toolRecord({ id: "c1", toolRoundId: "round-1" }),
+    });
+    live = applyTaskEvent(live, {
+      type: "tool-result",
+      call: toolRecord({ id: "c1", toolRoundId: "round-1" }),
+    });
+    live = applyTaskEvent(live, {
+      type: "tool-call",
+      call: toolRecord({
+        id: "c2",
+        toolRoundId: "round-1",
+        toolName: "grep",
+      }),
+    });
+    live = applyTaskEvent(live, {
+      type: "tool-result",
+      call: toolRecord({
+        id: "c2",
+        toolRoundId: "round-1",
+        toolName: "grep",
+      }),
+    });
+
+    // 恢复：同一批记录经 initialTranscript 重建（只有 createdAt，无 endedAt）
+    const restored = initialTranscript([
+      {
+        kind: "message",
+        message: stored({
+          id: "u1",
+          role: "user",
+          content: "跑一下",
+          createdAt: "2026-11-11T07:59:00Z",
+        }),
+      },
+      {
+        kind: "tool-call",
+        call: toolRecord({
+          id: "c1",
+          toolRoundId: "round-1",
+          createdAt: "2026-11-11T08:00:01Z",
+        }),
+      },
+      {
+        kind: "tool-call",
+        call: toolRecord({
+          id: "c2",
+          toolRoundId: "round-1",
+          toolName: "grep",
+          createdAt: "2026-11-11T08:00:02Z",
+        }),
+      },
+    ]);
+
+    expect(fingerprint(live)).toEqual([
+      {
+        kind: "group",
+        roundNumber: 1,
+        toolRoundId: "round-1",
+        ids: ["c1", "c2"],
+      },
+    ]);
+    expect(fingerprint(restored)).toEqual(fingerprint(live));
   });
 });

@@ -111,6 +111,13 @@ export type ToolSequenceItem =
       segments: ToolCallSegment[];
       /** 组内含失败卡（组头提示，失败详情展开原卡可查） */
       hasError: boolean;
+      /**
+       * 工具轮次 id（ADR 0041）：有值 = 按轮成组（组头「第 N 轮工具调用」）；
+       * 缺省 = 旧数据「连续同类相邻」组，组头仍是工具名 × 计数
+       */
+      toolRoundId?: string;
+      /** 工具轮次在所属呈现轮次内的序号（1 起；仅按轮成组） */
+      roundNumber?: number;
     }
   /** 非工具段（思考/中间正文/子代理/交互/错误/状态）：原样透传，保持时序不丢段 */
   | { kind: "passthrough"; segment: MessageSegment }
@@ -132,11 +139,21 @@ export interface TerminalReadItem {
 }
 
 /**
+ * 工具轮次 id 是否缺省（旧数据；空串按缺失处理，ADR 0041）：
+ * 缺省卡继续走「连续同类相邻」分组，有 id 卡留给 groupToolRounds。
+ */
+function missingToolRoundId(segment: ToolCallSegment): boolean {
+  return segment.toolRoundId === undefined || segment.toolRoundId === "";
+}
+
+/**
  * 轮内段序列 → 连续同类工具统计分组（spec 用户故事 29：「Read × 5」）。
  * 只有相邻、同名且已完成的工具卡合并为组（组头计数，展开仍由原卡片渲染）；
  * 运行中的工具卡实时可见，不进组；非工具段原样透传并打断连续性。
  * 工作计划（update_plan，ADR 0016）排除出分组：相邻两次计划更新各有独立
  * 标记行语义，折成「update_plan × 2」组头会吞掉单次更新摘要。
+ * 带工具轮次 id 的卡（ADR 0041 新数据）也不参与同类合并：先保持单卡，
+ * 由后续 groupToolRounds 按轮成组；空 id 卡与有 id 卡互为组边界。
  */
 export function groupConsecutiveTools(
   segments: MessageSegment[]
@@ -167,7 +184,8 @@ export function groupConsecutiveTools(
     if (
       segment.kind === "tool-call" &&
       segment.running !== true &&
-      segment.toolName !== PLAN_TOOL_NAME
+      segment.toolName !== PLAN_TOOL_NAME &&
+      missingToolRoundId(segment)
     ) {
       // 同名相邻的已完成工具卡累计成组；异名先结算前一组
       if (pending[0]?.toolName === segment.toolName) {
@@ -251,5 +269,113 @@ export function foldTerminalReads(
       }
     }
   }
+  return output;
+}
+
+/** 轮内原始段中的工具轮次序号：按带 id 工具卡首次出现顺序，从 1 起 */
+function toolRoundNumbers(segments: MessageSegment[]): Map<string, number> {
+  const numbers = new Map<string, number>();
+  for (const segment of segments) {
+    if (segment.kind !== "tool-call" || missingToolRoundId(segment)) continue;
+    const roundId = segment.toolRoundId as string;
+    if (!numbers.has(roundId)) numbers.set(roundId, numbers.size + 1);
+  }
+  return numbers;
+}
+
+/** 轮内仍存在运行中工具卡的轮次 id（运行态按整轮判断，不逐卡贪心成组） */
+function runningToolRounds(segments: MessageSegment[]): Set<string> {
+  const running = new Set<string>();
+  for (const segment of segments) {
+    if (
+      segment.kind === "tool-call" &&
+      segment.running === true &&
+      !missingToolRoundId(segment)
+    ) {
+      running.add(segment.toolRoundId as string);
+    }
+  }
+  return running;
+}
+
+/** 卡是否可进入按轮组（边界判定点：失败/计划/read 锚点/运行态/旧数据） */
+function isRoundGroupable(
+  segment: ToolCallSegment,
+  runningRounds: Set<string>
+): boolean {
+  if (segment.running === true || segment.isError) return false;
+  if (
+    segment.toolName === PLAN_TOOL_NAME ||
+    segment.toolName === TERMINAL_READ_TOOL
+  )
+    return false;
+  if (missingToolRoundId(segment)) return false;
+  return !runningRounds.has(segment.toolRoundId as string);
+}
+
+/**
+ * 按工具轮次成组（ADR 0041）：把 foldTerminalReads 输出中相邻的
+ * 「同一工具轮次、已完成且成功」的单卡收成一个轮组，组内保持原时序；
+ * 单调用轮次不套组头（仍是原单卡）。轮次序号按原始 segments 中带 id
+ * 工具卡的首次出现顺序编号（不按渲染组序号现数），因此失败卡/锚点/
+ * 计划行占位不会让编号漂移。
+ *
+ * 边界：任何非「可成组单卡」的项（旧同类组、其他轮次卡、passthrough、
+ * terminal-read 锚点）都先结算当前组；同一轮次只要还有 running 卡，
+ * 整轮成员全部逐卡单行显示（实时反馈优先），最后一张结束后下一帧成组。
+ * toolName 取首卡仅作数据兜底，轮组组头不显示工具名。
+ */
+export function groupToolRounds(
+  items: ToolSequenceItem[],
+  segments: MessageSegment[]
+): ToolSequenceItem[] {
+  const roundNumbers = toolRoundNumbers(segments);
+  const runningRounds = runningToolRounds(segments);
+  const output: ToolSequenceItem[] = [];
+  let pending: ToolCallSegment[] = [];
+  let pendingRoundId: string | null = null;
+
+  const flush = () => {
+    if (pending.length === 0) return;
+    if (pending.length === 1) {
+      const [segment] = pending;
+      if (segment !== undefined) output.push({ kind: "single", segment });
+    } else {
+      const [first] = pending;
+      if (first !== undefined) {
+        output.push({
+          kind: "group",
+          toolName: first.toolName,
+          segments: pending,
+          // 失败卡已被排除：轮组恒无失败
+          hasError: false,
+          toolRoundId: pendingRoundId ?? undefined,
+          roundNumber:
+            pendingRoundId === null
+              ? undefined
+              : roundNumbers.get(pendingRoundId),
+        });
+      }
+    }
+    pending = [];
+    pendingRoundId = null;
+  };
+
+  for (const item of items) {
+    const segment = item.kind === "single" ? item.segment : null;
+    const roundId =
+      segment !== null && isRoundGroupable(segment, runningRounds)
+        ? (segment.toolRoundId as string)
+        : null;
+    if (roundId !== null) {
+      if (pendingRoundId !== null && pendingRoundId !== roundId) flush();
+      pendingRoundId = roundId;
+      pending.push(segment as ToolCallSegment);
+      continue;
+    }
+    flush();
+    output.push(item);
+  }
+  flush();
   return output;
 }
