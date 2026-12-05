@@ -136,6 +136,12 @@ export interface SubagentSegment extends SegmentBase {
   id: string;
   /** 主任务 spawn_subagent 的 tool call id（报告回流匹配；queued 阶段尚未知为空串） */
   toolCallId: string;
+  /**
+   * 委派所属工具轮次 id（ADR 0041）：spawn_subagent 不产生普通工具卡，
+   * 该 id 随 subagent-queued / start 事件或恢复的 spawn 记录到达，供呈现层
+   * 给「只含委派的工具轮次」占号；旧记录/旧事件缺省，不推断。
+   */
+  toolRoundId?: string;
   /** 委派任务描述 */
   task: string;
   state: "queued" | "running" | "done" | "interrupted";
@@ -613,6 +619,8 @@ function subagentFromSnapshot(
     responseId: null,
     at: parseIso(record.queuedAt),
     toolCallId: call?.id ?? record.toolCallId ?? "",
+    // 工具轮次 id（ADR 0041）：从匹配到的 spawn 记录取；无行快照/旧记录缺省
+    ...(call?.toolRoundId ? { toolRoundId: call.toolRoundId } : {}),
     taskId: record.taskId,
     snapshot: call?.snapshot ?? entry.parentResult?.snapshot,
     resultSaveStatus:
@@ -732,6 +740,8 @@ function subagentFromToolRecord(
     responseId: null,
     at: parseIso(call.createdAt),
     toolCallId: call.id,
+    // 工具轮次 id（ADR 0041）：旧记录缺省
+    ...(call.toolRoundId ? { toolRoundId: call.toolRoundId } : {}),
     taskId: call.taskId,
     snapshot: call.snapshot,
     resultSaveStatus: call.resultSaveStatus,
@@ -973,6 +983,8 @@ export function applyTaskEvent(
         responseId: null,
         at: nowEpoch(),
         toolCallId: event.toolCallId ?? "",
+        // 工具轮次 id（ADR 0041）：旧事件缺省
+        ...(event.toolRoundId ? { toolRoundId: event.toolRoundId } : {}),
         taskId: event.taskId,
         task: event.task,
         state: "queued",
@@ -993,6 +1005,7 @@ export function applyTaskEvent(
             type: "subagent-queued",
             subagentId: event.subagentId,
             task: event.task,
+            toolRoundId: event.toolRoundId,
           });
       return replaceSegment(seeded, event.subagentId, (item) =>
         item.kind === "subagent" && item.state !== "done"
@@ -1000,6 +1013,10 @@ export function applyTaskEvent(
               ...item,
               state: "running" as const,
               toolCallId: event.toolCallId,
+              // 迟到的 start 可补齐轮次 id（queued 事件缺失时）
+              ...(event.toolRoundId !== undefined
+                ? { toolRoundId: event.toolRoundId }
+                : {}),
               taskId: event.taskId ?? item.taskId,
               startedAt: nowIso(),
             }

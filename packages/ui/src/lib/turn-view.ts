@@ -107,7 +107,13 @@ export function formatWorkDuration(durationMs: number): string {
   return formatDurationCn(durationMs);
 }
 
-/** 连续同类工具统计分组的序列条目 */
+/**
+ * 连续同类工具统计分组的序列条目。
+ *
+ * 旧同类组（`kind: "group"`，旧数据 / 无轮次 id）与工具轮组
+ * （`kind: "round-group"`，ADR 0041）是两种判别形态：轮组不携带工具名、
+ * 失败标记等旧组字段，组头只由 `toolRound` 身份驱动。
+ */
 export type ToolSequenceItem =
   | { kind: "single"; segment: ToolCallSegment }
   | {
@@ -116,13 +122,17 @@ export type ToolSequenceItem =
       segments: ToolCallSegment[];
       /** 组内含失败卡（组头提示，失败详情展开原卡可查） */
       hasError: boolean;
+    }
+  | {
       /**
-       * 工具轮次 id（ADR 0041）：有值 = 按轮成组（组头「第 N 轮工具调用」）；
-       * 缺省 = 旧数据「连续同类相邻」组，组头仍是工具名 × 计数
+       * 按工具轮次成组（ADR 0041）：组头「第 N 轮工具调用 · M 个调用」。
+       * 同一轮次被失败卡/锚点/计划/子代理等切出的单卡片段也是轮组
+       * （M=1），轮次总调用数为 1 时仍是单卡、不套组头。
        */
-      toolRoundId?: string;
-      /** 工具轮次在所属呈现轮次内的序号（1 起；仅按轮成组） */
-      roundNumber?: number;
+      kind: "round-group";
+      /** 工具轮次身份：id + 在所属呈现轮次内的序号（1 起） */
+      toolRound: { id: string; number: number };
+      segments: ToolCallSegment[];
     }
   /** 非工具段（思考/中间正文/子代理/交互/错误/状态）：原样透传，保持时序不丢段 */
   | { kind: "passthrough"; segment: MessageSegment }
@@ -157,11 +167,23 @@ export interface TerminalReadItem {
 }
 
 /**
- * 工具轮次 id 是否缺省（旧数据；空串按缺失处理，ADR 0041）：
- * 缺省卡继续走「连续同类相邻」分组，有 id 卡留给 groupToolRounds。
+ * 段携带的工具轮次 id（工具卡与子代理段；空串按缺失处理，ADR 0041）：
+ * spawn_subagent 不产生工具卡，轮次 id 落在子代理段上，编号扫描同样认它。
+ */
+function segmentToolRoundId(segment: MessageSegment): string | undefined {
+  if (segment.kind !== "tool-call" && segment.kind !== "subagent")
+    return undefined;
+  return segment.toolRoundId === undefined || segment.toolRoundId === ""
+    ? undefined
+    : segment.toolRoundId;
+}
+
+/**
+ * 工具卡是否缺省轮次 id（旧数据）：缺省卡继续走「连续同类相邻」分组，
+ * 有 id 卡留给 groupToolRounds。
  */
 function missingToolRoundId(segment: ToolCallSegment): boolean {
-  return segment.toolRoundId === undefined || segment.toolRoundId === "";
+  return segmentToolRoundId(segment) === undefined;
 }
 
 /**
@@ -290,12 +312,16 @@ export function foldTerminalReads(
   return output;
 }
 
-/** 轮内原始段中的工具轮次序号：按带 id 工具卡首次出现顺序，从 1 起 */
+/**
+ * 轮内原始段中的工具轮次序号：按带轮次 id 的段（工具卡或子代理段）首次
+ * 出现顺序，从 1 起。只含 spawn_subagent 的轮次也占号（ADR 0041 修复）：
+ * 否则后续组头序号偏小、实时与恢复视图不一致。
+ */
 function toolRoundNumbers(segments: MessageSegment[]): Map<string, number> {
   const numbers = new Map<string, number>();
   for (const segment of segments) {
-    if (segment.kind !== "tool-call" || missingToolRoundId(segment)) continue;
-    const roundId = segment.toolRoundId as string;
+    const roundId = segmentToolRoundId(segment);
+    if (roundId === undefined) continue;
     if (!numbers.has(roundId)) numbers.set(roundId, numbers.size + 1);
   }
   return numbers;
@@ -305,15 +331,32 @@ function toolRoundNumbers(segments: MessageSegment[]): Map<string, number> {
 function runningToolRounds(segments: MessageSegment[]): Set<string> {
   const running = new Set<string>();
   for (const segment of segments) {
-    if (
-      segment.kind === "tool-call" &&
-      segment.running === true &&
-      !missingToolRoundId(segment)
-    ) {
-      running.add(segment.toolRoundId as string);
-    }
+    if (segment.kind !== "tool-call" || segment.running !== true) continue;
+    const roundId = segmentToolRoundId(segment);
+    if (roundId !== undefined) running.add(roundId);
   }
   return running;
+}
+
+/**
+ * 轮内参与按轮分组的工具调用数（按轮次 id 计，含失败卡）：
+ * update_plan 与 terminal_read 是独立行/锚点，不算作可成组调用；
+ * 用来区分「单调用轮」与「多调用轮被失败切出的单卡片段」。
+ */
+function roundCallCounts(segments: MessageSegment[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const segment of segments) {
+    if (segment.kind !== "tool-call") continue;
+    if (
+      segment.toolName === PLAN_TOOL_NAME ||
+      segment.toolName === TERMINAL_READ_TOOL
+    )
+      continue;
+    const roundId = segmentToolRoundId(segment);
+    if (roundId === undefined) continue;
+    counts.set(roundId, (counts.get(roundId) ?? 0) + 1);
+  }
+  return counts;
 }
 
 /** 卡是否可进入按轮组（边界判定点：失败/计划/read 锚点/运行态/旧数据） */
@@ -327,21 +370,26 @@ function isRoundGroupable(
     segment.toolName === TERMINAL_READ_TOOL
   )
     return false;
-  if (missingToolRoundId(segment)) return false;
-  return !runningRounds.has(segment.toolRoundId as string);
+  const roundId = segmentToolRoundId(segment);
+  if (roundId === undefined) return false;
+  return !runningRounds.has(roundId);
 }
 
 /**
  * 按工具轮次成组（ADR 0041）：把 foldTerminalReads 输出中相邻的
- * 「同一工具轮次、已完成且成功」的单卡收成一个轮组，组内保持原时序；
- * 单调用轮次不套组头（仍是原单卡）。轮次序号按原始 segments 中带 id
- * 工具卡的首次出现顺序编号（不按渲染组序号现数），因此失败卡/锚点/
- * 计划行占位不会让编号漂移。
+ * 「同一工具轮次、已完成且成功」的单卡收成一个轮组，组内保持原时序。
+ *
+ * 单卡片段的两种语义分开处理：轮次总调用数 = 1 时是单调用轮，直接渲染
+ * 原卡、不套组头；轮次总调用数 > 1 时（失败卡/锚点/计划/子代理等把轮次
+ * 切开后只剩一张成功卡）仍渲染轮组头「第 N 轮工具调用 · 1 个调用」，
+ * 让失败前后两个片段都保留轮次身份。轮次序号按原始 segments 中带轮次 id
+ * 的段（工具卡或子代理段）首次出现顺序编号（不按渲染组序号现数），
+ * 因此失败卡/锚点/计划/spawn 占位不会让编号漂移。
  *
  * 边界：任何非「可成组单卡」的项（旧同类组、其他轮次卡、passthrough、
  * terminal-read 锚点）都先结算当前组；同一轮次只要还有 running 卡，
  * 整轮成员全部逐卡单行显示（实时反馈优先），最后一张结束后下一帧成组。
- * toolName 取首卡仅作数据兜底，轮组组头不显示工具名。
+ * 缺轮次序号（防御：编号来源缺失）时不渲染假轮号，退回原单卡。
  */
 export function groupToolRounds(
   items: ToolSequenceItem[],
@@ -349,31 +397,35 @@ export function groupToolRounds(
 ): ToolSequenceItem[] {
   const roundNumbers = toolRoundNumbers(segments);
   const runningRounds = runningToolRounds(segments);
+  const callCounts = roundCallCounts(segments);
   const output: ToolSequenceItem[] = [];
   let pending: ToolCallSegment[] = [];
   let pendingRoundId: string | null = null;
 
   const flush = () => {
     if (pending.length === 0) return;
-    if (pending.length === 1) {
-      const [segment] = pending;
-      if (segment !== undefined) output.push({ kind: "single", segment });
+    const roundId = pendingRoundId;
+    const number = roundId === null ? undefined : roundNumbers.get(roundId);
+    // 多调用轮被失败卡等切出的单卡片段仍保留轮组头；单调用轮保持原卡
+    const fragmentOfMultiCallRound =
+      pending.length === 1 &&
+      roundId !== null &&
+      number !== undefined &&
+      !runningRounds.has(roundId) &&
+      (callCounts.get(roundId) ?? 0) > 1;
+    if (
+      roundId !== null &&
+      number !== undefined &&
+      (pending.length > 1 || fragmentOfMultiCallRound)
+    ) {
+      output.push({
+        kind: "round-group",
+        toolRound: { id: roundId, number },
+        segments: pending,
+      });
     } else {
-      const [first] = pending;
-      if (first !== undefined) {
-        output.push({
-          kind: "group",
-          toolName: first.toolName,
-          segments: pending,
-          // 失败卡已被排除：轮组恒无失败
-          hasError: false,
-          toolRoundId: pendingRoundId ?? undefined,
-          roundNumber:
-            pendingRoundId === null
-              ? undefined
-              : roundNumbers.get(pendingRoundId),
-        });
-      }
+      // 单调用轮 / 缺号防御：原单卡呈现，不产生假轮号
+      for (const segment of pending) output.push({ kind: "single", segment });
     }
     pending = [];
     pendingRoundId = null;
@@ -383,9 +435,9 @@ export function groupToolRounds(
     const segment = item.kind === "single" ? item.segment : null;
     const roundId =
       segment !== null && isRoundGroupable(segment, runningRounds)
-        ? (segment.toolRoundId as string)
-        : null;
-    if (roundId !== null) {
+        ? segmentToolRoundId(segment)
+        : undefined;
+    if (roundId !== undefined) {
       if (pendingRoundId !== null && pendingRoundId !== roundId) flush();
       pendingRoundId = roundId;
       pending.push(segment as ToolCallSegment);
@@ -405,13 +457,65 @@ function isCompletedThinking(
   return segment.kind === "thinking" && segment.streaming !== true;
 }
 
-/** 已完成思考卡的计时合计（缺 at/endedAt 的段不计入；全部缺失返回 null） */
+/** ISO 8601 → epoch ms；缺失 / 非法返回 null（子代理与终端段的时间字段） */
+function parseIsoMs(value: string | null | undefined): number | null {
+  if (value === null || value === undefined) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * 段可解析的起止时刻（epoch ms，全呈现层唯一耗时口径）：
+ * - 思考/正文段：数字 `at` → `endedAt`；
+ * - 工具卡：数字 `startedAt`（缺省回退 `at`）→ `endedAt`；
+ * - 子代理段：ISO `startedAt` → `endedAt`；
+ * - 终端段：ISO `createdAt` → `exitedAt`。
+ * 缺任一时刻或非法值返回 null（该段不计耗时）；负数不在取值处夹取，
+ * 由消费方统一 `Math.max(0, end - start)`。
+ */
+export function segmentTimeRange(
+  segment: MessageSegment
+): { start: number; end: number } | null {
+  switch (segment.kind) {
+    case "subagent": {
+      const start = parseIsoMs(segment.startedAt);
+      const end = parseIsoMs(segment.endedAt);
+      return start === null || end === null ? null : { start, end };
+    }
+    case "terminal": {
+      const start = parseIsoMs(segment.createdAt);
+      const end = parseIsoMs(segment.exitedAt);
+      return start === null || end === null ? null : { start, end };
+    }
+    case "assistant":
+    case "thinking":
+    case "tool-call": {
+      const start =
+        segment.kind === "tool-call"
+          ? (segment.startedAt ?? segment.at)
+          : segment.at;
+      const end = segment.endedAt;
+      return start === undefined || end === undefined ? null : { start, end };
+    }
+    default:
+      return null;
+  }
+}
+
+/** 段自身耗时（end - start 夹 0；缺字段返回 null） */
+function segmentDurationMs(segment: MessageSegment): number | null {
+  const range = segmentTimeRange(segment);
+  return range === null ? null : Math.max(0, range.end - range.start);
+}
+
+/** 已完成思考卡的计时合计（逐段夹 0；全部缺打点返回 null） */
 function thinkingFoldDurationMs(segments: ThinkingSegment[]): number | null {
   let total = 0;
   let timed = 0;
   for (const segment of segments) {
-    if (segment.at === undefined || segment.endedAt === undefined) continue;
-    total += segment.endedAt - segment.at;
+    const duration = segmentDurationMs(segment);
+    if (duration === null) continue;
+    total += duration;
     timed += 1;
   }
   return timed === 0 ? null : total;
@@ -460,14 +564,6 @@ export function foldTurnThinking(
 /* ------------------------------------------------------------------ */
 /* 只看正文（ADR 0041 二期票 06）：过程段摘要                            */
 
-/** 段自身耗时（endedAt - at）；缺任一时点返回 null（该段不计入摘要用时） */
-function segmentDurationMs(segment: MessageSegment): number | null {
-  if (segment.at === undefined) return null;
-  const endedAt = (segment as { endedAt?: unknown }).endedAt;
-  if (typeof endedAt !== "number") return null;
-  return Math.max(0, endedAt - segment.at);
-}
-
 /** 过程段是否被「只看正文」收起：失败卡、错误、交互、compact 摘要与最终正文除外 */
 function isHideableSegment(
   segment: MessageSegment,
@@ -512,6 +608,9 @@ export function isHideableProcessItem(
     case "group":
       // 旧数据同类组可能含失败卡（ADR 0041 回退）：含失败时整组常驻
       return !item.hasError;
+    case "round-group":
+      // 轮组只收成功卡，失败卡始终单列常驻
+      return true;
     case "single":
       return item.segment.isError !== true;
     case "passthrough":
@@ -526,6 +625,7 @@ function itemSegments(item: ToolSequenceItem): MessageSegment[] {
     case "passthrough":
       return [item.segment];
     case "group":
+    case "round-group":
       return item.segments;
     case "terminal-read":
       return item.calls;

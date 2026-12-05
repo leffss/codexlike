@@ -1,10 +1,11 @@
 {
-  "generatedAt": "2026-12-05T08:49:30.689Z",
+  "generatedAt": "2026-12-05T10:04:13.633Z",
   "source": "agent-core 脚本化任务：MockLanguageModelV4 多工具轮次 + createSqliteTaskStore 真实落库，内置 read_file/glob/grep 于临时工作区执行",
   "tasks": [
     {
       "name": "多步调研 A",
       "id": "density-task-1",
+      "category": "multi-call",
       "turns": 3,
       "toolCalls": 54,
       "toolRounds": 12
@@ -12,6 +13,7 @@
     {
       "name": "多步调研 B",
       "id": "density-task-2",
+      "category": "multi-call",
       "turns": 3,
       "toolCalls": 54,
       "toolRounds": 12
@@ -19,6 +21,7 @@
     {
       "name": "混合工具巡检",
       "id": "density-task-3",
+      "category": "multi-call",
       "turns": 3,
       "toolCalls": 54,
       "toolRounds": 12
@@ -26,6 +29,7 @@
     {
       "name": "失败重试",
       "id": "density-task-4",
+      "category": "failure-split",
       "turns": 3,
       "toolCalls": 57,
       "toolRounds": 12
@@ -33,135 +37,315 @@
     {
       "name": "收尾核对",
       "id": "density-task-5",
+      "category": "multi-call",
       "turns": 3,
       "toolCalls": 54,
       "toolRounds": 12
+    },
+    {
+      "name": "连续单调用轮",
+      "id": "density-task-6",
+      "category": "single-call",
+      "turns": 3,
+      "toolCalls": 12,
+      "toolRounds": 12
+    },
+    {
+      "name": "混合轮大小",
+      "id": "density-task-7",
+      "category": "mixed-size",
+      "turns": 3,
+      "toolCalls": 24,
+      "toolRounds": 12
+    },
+    {
+      "name": "失败卡切组",
+      "id": "density-task-8",
+      "category": "failure-split",
+      "turns": 3,
+      "toolCalls": 15,
+      "toolRounds": 3
     }
   ],
   "turns": [
     {
       "task": "多步调研 A",
-      "turnId": "6dc874ca-d90a-4701-965d-8ce8871cbf4c",
+      "category": "multi-call",
+      "turnId": "e460f409-75c1-49ec-ac74-dbcf5a827e68",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "多步调研 A",
-      "turnId": "48200d9e-7e26-43e6-885b-458e78dde2c6",
+      "category": "multi-call",
+      "turnId": "6f1da0b9-e5b7-44a8-a2de-ad6ceefb7976",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "多步调研 A",
-      "turnId": "f91cac6c-525d-42dc-ab67-94e26d463e89",
+      "category": "multi-call",
+      "turnId": "4cf7be33-5ac4-488e-81f4-87156cb8af7f",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "多步调研 B",
-      "turnId": "554f0caf-32a5-4c4d-9da8-f6d1c09c3658",
+      "category": "multi-call",
+      "turnId": "39ef6e03-b902-4175-a6db-1276c519e9f6",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "多步调研 B",
-      "turnId": "e735c24f-7f88-477e-82bb-fcc2b1b6db66",
+      "category": "multi-call",
+      "turnId": "b5df4b72-ba7c-4fa3-835c-891e678e8b43",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "多步调研 B",
-      "turnId": "a5cb01dd-8e1c-4635-8e12-94dd9fb904ca",
+      "category": "multi-call",
+      "turnId": "2c445b81-1168-4bc3-853b-81947c17c29a",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "混合工具巡检",
-      "turnId": "a66bc3c5-dbba-47da-b7e2-88440bc780b0",
+      "category": "multi-call",
+      "turnId": "5fa43c83-fb92-4caf-91b4-ba26f5fc31c9",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "混合工具巡检",
-      "turnId": "e8aa0071-8e5b-47e0-9e95-f8e333e6c1e2",
+      "category": "multi-call",
+      "turnId": "3e3747b7-6dac-47a5-a51e-a049094b335c",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "混合工具巡检",
-      "turnId": "edf0c61b-f74f-4547-abfe-18cf64ca27d2",
+      "category": "multi-call",
+      "turnId": "9ad3324c-4e1c-4cd8-bb14-cb597b0a5c70",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "失败重试",
-      "turnId": "e4298b3d-2333-49e0-9cce-b3cb36932447",
+      "category": "failure-split",
+      "turnId": "83678603-b7d9-42d4-8a82-6ff9a25c53f5",
       "toolCalls": 19,
+      "singleCallRounds": 0,
       "oldRows": 17,
       "newRows": 7
     },
     {
       "task": "失败重试",
-      "turnId": "8a06cd96-52fe-4db4-8bce-10c89782bda3",
+      "category": "failure-split",
+      "turnId": "e6365939-131d-4755-a77b-0d6254d2a64b",
       "toolCalls": 19,
+      "singleCallRounds": 0,
       "oldRows": 17,
       "newRows": 7
     },
     {
       "task": "失败重试",
-      "turnId": "46c20ff5-2028-4e83-8c07-827da5148917",
+      "category": "failure-split",
+      "turnId": "c8b4d8b9-d7f2-4897-b37e-ac516880d145",
       "toolCalls": 19,
+      "singleCallRounds": 0,
       "oldRows": 17,
       "newRows": 7
     },
     {
       "task": "收尾核对",
-      "turnId": "e4cfeca3-fc3c-4d7a-a438-0a501a16eb1f",
+      "category": "multi-call",
+      "turnId": "1f994eff-a76e-480f-8ab5-cef89f93e8e4",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "收尾核对",
-      "turnId": "e2e2aa0d-1e0b-4817-8cff-724300615068",
+      "category": "multi-call",
+      "turnId": "e4907d2a-69b1-4b3f-a1e4-8e82912f3265",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
     },
     {
       "task": "收尾核对",
-      "turnId": "57a34517-08b9-47bd-855e-73ed3a5da20d",
+      "category": "multi-call",
+      "turnId": "4eeb9e55-9e22-4745-8309-3db33b51f29e",
       "toolCalls": 18,
+      "singleCallRounds": 0,
       "oldRows": 15,
       "newRows": 5
+    },
+    {
+      "task": "连续单调用轮",
+      "category": "single-call",
+      "turnId": "46604967-fc90-47e6-ba9e-e2856b467703",
+      "toolCalls": 4,
+      "singleCallRounds": 4,
+      "oldRows": 2,
+      "newRows": 5
+    },
+    {
+      "task": "连续单调用轮",
+      "category": "single-call",
+      "turnId": "a767f805-17c8-4c15-ab8c-31095c8d2da9",
+      "toolCalls": 4,
+      "singleCallRounds": 4,
+      "oldRows": 2,
+      "newRows": 5
+    },
+    {
+      "task": "连续单调用轮",
+      "category": "single-call",
+      "turnId": "537a074f-cfd8-46e7-a138-fa23219da057",
+      "toolCalls": 4,
+      "singleCallRounds": 4,
+      "oldRows": 2,
+      "newRows": 5
+    },
+    {
+      "task": "混合轮大小",
+      "category": "mixed-size",
+      "turnId": "3c185974-e432-44d6-96ab-071b485a15b8",
+      "toolCalls": 8,
+      "singleCallRounds": 2,
+      "oldRows": 6,
+      "newRows": 5
+    },
+    {
+      "task": "混合轮大小",
+      "category": "mixed-size",
+      "turnId": "76ddf77b-286b-4ec3-a6ae-e6c6f7473bc6",
+      "toolCalls": 8,
+      "singleCallRounds": 2,
+      "oldRows": 6,
+      "newRows": 5
+    },
+    {
+      "task": "混合轮大小",
+      "category": "mixed-size",
+      "turnId": "e357e961-6af4-4265-89be-b6c70afc94db",
+      "toolCalls": 8,
+      "singleCallRounds": 2,
+      "oldRows": 6,
+      "newRows": 5
+    },
+    {
+      "task": "失败卡切组",
+      "category": "failure-split",
+      "turnId": "6f0c1194-8d12-4189-80e2-e87bcdd8cedd",
+      "toolCalls": 5,
+      "singleCallRounds": 0,
+      "oldRows": 2,
+      "newRows": 4
+    },
+    {
+      "task": "失败卡切组",
+      "category": "failure-split",
+      "turnId": "6cc0b68e-78bb-43a4-9e75-6e9b94979663",
+      "toolCalls": 5,
+      "singleCallRounds": 0,
+      "oldRows": 2,
+      "newRows": 4
+    },
+    {
+      "task": "失败卡切组",
+      "category": "failure-split",
+      "turnId": "24dcddd1-89c3-4dd2-8287-a2f06cb20308",
+      "toolCalls": 5,
+      "singleCallRounds": 0,
+      "oldRows": 2,
+      "newRows": 4
     }
   ],
+  "categories": {
+    "multi-call": {
+      "tasks": 4,
+      "turns": 12,
+      "oldRows": 180,
+      "newRows": 60,
+      "singleCallRounds": 0,
+      "reductionPct": 66.7
+    },
+    "failure-split": {
+      "tasks": 2,
+      "turns": 6,
+      "oldRows": 57,
+      "newRows": 33,
+      "singleCallRounds": 0,
+      "reductionPct": 42.1
+    },
+    "single-call": {
+      "tasks": 1,
+      "turns": 3,
+      "oldRows": 6,
+      "newRows": 15,
+      "singleCallRounds": 12,
+      "reductionPct": -150
+    },
+    "mixed-size": {
+      "tasks": 1,
+      "turns": 3,
+      "oldRows": 18,
+      "newRows": 15,
+      "singleCallRounds": 6,
+      "reductionPct": 16.7
+    }
+  },
+  "singleCallSubset": {
+    "definition": "连续同名单调用轮（4 个工具轮 × 1 调用/轮）的呈现轮子集",
+    "turns": 3,
+    "singleCallRounds": 12,
+    "oldRows": 6,
+    "newRows": 15,
+    "deltaRows": 9,
+    "deltaPct": 150
+  },
   "totals": {
-    "tasks": 5,
-    "turns": 15,
-    "toolCalls": 273,
-    "toolRounds": 60,
-    "oldRows": 231,
-    "newRows": 81,
-    "reductionPct": 64.9
+    "tasks": 8,
+    "turns": 24,
+    "toolCalls": 324,
+    "toolRounds": 87,
+    "singleCallRounds": 18,
+    "oldRows": 261,
+    "newRows": 123,
+    "reductionPct": 52.9
   },
   "old": {
-    "mean": 15.4,
+    "mean": 10.88,
     "p50": 15,
     "p90": 17,
     "max": 17
   },
   "new": {
-    "mean": 5.4,
+    "mean": 5.13,
     "p50": 5,
     "p90": 7,
     "max": 7

@@ -21,25 +21,10 @@ import {
   assert,
   closeApp,
   launchApp,
+  multiToolRound,
   prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
-
-/** 同一 finish 帧下发多个 tool_call（同一工具轮次 = 一次模型响应的整批调用） */
-function multiToolRound(ctx, calls) {
-  ctx.send({
-    delta: {
-      tool_calls: calls.map(([id, name, args], index) => ({
-        index,
-        id,
-        type: "function",
-        function: { name, arguments: JSON.stringify(args) },
-      })),
-    },
-    finish_reason: null,
-  });
-  setTimeout(() => ctx.finishWith("tool_calls"), 20);
-}
 
 /** 设置页外观分类：切换只看正文开关并返回工作台 */
 async function setFinalTextOnly(window, enabled) {

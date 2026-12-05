@@ -377,6 +377,12 @@ export type TaskEvent =
       task: string;
       taskId?: string;
       toolCallId?: string;
+      /**
+       * 委派所属工具轮次 id（ADR 0041）：spawn_subagent 是唯一不进普通
+       * 工具卡的过程段，轮次 id 随本事件透传到子代理段，只含委派的工具
+       * 轮次才能在呈现层占号；缺失（旧事件）不推断。
+       */
+      toolRoundId?: string;
     }
   /** 子代理开始运行（排队结束或直接有空位） */
   | {
@@ -385,6 +391,8 @@ export type TaskEvent =
       subagentId: string;
       task: string;
       toolCallId: string;
+      /** 委派所属工具轮次 id（ADR 0041；口径同 subagent-queued） */
+      toolRoundId?: string;
     }
   /**
    * 子代理内部工具调用进度（嵌套卡片显示「当前活动工具」）：

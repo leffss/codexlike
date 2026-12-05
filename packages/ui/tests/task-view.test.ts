@@ -931,6 +931,55 @@ describe("子代理段（主序列成员 + 卡内嵌套进度）", () => {
     expect(seq).toBe(2);
   });
 
+  it("spawn 的轮次 id 随实时事件与恢复记录进入子代理段，旧记录缺省", () => {
+    let items = applyTaskEvent([], {
+      type: "user-message",
+      message: stored({ id: "u1" }),
+    });
+    items = applyTaskEvent(items, {
+      type: "subagent-queued",
+      subagentId: "sa-round",
+      task: "调研",
+      toolRoundId: "round-spawn",
+    });
+    expect(seg(items, 1)).toMatchObject({
+      kind: "subagent",
+      id: "sa-round",
+      toolRoundId: "round-spawn",
+    });
+
+    const restored = initialTranscript([
+      {
+        kind: "tool-call",
+        call: toolRecord({
+          id: "spawn-round",
+          toolName: "spawn_subagent",
+          arguments: '{"task":"调研"}',
+          toolRoundId: "round-spawn",
+        }),
+      },
+    ]);
+    expect(seg(restored, 0)).toMatchObject({
+      kind: "subagent",
+      toolRoundId: "round-spawn",
+    });
+
+    const legacy = initialTranscript([
+      {
+        kind: "tool-call",
+        call: toolRecord({
+          id: "spawn-legacy",
+          toolName: "spawn_subagent",
+          arguments: '{"task":"旧任务"}',
+        }),
+      },
+    ]);
+    const legacyCard = legacy[0];
+    if (legacyCard?.kind !== "subagent")
+      throw new Error("旧记录应恢复为子代理段");
+    expect(legacyCard.toolRoundId).toBeUndefined();
+  });
+
   it("spawn_subagent 不出普通工具卡；tool-result 按 toolCallId 回填卡报告", () => {
     let items = applyTaskEvent([], {
       type: "tool-call",
@@ -1534,16 +1583,22 @@ describe("按轮成组：恢复视图与实时视图一致（票 02，ADR 0041�
         foldTerminalReads(groupConsecutiveTools(turn.segments)),
         turn.segments
       ).map((item) =>
-        item.kind === "group"
+        item.kind === "round-group"
           ? {
-              kind: "group",
-              roundNumber: item.roundNumber,
-              toolRoundId: item.toolRoundId,
+              kind: "round-group",
+              toolRoundId: item.toolRound.id,
+              roundNumber: item.toolRound.number,
               ids: item.segments.map((segment) => segment.id),
             }
-          : item.kind === "single"
-            ? { kind: "single", id: item.segment.id }
-            : { kind: item.kind }
+          : item.kind === "group"
+            ? {
+                kind: "group",
+                toolName: item.toolName,
+                ids: item.segments.map((segment) => segment.id),
+              }
+            : item.kind === "single"
+              ? { kind: "single", id: item.segment.id }
+              : { kind: item.kind }
       )
     );
   }
@@ -1616,9 +1671,9 @@ describe("按轮成组：恢复视图与实时视图一致（票 02，ADR 0041�
 
     expect(fingerprint(live)).toEqual([
       {
-        kind: "group",
-        roundNumber: 1,
+        kind: "round-group",
         toolRoundId: "round-1",
+        roundNumber: 1,
         ids: ["c1", "c2"],
       },
     ]);
