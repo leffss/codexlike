@@ -149,6 +149,11 @@ const openStores: ReturnType<typeof createSqliteTaskStore>[] = [];
 function makeManager(dbPath: string) {
   const persistence = createSqliteTaskStore(dbPath);
   openStores.push(persistence);
+  // 同一 manager 内同一 profile 复用 mock 实例：脚本模型靠实例内 call 计数
+  // 切换「第 1 轮工具 → 后续轮文本」；agent-task 每个工具轮次都会调用
+  // languageModelFor，每次新建实例会让计数归零、反复走工具轮直至 200 轮上限，
+  // 在 Windows 上恰好撞 5 秒逐例超时（测试语义也偏离脚本意图）。
+  const models = new Map<string, MockLanguageModelV4>();
   return createTaskManager({
     persistence,
     tools: createBuiltinTools(),
@@ -157,7 +162,12 @@ function makeManager(dbPath: string) {
       if (factory === undefined) {
         throw new Error(`测试未注册模型工厂：profile=${used.id}`);
       }
-      return factory();
+      let model = models.get(used.id);
+      if (model === undefined) {
+        model = factory();
+        models.set(used.id, model);
+      }
+      return model;
     },
   });
 }

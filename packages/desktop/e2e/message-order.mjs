@@ -5,6 +5,9 @@
 // 并验证思考折叠块与工具卡在新结构下的折叠交互不变、重启恢复形状。
 // ADR 0015 起过程段平铺常驻（已工作折叠区移除），时序断言直接进行；
 // 被隔断的中间正文以过程卡（默认收起）呈现，也是断言对象。
+// ADR 0041 二期票 05 起同轮两张已完成思考卡收成一个 thinking-fold 锚点
+// （位置 = 首张思考卡，展开后按原时序见原卡）；重启恢复每轮只有一条
+// 终态思考，仍按单卡呈现，序列断言保持 thinking-block。
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -416,10 +419,9 @@ async function main() {
         JSON.stringify([
           "message-turn",
           "message-user",
-          "thinking-block",
+          "thinking-fold",
           "process-text-block",
           "tool-call-card",
-          "thinking-block",
           "message-assistant",
         ]),
       `消息段顺序与事件发生顺序不一致：${JSON.stringify(order)}`
@@ -429,9 +431,26 @@ async function main() {
       "仅最终正文显示操作栏"
     );
 
-    // 各段内容归属正确：两段思考独立成段；被隔断的中间正文以过程卡
-    // 呈现（默认收起），最终正文单独成段
-    const thinkingBlocks = window.getByTestId("thinking-block");
+    // 各段内容归属正确：同轮两段思考收成一个锚点（二期票 05），
+    // 锚点位置 = 首张思考卡；展开后按原时序呈现两张原卡。被工具隔断的
+    // 中间正文以过程卡呈现（默认收起），最终正文单独成段。
+    const thinkingFold = window.getByTestId("thinking-fold");
+    assert(
+      (await thinkingFold.getAttribute("data-count")) === "2",
+      "同轮两段思考应聚合为一个锚点"
+    );
+    const foldToggle = thinkingFold.getByTestId("thinking-fold-toggle");
+    assert(
+      (await foldToggle.textContent()).includes("思考 × 2") &&
+        (await foldToggle.textContent()).includes("共 "),
+      "思考锚点摘要应包含张数与总用时"
+    );
+    assert(
+      (await foldToggle.getAttribute("aria-expanded")) === "false",
+      "思考锚点默认收起"
+    );
+    await foldToggle.click();
+    const thinkingBlocks = thinkingFold.getByTestId("thinking-block");
     for (const block of await thinkingBlocks.all()) {
       if (!(await block.evaluate((node) => node.open)))
         await block.getByTestId("thinking-toggle").click();
@@ -453,7 +472,7 @@ async function main() {
       thinkingTexts.length === 2 &&
         thinkingTexts[0].includes("先思考怎么读") &&
         thinkingTexts[1].includes("再核对一遍"),
-      `两段思考应交错独立存在：${JSON.stringify(thinkingTexts)}`
+      `锚点展开后应按原时序呈现两段思考：${JSON.stringify(thinkingTexts)}`
     );
     // 完整内容按需挂载；核对后回到默认收起态，保留后续开合交互断言。
     for (const block of await thinkingBlocks.all()) {
@@ -486,8 +505,8 @@ async function main() {
     console.log("[e2e] 交错回复按事件发生顺序渲染（思考/正文/工具/思考/正文）");
 
     // ---- 场景 2：折叠交互在新结构下不变 ----
-    const blocks = window.getByTestId("thinking-block");
-    assert((await blocks.count()) === 2, "应有两个独立思考折叠块");
+    const blocks = thinkingFold.getByTestId("thinking-block");
+    assert((await blocks.count()) === 2, "锚点内应有两张独立思考折叠块");
     const second = blocks.nth(1);
     const secondContent = second.getByTestId("thinking-content");
     assert(

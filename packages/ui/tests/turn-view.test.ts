@@ -13,6 +13,7 @@ import type {
 } from "../src/lib/task-view";
 import {
   foldTerminalReads,
+  foldTurnThinking,
   formatWorkDuration,
   groupConsecutiveTools,
   groupToolRounds,
@@ -536,6 +537,8 @@ function flatIds(items: ToolSequenceItem[]): string[] {
     if (item.kind === "group")
       return item.segments.map((segment) => segment.id);
     if (item.kind === "terminal-read") return item.calls.map((call) => call.id);
+    if (item.kind === "thinking-fold")
+      return item.segments.map((segment) => segment.id);
     return [item.segment.id];
   });
 }
@@ -974,5 +977,158 @@ describe("groupToolRounds：旧数据回退路径的边界（票 03）", () => {
       "single",
     ]);
     expect(flatIds(items)).toEqual(["c1", "c2", "c3", "c4"]);
+  });
+});
+
+describe("foldTurnThinking：思考卡按轮聚合（ADR 0041 二期票 05）", () => {
+  /** 与 MessageStream 相同的呈现管线：同类相邻 → read 锚点 → 按轮成组 → 思考聚合 */
+  function thinkingPipeline(segments: MessageSegment[]): ToolSequenceItem[] {
+    return foldTurnThinking(pipeline(segments));
+  }
+
+  it("同轮 ≥2 张已完成思考卡收成一个锚点：位置在首张处、内容保持原序", () => {
+    const segments = [
+      thinkSeg("t1", "u1", 1_000, { endedAt: 2_000 }),
+      textSeg("x1", "u1", 2_100),
+      thinkSeg("t2", "u1", 3_000, { endedAt: 4_200 }),
+      textSeg("x2", "u1", 4_300),
+    ];
+    const items = thinkingPipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "thinking-fold",
+      "passthrough",
+      "passthrough",
+    ]);
+    const fold = items[0];
+    if (fold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(fold.turnId).toBe("u1");
+    expect(fold.segments.map((segment) => segment.id)).toEqual(["t1", "t2"]);
+    // 总用时 = 组内各自 endedAt - at 之和（1s + 1.2s）
+    expect(fold.durationMs).toBe(2_200);
+    // 后续非思考段保持原序（锚点吸收的是思考卡，不是整轮重排）
+    expect(
+      items
+        .slice(1)
+        .map((item) =>
+          item.kind === "passthrough" ? item.segment.id : item.kind
+        )
+    ).toEqual(["x1", "x2"]);
+  });
+
+  it("流式中的思考卡保持原卡单独显示；结束后同轮达到两张才出现锚点", () => {
+    const before = thinkingPipeline([
+      thinkSeg("t1", "u1", 0, { endedAt: 500 }),
+      thinkSeg("t2", "u1", 1_000, { streaming: true }),
+    ]);
+    expect(before.map((item) => item.kind)).toEqual([
+      "passthrough",
+      "passthrough",
+    ]);
+    expect(flatIds(before)).toEqual(["t1", "t2"]);
+
+    const after = thinkingPipeline([
+      thinkSeg("t1", "u1", 0, { endedAt: 500 }),
+      thinkSeg("t2", "u1", 1_000, { endedAt: 1_800 }),
+    ]);
+    expect(after.map((item) => item.kind)).toEqual(["thinking-fold"]);
+    const fold = after[0];
+    if (fold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(fold.segments.map((segment) => segment.id)).toEqual(["t1", "t2"]);
+    expect(fold.durationMs).toBe(1_300);
+  });
+
+  it("单张已完成思考卡不套锚点，维持现有单卡", () => {
+    const items = thinkingPipeline([
+      thinkSeg("t1", "u1", 0, { endedAt: 500 }),
+      textSeg("x1", "u1", 600),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "passthrough",
+      "passthrough",
+    ]);
+    expect(flatIds(items)).toEqual(["t1", "x1"]);
+  });
+
+  it("已有锚点时，流式思考卡仍单独透传（不并入锚点）", () => {
+    const items = thinkingPipeline([
+      thinkSeg("t1", "u1", 0, { endedAt: 500 }),
+      thinkSeg("t2", "u1", 1_000, { endedAt: 1_500 }),
+      thinkSeg("t3", "u1", 2_000, { streaming: true }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "thinking-fold",
+      "passthrough",
+    ]);
+    const fold = items[0];
+    if (fold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(fold.segments.map((segment) => segment.id)).toEqual(["t1", "t2"]);
+    expect(items[1]).toMatchObject({
+      kind: "passthrough",
+      segment: { id: "t3", streaming: true },
+    });
+  });
+
+  it("缺打点的段不计入总用时；全部缺打点则用时为 null", () => {
+    const partial = thinkingPipeline([
+      thinkSeg("t1", "u1", 0, { endedAt: 900 }),
+      thinkSeg("t2", "u1", 1_000),
+    ]);
+    const fold = partial[0];
+    if (fold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(fold.durationMs).toBe(900);
+
+    const untimed = thinkingPipeline([
+      thinkSeg("t3", "u1", 0, { at: undefined }),
+      thinkSeg("t4", "u1", 100, { at: undefined }),
+    ]);
+    const untimedFold = untimed[0];
+    if (untimedFold?.kind !== "thinking-fold") throw new Error("应为思考锚点");
+    expect(untimedFold.durationMs).toBeNull();
+  });
+
+  it("锚点是工具组边界：旧数据同类相邻组不跨思考段合并", () => {
+    const segments = [
+      thinkSeg("t1", "u1", 0, { endedAt: 100 }),
+      toolSeg("c1", "u1", 100),
+      toolSeg("c2", "u1", 200),
+      thinkSeg("t2", "u1", 300, { endedAt: 400 }),
+      toolSeg("c3", "u1", 400),
+      toolSeg("c4", "u1", 500),
+    ];
+    const items = thinkingPipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "thinking-fold",
+      "group",
+      "group",
+    ]);
+    const [, first, second] = items;
+    if (first?.kind !== "group" || second?.kind !== "group")
+      throw new Error("应为两个旧同类组");
+    expect(first.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+    expect(second.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
+  });
+
+  it("不同工具轮次 id 不因思考卡聚合而合并：锚点前后各自成组", () => {
+    const segments = [
+      thinkSeg("t1", "u1", 0, { endedAt: 100 }),
+      toolSeg("c1", "u1", 100, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 200, { toolRoundId: "r1" }),
+      thinkSeg("t2", "u1", 300, { endedAt: 400 }),
+      toolSeg("c3", "u1", 400, { toolRoundId: "r2" }),
+      toolSeg("c4", "u1", 500, { toolRoundId: "r2" }),
+    ];
+    const items = thinkingPipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "thinking-fold",
+      "group",
+      "group",
+    ]);
+    const [, first, second] = items;
+    if (first?.kind !== "group" || second?.kind !== "group")
+      throw new Error("应为两个轮组");
+    expect(first.toolRoundId).toBe("r1");
+    expect(first.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+    expect(second.toolRoundId).toBe("r2");
+    expect(second.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
   });
 });
