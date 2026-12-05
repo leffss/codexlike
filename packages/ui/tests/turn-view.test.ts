@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { InteractionRecord } from "@codexlike/agent-core";
 
 import type {
   AssistantSegment,
   ErrorSegment,
+  InteractionSegment,
   MessageSegment,
   SubagentSegment,
   ThinkingSegment,
@@ -125,6 +127,41 @@ function errorSeg(id: string, turnId: string, at: number): ErrorSegment {
     turnId,
     responseId: null,
     content: "模型请求失败",
+    at,
+  };
+}
+
+const approvalRecord: InteractionRecord = {
+  request: {
+    id: "approval-1",
+    taskId: "s1",
+    turnId: "u1",
+    toolCallId: "ask-1",
+    kind: "approval",
+    source: { kind: "main" },
+    createdAt: "2026-12-05T08:00:00Z",
+    toolName: "run_terminal_command",
+    command: "pnpm test",
+    commandWord: "pnpm",
+  },
+  status: "pending",
+  response: null,
+  resolvedAt: null,
+  cancelReason: null,
+};
+
+function interactionSeg(
+  id: string,
+  turnId: string,
+  at: number
+): InteractionSegment {
+  return {
+    kind: "interaction",
+    id,
+    seq: ++nextSeq,
+    turnId,
+    responseId: null,
+    interaction: approvalRecord,
     at,
   };
 }
@@ -481,5 +518,461 @@ describe("groupToolRounds：工具轮次成组（ADR 0041 票 02）", () => {
       "c4",
       "c5",
     ]);
+  });
+});
+
+/** 与 MessageStream 相同的呈现管线：同类相邻 → read 锚点 → 按轮成组 */
+function pipeline(segments: MessageSegment[]): ToolSequenceItem[] {
+  return groupToolRounds(
+    foldTerminalReads(groupConsecutiveTools(segments)),
+    segments
+  );
+}
+
+/** 呈现项按序展开的段 id（断言时序不因成组/析出而重排） */
+function flatIds(items: ToolSequenceItem[]): string[] {
+  return items.flatMap((item) => {
+    if (item.kind === "single") return [item.segment.id];
+    if (item.kind === "group")
+      return item.segments.map((segment) => segment.id);
+    if (item.kind === "terminal-read") return item.calls.map((call) => call.id);
+    return [item.segment.id];
+  });
+}
+
+describe("groupToolRounds：失败卡析出（ADR 0041 票 03）", () => {
+  it("失败卡单行常驻：同轮成功卡在失败前后各自成组，组头序号重复且时序不变", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r1", isError: true }),
+      toolSeg("c4", "u1", 3, { toolRoundId: "r1" }),
+      toolSeg("c5", "u1", 4, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "group",
+    ]);
+    const before = items[0];
+    const after = items[2];
+    if (before?.kind !== "group" || after?.kind !== "group")
+      throw new Error("失败前后应各成一组");
+    // 两段都指向同一工具轮次：序号相同
+    expect(before.roundNumber).toBe(1);
+    expect(after.roundNumber).toBe(1);
+    expect(before.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+    expect(after.segments.map((segment) => segment.id)).toEqual(["c4", "c5"]);
+    // 失败卡原时序位置、单行、带失败标记，不被任何组吞掉
+    expect(items[1]).toMatchObject({
+      kind: "single",
+      segment: { id: "c3", isError: true },
+    });
+    expect(flatIds(items)).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+  });
+
+  it("失败卡前后各只剩一张成功卡时全部单卡（单调用不套头优先于失败切组）", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1", isError: true }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+      "single",
+    ]);
+    expect(flatIds(items)).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("只有失败卡的轮次仍占轮次序号，后续轮组序号随之递增", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1", isError: true }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r2" }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r2" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["single", "group"]);
+    expect(items[0]).toMatchObject({
+      kind: "single",
+      segment: { id: "c1", isError: true },
+    });
+    const group = items[1];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.roundNumber).toBe(2);
+  });
+});
+
+/** read 调用段工厂：arguments 带 sessionId（畸形场景另行覆盖） */
+function readSeg(
+  id: string,
+  turnId: string,
+  at: number,
+  sessionId: string,
+  extra: Partial<ToolCallSegment> = {}
+): ToolCallSegment {
+  return toolSeg(id, turnId, at, {
+    toolName: "terminal_read",
+    arguments: JSON.stringify({ sessionId }),
+    output: "构建增量",
+    ...extra,
+  });
+}
+
+describe("groupToolRounds：terminal_read 锚点边界（ADR 0033 票 03）", () => {
+  it("read 锚点打断同轮工具组：锚点前后成功卡各自成组，锚点自身无轮组头", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      readSeg("r1", "u1", 2, "s-a", { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 3, { toolRoundId: "r1" }),
+      toolSeg("c4", "u1", 4, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "terminal-read",
+      "group",
+    ]);
+    const before = items[0];
+    const anchor = items[1];
+    const after = items[2];
+    if (before?.kind !== "group" || after?.kind !== "group")
+      throw new Error("锚点前后应各成一组");
+    if (anchor?.kind !== "terminal-read") throw new Error("应为 read 锚点");
+    // 锚点位于首个 read 的时序位置，前后两组同轮同号
+    expect(before.roundNumber).toBe(1);
+    expect(after.roundNumber).toBe(1);
+    expect(before.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+    expect(after.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
+    expect(anchor.calls.map((call) => call.id)).toEqual(["r1"]);
+    expect(flatIds(items)).toEqual(["c1", "c2", "r1", "c3", "c4"]);
+  });
+
+  it("参数畸形的 read 退回原卡单行：不被相邻同轮卡吸收，时序位置不变", () => {
+    const malformed = toolSeg("bad", "u1", 2, {
+      toolName: "terminal_read",
+      arguments: "{不是 JSON",
+      toolRoundId: "r1",
+    });
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      malformed,
+      toolSeg("c3", "u1", 3, { toolRoundId: "r1" }),
+      toolSeg("c4", "u1", 4, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "group",
+    ]);
+    expect(items[1]).toMatchObject({
+      kind: "single",
+      segment: { id: "bad", toolName: "terminal_read" },
+    });
+    expect(flatIds(items)).toEqual(["c1", "c2", "bad", "c3", "c4"]);
+  });
+
+  it("跨思考段的多次 read 仍先折成锚点，锚点作为唯一边界不被同轮卡跨过合并", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      readSeg("r1", "u1", 2, "s-a", { toolRoundId: "r1" }),
+      thinkSeg("t1", "u1", 3),
+      readSeg("r2", "u1", 4, "s-a", { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 5, { toolRoundId: "r1" }),
+      toolSeg("c4", "u1", 6, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "terminal-read",
+      "passthrough",
+      "group",
+    ]);
+    const anchor = items[1];
+    if (anchor?.kind !== "terminal-read") throw new Error("应为 read 锚点");
+    expect(anchor.calls.map((call) => call.id)).toEqual(["r1", "r2"]);
+    const after = items[3];
+    if (after?.kind !== "group") throw new Error("锚点后应成组");
+    expect(after.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
+    expect(after.roundNumber).toBe(1);
+  });
+
+  it("只有 read 锚点的轮次仍占轮次序号，后续轮组序号递增", () => {
+    const segments = [
+      readSeg("r1", "u1", 0, "s-a", { toolRoundId: "r1" }),
+      toolSeg("c1", "u1", 1, { toolRoundId: "r2" }),
+      toolSeg("c2", "u1", 2, { toolRoundId: "r2" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["terminal-read", "group"]);
+    const group = items[1];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.roundNumber).toBe(2);
+  });
+});
+
+describe("groupToolRounds：update_plan 边界（ADR 0016 票 03）", () => {
+  function planSeg(
+    id: string,
+    at: number,
+    extra: Partial<ToolCallSegment> = {}
+  ): ToolCallSegment {
+    return toolSeg(id, "u1", at, {
+      toolName: "update_plan",
+      arguments: JSON.stringify([{ content: "一步", status: "in_progress" }]),
+      ...extra,
+    });
+  }
+
+  it("计划更新独立一行并打断同轮组：计划前后的成功卡不合并", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      planSeg("p1", 2, { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 3, { toolRoundId: "r1" }),
+      toolSeg("c4", "u1", 4, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "group",
+    ]);
+    expect(items[1]).toMatchObject({
+      kind: "single",
+      segment: { id: "p1", toolName: "update_plan" },
+    });
+    const before = items[0];
+    const after = items[2];
+    if (before?.kind !== "group" || after?.kind !== "group")
+      throw new Error("计划前后应各成一组");
+    expect(before.roundNumber).toBe(1);
+    expect(after.roundNumber).toBe(1);
+    expect(flatIds(items)).toEqual(["c1", "c2", "p1", "c3", "c4"]);
+  });
+
+  it("同轮连续两次计划更新各自单行，不互相成组也不吸收同轮工具卡", () => {
+    const segments = [
+      planSeg("p1", 0, { toolRoundId: "r1" }),
+      planSeg("p2", 1, { toolRoundId: "r1" }),
+      toolSeg("c1", "u1", 2, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 3, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+      "group",
+    ]);
+    expect(flatIds(items)).toEqual(["p1", "p2", "c1", "c2"]);
+    const group = items[2];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
+  });
+
+  it("计划更新夹在单调用轮中间时保持原序（不因占号影响后续组序号）", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      planSeg("p1", 1, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 2, { toolRoundId: "r2" }),
+      toolSeg("c3", "u1", 3, { toolRoundId: "r2" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+      "group",
+    ]);
+    const group = items[2];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.roundNumber).toBe(2);
+  });
+
+  it("只有计划更新的轮次仍占轮次序号，后续轮组序号递增", () => {
+    const segments = [
+      planSeg("p1", 0, { toolRoundId: "r1" }),
+      toolSeg("c1", "u1", 1, { toolRoundId: "r2" }),
+      toolSeg("c2", "u1", 2, { toolRoundId: "r2" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["single", "group"]);
+    const group = items[1];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.roundNumber).toBe(2);
+  });
+});
+
+describe("groupToolRounds：透传段打断工具组（票 03）", () => {
+  const boundaries: Array<[string, () => MessageSegment]> = [
+    ["子代理标记段", () => subSeg("sub1", "u1", 2, "done")],
+    ["交互问答段", () => interactionSeg("ask1", "u1", 2)],
+    ["思考段", () => thinkSeg("t1", "u1", 2)],
+    ["正文段", () => textSeg("a1", "u1", 2)],
+    ["错误段", () => errorSeg("e1", "u1", 2)],
+  ];
+
+  it.each(boundaries)(
+    "%s 插入同轮两段成功卡之间，前后各自成组",
+    (_label, make) => {
+      const segments: MessageSegment[] = [
+        toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+        toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+        make(),
+        toolSeg("c3", "u1", 3, { toolRoundId: "r1" }),
+        toolSeg("c4", "u1", 4, { toolRoundId: "r1" }),
+      ];
+      const items = pipeline(segments);
+      expect(items.map((item) => item.kind)).toEqual([
+        "group",
+        "passthrough",
+        "group",
+      ]);
+      const before = items[0];
+      const after = items[2];
+      if (before?.kind !== "group" || after?.kind !== "group")
+        throw new Error("透传段前后应各成一组");
+      expect(before.roundNumber).toBe(1);
+      expect(after.roundNumber).toBe(1);
+      expect(before.segments.map((segment) => segment.id)).toEqual([
+        "c1",
+        "c2",
+      ]);
+      expect(after.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
+    }
+  );
+
+  it("透传段把同轮切成两段单卡时保持三段单卡（不因同轮回头合并）", () => {
+    const segments: MessageSegment[] = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      thinkSeg("t1", "u1", 1),
+      toolSeg("c2", "u1", 2, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "passthrough",
+      "single",
+    ]);
+    expect(flatIds(items)).toEqual(["c1", "t1", "c2"]);
+  });
+});
+
+describe("groupToolRounds：普通工具参与按轮分组（票 03）", () => {
+  it("spawn_terminal / terminal_write / run_terminal_command 等普通工具照常成组", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, {
+        toolName: "spawn_terminal",
+        toolRoundId: "r1",
+      }),
+      toolSeg("c2", "u1", 1, {
+        toolName: "terminal_write",
+        toolRoundId: "r1",
+      }),
+      toolSeg("c3", "u1", 2, {
+        toolName: "run_terminal_command",
+        toolRoundId: "r1",
+      }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["group"]);
+    const group = items[0];
+    if (group?.kind !== "group") throw new Error("应为轮组");
+    expect(group.segments.map((segment) => segment.id)).toEqual([
+      "c1",
+      "c2",
+      "c3",
+    ]);
+    expect(group.roundNumber).toBe(1);
+    expect(group.toolRoundId).toBe("r1");
+  });
+});
+
+describe("groupToolRounds：旧数据回退路径的边界（票 03）", () => {
+  it("旧数据同类相邻的失败卡仍留在旧组内（hasError），不被新失败析出规则改写", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0),
+      toolSeg("c2", "u1", 1, { isError: true }),
+      toolSeg("c3", "u1", 2),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual(["group"]);
+    const group = items[0];
+    if (group?.kind !== "group") throw new Error("应为旧同类组");
+    expect(group.hasError).toBe(true);
+    expect(group.toolRoundId).toBeUndefined();
+    expect(group.roundNumber).toBeUndefined();
+    expect(group.segments.map((segment) => segment.id)).toEqual([
+      "c1",
+      "c2",
+      "c3",
+    ]);
+  });
+
+  it("旧数据 read 锚点与计划单行同样打断同类组，普通卡仍按同名相邻合并", () => {
+    const segments: MessageSegment[] = [
+      toolSeg("c1", "u1", 0),
+      readSeg("r1", "u1", 1, "s-a"),
+      toolSeg("p1", "u1", 2, {
+        toolName: "update_plan",
+        arguments: JSON.stringify([{ content: "一步", status: "pending" }]),
+      }),
+      toolSeg("c2", "u1", 3),
+      toolSeg("c3", "u1", 4),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "terminal-read",
+      "single",
+      "group",
+    ]);
+    expect(flatIds(items)).toEqual(["c1", "r1", "p1", "c2", "c3"]);
+  });
+
+  it("同轮运行中卡与失败卡：运行期间全轮逐卡单行，失败卡原位；完成后失败析出、其余成组", () => {
+    const runningSegments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1", isError: true }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r1", running: true }),
+    ];
+    expect(pipeline(runningSegments).map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+      "single",
+    ]);
+
+    const completed = runningSegments.map((segment) =>
+      segment.kind === "tool-call" ? { ...segment, running: false } : segment
+    );
+    const items = pipeline(completed);
+    expect(items.map((item) => item.kind)).toEqual([
+      "single",
+      "single",
+      "single",
+    ]);
+    // c1 前后被失败卡隔断且各不足 2 张：仍不套组头
+    expect(flatIds(items)).toEqual(["c1", "c2", "c3"]);
+  });
+
+  it("同轮有失败卡时其余成功卡达到两张即成组，失败卡始终单列", () => {
+    const segments = [
+      toolSeg("c1", "u1", 0, { toolRoundId: "r1" }),
+      toolSeg("c2", "u1", 1, { toolRoundId: "r1" }),
+      toolSeg("c3", "u1", 2, { toolRoundId: "r1", isError: true }),
+      toolSeg("c4", "u1", 3, { toolRoundId: "r1" }),
+    ];
+    const items = pipeline(segments);
+    expect(items.map((item) => item.kind)).toEqual([
+      "group",
+      "single",
+      "single",
+    ]);
+    expect(flatIds(items)).toEqual(["c1", "c2", "c3", "c4"]);
   });
 });
