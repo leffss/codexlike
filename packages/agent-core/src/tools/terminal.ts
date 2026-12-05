@@ -252,10 +252,16 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
       const cwdArg = optionalString(args, "cwd");
       const requestedTimeout = optionalNumber(args, "timeoutMs");
       // 超时逐次解析：默认值与上限都可能在两次执行之间被设置页改写
+      const maxTimeoutMs = resolveMaxTimeoutMs();
       const timeoutMs = Math.min(
         requestedTimeout ?? resolveDefaultTimeoutMs(),
-        resolveMaxTimeoutMs()
+        maxTimeoutMs
       );
+      // 显式请求超过上限被夹紧：结果提示改用终端会话 + idle（默认超时路径不提示）
+      const clampNote =
+        requestedTimeout !== undefined && requestedTimeout > maxTimeoutMs
+          ? `\n[提示：请求的超时 ${requestedTimeout / 1000} 秒超过上限，已按 ${maxTimeoutMs / 1000} 秒执行；超过上限的有限长命令请改用终端会话 + terminal_read waitFor:"idle"]\n`
+          : "";
 
       // 中断先于 spawn 到达：已 abort 的 signal 不会触发 listener，显式短路
       if (context.signal?.aborted === true) {
@@ -312,40 +318,26 @@ export function createTerminalTool(options: TerminalToolOptions = {}) {
           if (truncated) {
             output += `\n[输出已截断：原始输出超过 ${maxOutputLength} 字符，仅显示前面部分]\n`;
           }
+          // 结局标记与夹紧提示统一追加：output 与 captured 快照同口径，
+          // 成功/失败/超时/中断都不遗漏
+          let tail = "";
+          let isError = false;
           if ("aborted" in outcome) {
             // 用户打断（停止按钮）：子进程树已被终止，标记区别于超时
-            output += `\n[已被用户中断，进程已终止]\n`;
-            capturedOutput += output.slice(output.lastIndexOf("\n["));
-            resolve({
-              output,
-              isError: true,
-              captured: { output: capturedOutput, completeness: "complete" },
-            });
-            return;
+            tail = `\n[已被用户中断，进程已终止]\n`;
+            isError = true;
+          } else if ("timedOut" in outcome) {
+            tail = `\n[命令超时（${timeoutMs / 1000} 秒），已强制终止]\n`;
+            isError = true;
+          } else if (outcome.code !== 0) {
+            tail = `\n[退出码 ${outcome.code}]\n`;
+            isError = true;
           }
-          if ("timedOut" in outcome) {
-            output += `\n[命令超时（${timeoutMs / 1000} 秒），已强制终止]\n`;
-            capturedOutput += output.slice(output.lastIndexOf("\n["));
-            resolve({
-              output,
-              isError: true,
-              captured: { output: capturedOutput, completeness: "complete" },
-            });
-            return;
-          }
-          if (outcome.code !== 0) {
-            output += `\n[退出码 ${outcome.code}]\n`;
-            capturedOutput += output.slice(output.lastIndexOf("\n["));
-            resolve({
-              output,
-              isError: true,
-              captured: { output: capturedOutput, completeness: "complete" },
-            });
-            return;
-          }
+          output += tail + clampNote;
+          capturedOutput += tail + clampNote;
           resolve({
             output,
-            isError: false,
+            isError,
             captured: { output: capturedOutput, completeness: "complete" },
           });
         };

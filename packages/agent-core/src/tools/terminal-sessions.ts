@@ -47,11 +47,6 @@ const TERMINAL_READ_MAX_CHARS = 30_000;
 /** terminal_list includeExited=true 时追加的已退出会话条数上限（回看用） */
 const TERMINAL_LIST_EXITED_LIMIT = 10;
 
-/** terminal_read wait=true 缺省等待毫秒数（描述字段由票 03 改写，暂留旧值） */
-const DEFAULT_READ_WAIT_MS = 10_000;
-/** terminal_read 等待毫秒数上限（描述字段由票 03 改写，暂留旧值） */
-const MAX_READ_WAIT_MS = 60_000;
-
 /**
  * terminal_read 等待模式（ADR 0042「终端等待模式」）：none 立即返回当前
  * 增量（缺省）；output 有新输出即返回；idle 看到输出后等它安静下来——
@@ -98,7 +93,7 @@ export const TERMINAL_USAGE_POLICY = [
   "## 终端会话策略",
   "- 终端会话是任务内可复用的工作台：开始一段终端工作先用 terminal_list 查看已有会话，优先 terminal_write 到本任务中由你启动、确认空闲的会话，不要为每条命令新建；仅当需要并发、隔离或现有会话都在忙时才 spawn_terminal；一次性短命令（ls、cat 等拿输出即走）仍直接 run_terminal_command，不背上会话生命周期；",
   "- 一段终端工作（可跨轮、多条命令）尽量共用一个会话；这段工作不再需要交互、也不需要后台存活时，先 terminal_read 确认没有未读输出，再 terminal_kill 收尾（连带结束子进程树）；需跨轮/后台存活的长命令是明确例外；",
-  "- 会话输出用 terminal_read 增量读取（已读内容不重复返回），长命令追进展带 wait=true 一次等待而非反复轮询；交互应答与追加命令用 terminal_write，未以换行结尾的输入会自动补回车（控制字符原样写入）；退出后的会话仍可 terminal_read 回看最后输出；",
+  '- 会话输出用 terminal_read 增量读取（已读内容不重复返回），等待模式按任务形态选：短命令（ls、cat 等一次性拿输出）用 run_terminal_command；会自己结束的长命令（构建、测试、e2e）用 spawn_terminal + terminal_read waitFor:"idle" 一次等到静默；交互式程序、watch、常驻服务用 waitFor:"output" 拿首段输出；静默或超时只说明「会话仍在运行」，不代表命令结束，可再次 terminal_read 继续等待；交互应答与追加命令用 terminal_write，未以换行结尾的输入会自动补回车（控制字符原样写入）；退出后的会话仍可 terminal_read 回看最后输出；',
   "- 任务中断不终止会话：中断后命令继续在后台跑，回来用 terminal_read 接着读；",
   "- 归属：terminal_list 标注每个会话的创建者。terminal_write 仅限你启动的会话；terminal_kill 你启动的会话，主任务可兜底清理子代理遗留；用户手开的会话只读，可 terminal_read 协助诊断。",
 ].join("\n");
@@ -505,6 +500,7 @@ export function createTerminalSessionTools(
     description:
       `启动一个持久终端会话（真 TTY：颜色、光标、交互式程序全保真），可选立即执行一条初始命令。` +
       `立即返回会话标识，不等待命令完成——适合长时间运行的命令（构建、测试、watch、数据迁移）或需要中途交互应答的场景。` +
+      `初始命令若会自己结束，可随后用 terminal_read waitFor:"idle" 等它安静下来。` +
       `会话在任务右栏终端面板可见，任务中断也不会被连带终止。` +
       `会话起始目录为任务工作区，shell 类型跟随应用执行设置。` +
       `输出用 terminal_read 增量读取，交互应答用 terminal_write，收尾用 terminal_kill。` +
@@ -634,26 +630,29 @@ export function createTerminalSessionTools(
     name: "terminal_read",
     description:
       `读取终端会话自上次读取以来的新增输出（增量水位，不重复返回已读内容）。` +
-      `可读取当前任务内的任意会话：包括你自己启动的、用户手开的（帮用户诊断终端问题）、已退出的（缓冲保留，可回看崩溃前的输出）。` +
-      `wait=true 时阻塞等待新输出，最长 timeoutMs 毫秒（缺省 ${DEFAULT_READ_WAIT_MS / 1000} 秒，上限 ${MAX_READ_WAIT_MS / 1000} 秒）；` +
-      `缺省立即返回当前增量（可能为空）。长命令追进展建议 wait=true 一次读取而非反复轮询。`,
+      `等待模式由 waitFor 指定：none 立即返回当前增量（缺省）；output 有新输出即返回，适合交互式程序、watch、流式观察；` +
+      `idle 看到输出后静默 2 秒返回，等待期间完全没有输出则等到超时，会话退出立即返回，适合会自己结束的长命令（构建、测试、e2e）。` +
+      `wait=true 是 idle 的兼容别名，推荐显式 waitFor。` +
+      `超时口径按模式分列：output 缺省 ${DEFAULT_OUTPUT_WAIT_MS / 1000} 秒、上限 ${MAX_OUTPUT_WAIT_MS / 1000} 秒；idle 缺省 ${DEFAULT_IDLE_WAIT_MS / 1000} 秒、上限 ${MAX_IDLE_WAIT_MS / 1000} 秒。` +
+      `可读取当前任务内的任意会话：包括你自己启动的、用户手开的（帮用户诊断终端问题）、已退出的（缓冲保留，可回看崩溃前的输出）。`,
     parameters: {
       type: "object",
       properties: {
         sessionId: { type: "string", description: "目标会话标识" },
         wait: {
           type: "boolean",
-          description: "是否阻塞等待新输出（缺省 false：立即返回当前增量）",
+          description:
+            '兼容开关（缺省 false）：true 等同 waitFor:"idle"；推荐改用显式 waitFor',
         },
         waitFor: {
           type: "string",
           enum: ["none", "output", "idle"],
           description:
-            "等待模式：none 立即返回（缺省）；output 有新输出即返回；idle 观察到输出后静默 2 秒返回、等待期间完全没有输出则等到超时（wait=true 等同 idle，显式 waitFor 优先于 wait）",
+            "等待模式：none 立即返回当前增量（缺省）；output 有新输出即返回（交互式程序、watch、流式观察）；idle 看到输出后静默 2 秒返回、等待期间完全没有输出则等到超时（会自己结束的长命令：构建、测试、e2e）；会话退出时任何模式都立即返回（wait=true 等同 idle，显式 waitFor 优先于 wait）",
         },
         timeoutMs: {
           type: "integer",
-          description: `等待新输出的最长毫秒数（wait=true 时生效；缺省 ${DEFAULT_READ_WAIT_MS}，上限 ${MAX_READ_WAIT_MS}）`,
+          description: `等待上限毫秒数（仅 output / idle 生效）：output 缺省 ${DEFAULT_OUTPUT_WAIT_MS}、上限 ${MAX_OUTPUT_WAIT_MS}；idle 缺省 ${DEFAULT_IDLE_WAIT_MS}、上限 ${MAX_IDLE_WAIT_MS}`,
         },
       },
       required: ["sessionId"],

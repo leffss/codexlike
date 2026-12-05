@@ -363,3 +363,114 @@ describe("run_terminal_command 工具（默认 Git Bash）", () => {
     expect(elapsed).toBeLessThan(10_000);
   }, 30_000);
 });
+
+describe("timeoutMs 夹紧提示（ADR 0042 票 03 路由）", () => {
+  it("显式请求超过上限：成功结局在 output 与 captured.output 都追加改用会话 idle 的提示", async () => {
+    const workspace = makeWorkspace();
+    const clamped = createTerminalTool({ env: baseEnv, maxTimeoutMs: 3_000 });
+
+    const result = await clamped.execute(
+      { command: "echo quick-done", timeoutMs: 10_000 },
+      context(workspace)
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("quick-done");
+    expect(result.output).toContain("超过上限");
+    expect(result.output).toContain('terminal_read waitFor:"idle"');
+    // 实际生效上限秒数
+    expect(result.output).toContain("3 秒");
+    // 快照可回看：captured 与 output 一致追加
+    expect(result.captured?.output).toContain("超过上限");
+    expect(result.captured?.output).toContain('terminal_read waitFor:"idle"');
+  }, 15_000);
+
+  it("显式请求超过上限：失败结局同样追加提示", async () => {
+    const workspace = makeWorkspace();
+    const clamped = createTerminalTool({ env: baseEnv, maxTimeoutMs: 3_000 });
+
+    const result = await clamped.execute(
+      { command: "echo oops; exit 3", timeoutMs: 10_000 },
+      context(workspace)
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("[退出码 3]");
+    expect(result.output).toContain('terminal_read waitFor:"idle"');
+    expect(result.captured?.output).toContain('terminal_read waitFor:"idle"');
+  }, 15_000);
+
+  it("显式请求超过上限：超时结局同样追加提示", async () => {
+    const workspace = makeWorkspace();
+    const clamped = createTerminalTool({ env: baseEnv, maxTimeoutMs: 3_000 });
+
+    const result = await clamped.execute(
+      { command: "echo started; sleep 30", timeoutMs: 10_000 },
+      context(workspace)
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("命令超时");
+    expect(result.output).toContain('terminal_read waitFor:"idle"');
+    expect(result.captured?.output).toContain('terminal_read waitFor:"idle"');
+  }, 15_000);
+
+  it("显式请求超过上限：中断结局同样追加提示", async () => {
+    const workspace = makeWorkspace();
+    const controller = new AbortController();
+    const clamped = createTerminalTool({ env: baseEnv, maxTimeoutMs: 3_000 });
+
+    const pending = clamped.execute(
+      { command: "echo started; sleep 30", timeoutMs: 10_000 },
+      {
+        workspacePath: workspace,
+        approvalMode: "assist",
+        taskId: "terminal-test",
+        signal: controller.signal,
+      }
+    );
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    controller.abort();
+    const result = await pending;
+
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("已被用户中断");
+    expect(result.output).toContain('terminal_read waitFor:"idle"');
+    expect(result.captured?.output).toContain('terminal_read waitFor:"idle"');
+  }, 30_000);
+
+  it("显式请求未超限：结果不出现夹紧提示", async () => {
+    const workspace = makeWorkspace();
+    const tool = createTerminalTool({ env: baseEnv, maxTimeoutMs: 10_000 });
+
+    const result = await tool.execute(
+      { command: "echo fits", timeoutMs: 2_000 },
+      context(workspace)
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.output).not.toContain("超过上限");
+    expect(result.output).not.toContain('waitFor:"idle"');
+    expect(result.captured?.output).not.toContain('waitFor:"idle"');
+  }, 15_000);
+
+  it("默认超时路径（未显式请求）即使被上限夹紧也不出现提示", async () => {
+    const workspace = makeWorkspace();
+    // 默认值大于上限属于设置层会拦截的组合，此处刻意注入以验证「默认路径不提示」
+    const tool = createTerminalTool({
+      env: baseEnv,
+      defaultTimeoutMs: 30_000,
+      maxTimeoutMs: 5_000,
+    });
+
+    const result = await tool.execute(
+      { command: "echo default-path" },
+      context(workspace)
+    );
+
+    expect(result.isError).toBe(false);
+    expect(result.output).toContain("default-path");
+    expect(result.output).not.toContain("超过上限");
+    expect(result.output).not.toContain('waitFor:"idle"');
+  }, 15_000);
+});

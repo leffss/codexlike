@@ -1306,6 +1306,107 @@ describe("中断纪律（abort 不杀会话）", () => {
   });
 });
 
+describe("描述与策略文案（ADR 0042 票 03 路由）", () => {
+  function readToolOf(tools: ReturnType<typeof createTerminalSessionTools>) {
+    const tool = tools.find((item) => item.name === "terminal_read");
+    if (tool === undefined) throw new Error("terminal_read 应存在");
+    return tool;
+  }
+
+  function propertyDescription(
+    tool: ReturnType<typeof createTerminalSessionTools>[number],
+    name: string
+  ): string {
+    // parameters 是开放的 JSON Schema 记录，这里按工具测试需要收窄
+    const properties = tool.parameters["properties"] as
+      Record<string, { description?: string }> | undefined;
+    const description = properties?.[name]?.description;
+    if (description === undefined) {
+      throw new Error(`参数 ${name} 缺少 description`);
+    }
+    return description;
+  }
+
+  it("terminal_read 描述说明 none / output / idle 三模式与适用场景", () => {
+    const description = readToolOf(
+      createTerminalSessionTools({ manager: fakeManager() })
+    ).description;
+
+    // 三种模式与各自语义
+    expect(description).toContain("none");
+    expect(description).toContain("output");
+    expect(description).toContain("idle");
+    expect(description).toContain("立即返回");
+    expect(description).toContain("有新输出即返回");
+    expect(description).toContain("静默 2 秒");
+    expect(description).toContain("会话退出");
+    // 适用场景：交互/流式 vs 会自己结束的长命令
+    expect(description).toContain("交互式程序");
+    expect(description).toContain("watch");
+    expect(description).toContain("构建");
+    expect(description).toContain("测试");
+    expect(description).toContain("e2e");
+    // wait=true 是兼容别名，推荐显式 waitFor
+    expect(description).toContain("兼容别名");
+    expect(description).toContain("waitFor");
+    // 超时口径按 output / idle 分列
+    expect(description).toContain("output 缺省 10 秒");
+    expect(description).toContain("上限 60 秒");
+    expect(description).toContain("idle 缺省 60 秒");
+    expect(description).toContain("上限 600 秒");
+  });
+
+  it("terminal_read 参数描述同步三模式与分模式超时口径", () => {
+    const read = readToolOf(
+      createTerminalSessionTools({ manager: fakeManager() })
+    );
+
+    const waitDescription = propertyDescription(read, "wait");
+    expect(waitDescription).toContain("idle");
+    expect(waitDescription).toContain("兼容");
+
+    const waitForDescription = propertyDescription(read, "waitFor");
+    expect(waitForDescription).toContain("none");
+    expect(waitForDescription).toContain("output");
+    expect(waitForDescription).toContain("idle");
+    expect(waitForDescription).toContain("交互式程序");
+    expect(waitForDescription).toContain("构建");
+
+    const timeoutDescription = propertyDescription(read, "timeoutMs");
+    expect(timeoutDescription).toContain("output 缺省");
+    expect(timeoutDescription).toContain("idle 缺省");
+  });
+
+  it('spawn_terminal 描述补充初始命令可用 waitFor:"idle" 等安静', () => {
+    const description = spawnToolOf(
+      createTerminalSessionTools({ manager: fakeManager() })
+    ).description;
+
+    expect(description).toContain("会自己结束");
+    expect(description).toContain('terminal_read waitFor:"idle"');
+    expect(description).toContain("安静");
+  });
+
+  it("终端策略写清路由：短命令 run_terminal_command、有限长命令 idle、交互/流式 output", () => {
+    expect(TERMINAL_USAGE_POLICY).toContain("run_terminal_command");
+    expect(TERMINAL_USAGE_POLICY).toContain("ls");
+    expect(TERMINAL_USAGE_POLICY).toContain("cat");
+    expect(TERMINAL_USAGE_POLICY).toContain('waitFor:"idle"');
+    expect(TERMINAL_USAGE_POLICY).toContain('waitFor:"output"');
+    expect(TERMINAL_USAGE_POLICY).toContain("构建");
+    expect(TERMINAL_USAGE_POLICY).toContain("测试");
+    expect(TERMINAL_USAGE_POLICY).toContain("e2e");
+    expect(TERMINAL_USAGE_POLICY).toContain("交互式程序");
+    expect(TERMINAL_USAGE_POLICY).toContain("watch");
+    expect(TERMINAL_USAGE_POLICY).toContain("常驻服务");
+    // 静默/超时只是「仍在运行」的观察，不是命令结束
+    expect(TERMINAL_USAGE_POLICY).toContain("会话仍在运行");
+    expect(TERMINAL_USAGE_POLICY).toContain("不代表命令结束");
+    // 旧「长命令追进展带 wait=true」措辞已被路由策略替换
+    expect(TERMINAL_USAGE_POLICY).not.toContain("wait=true");
+  });
+});
+
 describe("createTerminalSessionTools 装配形状", () => {
   it("五件工具名称与权限类别：spawn/write 是 command、read/list 只读、kill 是 write", () => {
     const tools = createTerminalSessionTools({ manager: fakeManager() });
