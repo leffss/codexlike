@@ -34,7 +34,7 @@ function git(cwd, ...args) {
 /**
  * 场景脚本（mock 分流）：
  * - 流式请求（streamText）：第 1 次 tool_call（write_file，真实写盘）→ 第 2 次流式收尾文本；
- * - 非流式请求（generateText，生成提交消息）：返回 JSON 文本「添加 e2e-change.txt 示例文件」。
+ * - 非流式请求（generateText，生成提交消息）：返回 JSON 文本「添加 ..notes 示例文件」。
  */
 async function main() {
   let streamCount = 0;
@@ -64,7 +64,7 @@ async function main() {
             index: 0,
             message: {
               role: "assistant",
-              content: "添加 e2e-change.txt 示例文件",
+              content: "添加 ..notes 示例文件",
             },
             finish_reason: "stop",
           },
@@ -75,7 +75,7 @@ async function main() {
     streamCount += 1;
     if (streamCount === 1) {
       ctx.toolCallRound("call-changes-e2e", "write_file", {
-        path: "e2e-change.txt",
+        path: "..notes",
         content: "改动面板 E2E 内容",
       });
       return;
@@ -139,13 +139,13 @@ async function main() {
       "草稿期没有改动胶囊"
     );
 
-    await window.getByTestId("composer-input").fill("创建 e2e-change.txt");
+    await window.getByTestId("composer-input").fill("创建 ..notes");
     await window.getByTestId("composer-send").click();
     await window
       .getByTestId("message-assistant")
       .getByText("文件已创建。")
       .waitFor({ timeout: 20_000 });
-    assert(existsSync(join(repo, "e2e-change.txt")), "write_file 未真实落盘");
+    assert(existsSync(join(repo, "..notes")), "write_file 未真实落盘");
     console.log("[e2e] 任务产生真实文件变更");
 
     // 2) 改动胶囊展开文件清单，点文件后直接打开对应 diff。
@@ -156,13 +156,13 @@ async function main() {
     );
     await window
       .getByTestId("process-pill-change-file")
-      .filter({ hasText: "e2e-change.txt" })
+      .filter({ hasText: "..notes" })
       .click();
     const panel = window.getByTestId("changes-panel");
     await panel.waitFor({ timeout: 10_000 });
     const fileItem = panel
       .getByTestId("changes-file-item")
-      .filter({ hasText: "e2e-change.txt" });
+      .filter({ hasText: "..notes" });
     await fileItem.waitFor({ timeout: 10_000 });
     assert(
       (await fileItem.textContent()).includes("新增"),
@@ -188,7 +188,7 @@ async function main() {
     console.log("[e2e] Monaco 双栏 diff 渲染（原/新两侧）");
 
     // 已选路径不变时刷新也必须重读内容，不能只更新文件清单（F23）。
-    writeFileSync(join(repo, "e2e-change.txt"), "同路径刷新后的新版本");
+    writeFileSync(join(repo, "..notes"), "同路径刷新后的新版本");
     await panel.getByTestId("changes-refresh").click();
     await panel
       .locator(".editor.modified .view-lines")
@@ -227,7 +227,7 @@ async function main() {
       "空选择必须禁用消息生成"
     );
     await panel
-      .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+      .getByRole("checkbox", { name: "提交 ..notes", exact: true })
       .check();
     assert(
       (await panel.getByTestId("changes-commit").textContent()).includes(
@@ -240,29 +240,29 @@ async function main() {
     await window.waitForFunction(
       () =>
         document.querySelector('[data-testid="changes-commit-message"]')
-          ?.value === "添加 e2e-change.txt 示例文件"
+          ?.value === "添加 ..notes 示例文件"
     );
     assert(commitRequests.length === 1, "生成应只调用一次模型");
-    assert(commitRequests[0].includes("e2e-change.txt"), "所选 diff 缺失");
+    assert(commitRequests[0].includes("..notes"), "所选 diff 缺失");
     assert(
       !commitRequests[0].includes("README.md") &&
         !commitRequests[0].includes("working other") &&
         !commitRequests[0].includes("staged other"),
       "未选 diff 不得进入模型输入"
     );
-    await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
+    await messageBox.fill("添加 ..notes 示例文件（人工修订）");
     console.log("[e2e] 所选 diff 生成，仅输入选中文件内容");
     // Content invalidation is local; new files never expand the selection.
     await panel
       .getByRole("checkbox", { name: "提交 README.md", exact: true })
       .check();
-    writeFileSync(join(repo, "e2e-change.txt"), "reviewed content changed");
+    writeFileSync(join(repo, "..notes"), "reviewed content changed");
     writeFileSync(join(repo, "fresh.txt"), "new unselected file");
     await panel.getByTestId("changes-refresh").click();
     await panel.getByTestId("changes-selection-feedback").waitFor();
     assert(
       !(await panel
-        .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+        .getByRole("checkbox", { name: "提交 ..notes", exact: true })
         .isChecked()),
       "changed content must be deselected"
     );
@@ -297,11 +297,11 @@ async function main() {
       "branch change must clear selection"
     );
     await panel
-      .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+      .getByRole("checkbox", { name: "提交 ..notes", exact: true })
       .check();
     // Filling an unchanged value is not an edit: explicitly revise the retained draft.
     await messageBox.fill("");
-    await messageBox.fill("添加 e2e-change.txt 示例文件（人工修订）");
+    await messageBox.fill("添加 ..notes 示例文件（人工修订）");
     await panel
       .getByTestId("changes-draft-review")
       .waitFor({ state: "detached" });
@@ -334,7 +334,7 @@ async function main() {
     );
     assert(
       await panel
-        .getByRole("checkbox", { name: "提交 e2e-change.txt", exact: true })
+        .getByRole("checkbox", { name: "提交 ..notes", exact: true })
         .isEnabled(),
       "执行保护仍可勾选"
     );
@@ -347,7 +347,7 @@ async function main() {
         await window.codexlike.git.commit(
           task.id,
           "blocked",
-          ["e2e-change.txt"],
+          ["..notes"],
           status.checkToken
         );
       } catch (error) {
@@ -412,7 +412,7 @@ async function main() {
       terminal.sessionId
     );
     assert(
-      commitSubject === "添加 e2e-change.txt 示例文件（人工修订）",
+      commitSubject === "添加 ..notes 示例文件（人工修订）",
       `git 落库的提交消息异常：${commitSubject}`
     );
     assert(

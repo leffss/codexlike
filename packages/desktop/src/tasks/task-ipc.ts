@@ -43,6 +43,7 @@ import {
   createTaskInputQueues,
   type InputQueueStore,
   type QueuedMessage,
+  type QueueEnqueueInput,
 } from "./input-queue";
 import { registerWorkbenchHandlers } from "./workbench-ipc";
 import { createLiveTasks } from "./live-tasks";
@@ -932,6 +933,15 @@ export function registerTaskHandlers(options: {
     if (profile === undefined) {
       throw new Error("所选 Provider Profile 不存在，请重新选择模型");
     }
+    const sendSnapshot: QueueEnqueueInput = {
+      text,
+      mentionPaths: mentionPaths ?? [],
+      providerProfileId: profile.id,
+      model: modelName,
+      thinkingEffort: effortSnapshot,
+      collaborationMode,
+      approvalMode: approvalSnapshot as ApprovalMode,
+    };
     await admission?.prepare(task.record.workspacePath);
 
     // 输入队列（票 01）：任务忙时不再报错，而是入队（主进程单一真相）。
@@ -951,15 +961,7 @@ export function registerTaskHandlers(options: {
         taskQueue.isQueued(taskId) ||
         (!queues.isPaused(taskId) && queues.snapshot(taskId).length > 0)
       ) {
-        queues.enqueue(taskId, {
-          text,
-          mentionPaths: mentionPaths ?? [],
-          providerProfileId: profile.id,
-          model: modelName,
-          thinkingEffort: effortSnapshot,
-          collaborationMode,
-          approvalMode: approvalSnapshot as ApprovalMode,
-        });
+        queues.enqueue(taskId, sendSnapshot);
         return;
       }
     }
@@ -1005,15 +1007,7 @@ export function registerTaskHandlers(options: {
         taskQueue.isQueued(taskId) ||
         (!queues.isPaused(taskId) && queues.snapshot(taskId).length > 0)
       ) {
-        queues.enqueue(taskId, {
-          text,
-          mentionPaths: mentionPaths ?? [],
-          providerProfileId: profile.id,
-          model: modelName,
-          thinkingEffort: effortSnapshot,
-          collaborationMode,
-          approvalMode: approvalSnapshot as ApprovalMode,
-        });
+        queues.enqueue(taskId, sendSnapshot);
         return;
       }
       // 全局任务并发闸门（任务并发上限票 02，ADR 0022）：任何执行开始前判定，
@@ -1022,15 +1016,7 @@ export function registerTaskHandlers(options: {
       // 名额空出后由协调器按 FIFO 以内部消费路径重放；内部消费（输入队列
       // 消费/排队开跑）撞满员：抛错使条目保留（输入队列条目或排队条目不丢），
       // 名额释放点（end）会重泵。
-      const gated = taskQueue.gate(taskId, {
-        text,
-        mentionPaths: mentionPaths ?? [],
-        providerProfileId: profile.id,
-        model: modelName,
-        thinkingEffort: effortSnapshot,
-        collaborationMode,
-        approvalMode: approvalSnapshot as ApprovalMode,
-      });
+      const gated = taskQueue.gate(taskId, sendSnapshot);
       if (gated === "queued") {
         // 暂停期间的直发被任务排队（票 04：中断排队后的重发等场景）：
         // 开跑走内部消费路径不经过 beginInterjection，插话意图在此登记，
@@ -1039,15 +1025,7 @@ export function registerTaskHandlers(options: {
         return;
       }
       if (admission?.blocked(task.record.workspacePath)) {
-        queues.enqueue(taskId, {
-          text,
-          mentionPaths: mentionPaths ?? [],
-          providerProfileId: profile.id,
-          model: modelName,
-          thinkingEffort: effortSnapshot,
-          collaborationMode,
-          approvalMode: approvalSnapshot as ApprovalMode,
-        });
+        queues.enqueue(taskId, sendSnapshot);
         return;
       }
     } else if (taskQueue.isFull()) {
