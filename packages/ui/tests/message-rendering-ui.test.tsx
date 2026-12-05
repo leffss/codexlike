@@ -6,6 +6,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InteractionRecord } from "@codexlike/agent-core";
@@ -17,6 +18,7 @@ import type {
   InteractionSegment,
   MessageSegment,
   SubagentSegment,
+  ThinkingSegment,
   ToolCallSegment,
   UserSegment,
 } from "../src/lib/task-view";
@@ -607,5 +609,194 @@ describe("工具轮次组边界（ADR 0041 票 03）", () => {
     expect(screen.getByTestId("interaction-history")).toBeTruthy();
     // 组默认收起：问答是唯一展开可见的过程内容
     expect(screen.queryAllByTestId("tool-call-card")).toHaveLength(0);
+  });
+});
+
+describe("思考卡按轮聚合锚点（ADR 0041 二期票 05）", () => {
+  function think(
+    id: string,
+    turnId: string,
+    at: number | undefined,
+    extra: Partial<ThinkingSegment> = {}
+  ): ThinkingSegment {
+    return {
+      kind: "thinking",
+      id,
+      seq: 1,
+      turnId,
+      responseId: turnId,
+      content: `思考 ${id}`,
+      at,
+      ...extra,
+    };
+  }
+
+  it("同轮两张已完成思考卡收成一个锚点：默认收起、文案含张数与总用时，展开按原序见原卡", () => {
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          think("tf1", "fold-turn-basic", 1_000, {
+            endedAt: 2_000,
+            content: "第一段思考\n第一段长尾",
+          }),
+          think("tf2", "fold-turn-basic", 5_000, {
+            endedAt: 7_000,
+            content: "第二段思考",
+          }),
+        ]}
+        taskId="fold-task"
+      />
+    );
+    // 顶层不再有独立思考卡，只有一个锚点
+    expect(screen.queryAllByTestId("thinking-block")).toHaveLength(0);
+    const fold = screen.getByTestId("thinking-fold");
+    expect(fold.getAttribute("data-count")).toBe("2");
+    const toggle = within(fold).getByTestId("thinking-fold-toggle");
+    // 组头是原生按钮：键盘可聚焦触发
+    expect(toggle.tagName).toBe("BUTTON");
+    expect((toggle as HTMLButtonElement).type).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("思考 × 2");
+    // 总用时 = 1 秒 + 2 秒，缺打点口径另测
+    expect(toggle.textContent).toContain("共 3 秒");
+    expect(screen.queryByTestId("thinking-fold-items")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const blocks = screen.getAllByTestId("thinking-block");
+    expect(blocks).toHaveLength(2);
+    // 展开体按原时序保留原卡：摘要行分别对应两段思考
+    expect(blocks[0]?.textContent).toContain("第一段思考");
+    expect(blocks[1]?.textContent).toContain("第二段思考");
+    // 原卡仍各自可开合，全文按需挂载
+    fireEvent.click(within(blocks[0]!).getByTestId("thinking-toggle"));
+    // 受控 <details> 的 toggle 事件在原生开合后派发，再 flush 一次渲染
+    act(() => vi.advanceTimersByTime(0));
+    expect(screen.getByTestId("thinking-content").textContent).toContain(
+      "第一段长尾"
+    );
+  });
+
+  it("单张已完成思考卡不渲染锚点，维持现有卡片", () => {
+    render(
+      <MessageStream
+        items={[userMessage(), think("single-t", "fold-turn-single", 0)]}
+        taskId="single-task"
+      />
+    );
+    expect(screen.queryByTestId("thinking-fold")).toBeNull();
+    expect(screen.getAllByTestId("thinking-block")).toHaveLength(1);
+  });
+
+  it("流式思考卡单独实时显示，结束后同轮达到两张才出现锚点", () => {
+    const streaming: MessageSegment[] = [
+      userMessage(),
+      think("st1", "fold-turn-stream", 0, { endedAt: 500 }),
+      think("st2", "fold-turn-stream", 1_000, { streaming: true }),
+    ];
+    const view = render(
+      <MessageStream items={streaming} taskId="stream-task" />
+    );
+    expect(screen.queryByTestId("thinking-fold")).toBeNull();
+    const blocks = screen.getAllByTestId("thinking-block");
+    expect(blocks).toHaveLength(2);
+    // 流式卡保持现有实时展开形态；已完成的单卡收起
+    expect(blocks[1]?.hasAttribute("open")).toBe(true);
+    expect(blocks[0]?.hasAttribute("open")).toBe(false);
+
+    view.rerender(
+      <MessageStream
+        items={[
+          userMessage(),
+          think("st1", "fold-turn-stream", 0, { endedAt: 500 }),
+          think("st2", "fold-turn-stream", 1_000, { endedAt: 1_800 }),
+        ]}
+        taskId="stream-task"
+      />
+    );
+    expect(screen.getByTestId("thinking-fold").getAttribute("data-count")).toBe(
+      "2"
+    );
+    expect(screen.queryAllByTestId("thinking-block")).toHaveLength(0);
+
+    // 锚点已成立时，新起的流式思考卡仍单独实时展开显示
+    view.rerender(
+      <MessageStream
+        items={[
+          userMessage(),
+          think("st1", "fold-turn-stream", 0, { endedAt: 500 }),
+          think("st2", "fold-turn-stream", 1_000, { endedAt: 1_800 }),
+          think("st3", "fold-turn-stream", 2_000, { streaming: true }),
+        ]}
+        taskId="stream-task"
+      />
+    );
+    expect(screen.getByTestId("thinking-fold").getAttribute("data-count")).toBe(
+      "2"
+    );
+    const liveBlocks = screen.getAllByTestId("thinking-block");
+    expect(liveBlocks).toHaveLength(1);
+    expect(liveBlocks[0]?.hasAttribute("open")).toBe(true);
+    expect(liveBlocks[0]?.textContent).toContain("思考中");
+  });
+
+  it("手动展开的锚点在流式更新中保持展开（按呈现轮次记忆，不自动回缩）", () => {
+    const base: MessageSegment[] = [
+      userMessage(),
+      think("mf1", "fold-turn-memory", 0, { endedAt: 1_000 }),
+      think("mf2", "fold-turn-memory", 2_000, { endedAt: 3_000 }),
+    ];
+    const view = render(<MessageStream items={base} taskId="memory-task" />);
+    const toggle = screen.getByTestId("thinking-fold-toggle");
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("thinking-fold-items")).toBeTruthy();
+
+    // 流式追加第三段已完成思考卡：锚点数量更新但保持展开
+    view.rerender(
+      <MessageStream
+        items={[
+          ...base,
+          think("mf3", "fold-turn-memory", 4_000, { endedAt: 5_000 }),
+        ]}
+        taskId="memory-task"
+      />
+    );
+    expect(screen.getByTestId("thinking-fold").getAttribute("data-count")).toBe(
+      "3"
+    );
+    expect(
+      screen.getByTestId("thinking-fold-toggle").getAttribute("aria-expanded")
+    ).toBe("true");
+    expect(screen.getByTestId("thinking-fold-items")).toBeTruthy();
+  });
+
+  it("缺打点的段不计入用时，全部缺打点则不显示用时", () => {
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          think("nt1", "fold-turn-untimed", 0, { endedAt: 900 }),
+          think("nt2", "fold-turn-untimed", 1_000),
+        ]}
+        taskId="untimed-task"
+      />
+    );
+    expect(screen.getByTestId("thinking-fold-duration").textContent).toContain(
+      "共 1 秒"
+    );
+    cleanup();
+    render(
+      <MessageStream
+        items={[
+          userMessage(),
+          think("nt3", "fold-turn-untimed-all", undefined),
+          think("nt4", "fold-turn-untimed-all", undefined),
+        ]}
+        taskId="untimed-all-task"
+      />
+    );
+    expect(screen.getByTestId("thinking-fold")).toBeTruthy();
+    expect(screen.queryByTestId("thinking-fold-duration")).toBeNull();
   });
 });

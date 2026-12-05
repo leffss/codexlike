@@ -1,6 +1,11 @@
 import { PLAN_TOOL_NAME } from "./plan-view";
 import { isTerminalSubagentState } from "./subagent-status";
-import type { MessageSegment, ToolCallSegment, UserSegment } from "./task-view";
+import type {
+  MessageSegment,
+  ThinkingSegment,
+  ToolCallSegment,
+  UserSegment,
+} from "./task-view";
 import {
   TERMINAL_READ_TOOL,
   terminalReadSessionId,
@@ -126,7 +131,20 @@ export type ToolSequenceItem =
    * 会话的历次读取（含跨思考段）归并一项，calls 保持时序原序、锚点位置 =
    * 首个 read 的时序位置；历次详情展开锚点行可见（数据层段不变，仅呈现收敛）
    */
-  | TerminalReadItem;
+  | TerminalReadItem
+  /**
+   * 思考聚合锚点（ADR 0041 二期票 05）：同一呈现轮次内 ≥2 张已完成
+   * 思考卡收成一项，位置 = 首张已完成思考卡；segments 保持时序原序，
+   * 展开后逐张渲染原思考卡。流式中的思考卡不参与聚合（保持原卡实时显示）。
+   */
+  | {
+      kind: "thinking-fold";
+      /** 呈现轮次 id（开合记忆键 / 键盘可达锚点所属轮） */
+      turnId: string;
+      segments: ThinkingSegment[];
+      /** 各段 endedAt - at 之和；缺打点的段不计入，全部缺失为 null（不显示用时） */
+      durationMs: number | null;
+    };
 
 /**
  * terminal_read 轮内锚点视图项：sessionId 聚合键 + 历次调用段（时序原序，
@@ -377,5 +395,64 @@ export function groupToolRounds(
     output.push(item);
   }
   flush();
+  return output;
+}
+
+/** 思考卡是否已完成（非流式）：流式卡保持原卡实时显示，不参与聚合 */
+function isCompletedThinking(
+  segment: MessageSegment
+): segment is ThinkingSegment {
+  return segment.kind === "thinking" && segment.streaming !== true;
+}
+
+/** 已完成思考卡的计时合计（缺 at/endedAt 的段不计入；全部缺失返回 null） */
+function thinkingFoldDurationMs(segments: ThinkingSegment[]): number | null {
+  let total = 0;
+  let timed = 0;
+  for (const segment of segments) {
+    if (segment.at === undefined || segment.endedAt === undefined) continue;
+    total += segment.endedAt - segment.at;
+    timed += 1;
+  }
+  return timed === 0 ? null : total;
+}
+
+/**
+ * 思考卡按轮聚合（ADR 0041 二期票 05）：同一呈现轮次内 ≥2 张已完成思考卡
+ * 收成一个 thinking-fold 锚点，位置 = 首张已完成思考卡的原位置；锚点内
+ * segments 保持时序原序，展开后逐张渲染原思考卡。流式中的思考卡不参与
+ * 聚合（保持现有实时展开形态、单独显示），结束后下一帧自然并入锚点；
+ * 少于 2 张已完成时原样返回，维持现有单卡。
+ *
+ * 必须在工具成组之后调用：工具分组时思考段仍是 passthrough 组边界
+ * （旧数据同类相邻与按轮组都不跨思考段合并），本函数只收拢已定型的
+ * 呈现项，不改变票 02/03 锁定的工具分组结果；锚点在序列中的位置本身
+ * 就是工具组的边界。
+ */
+export function foldTurnThinking(
+  items: ToolSequenceItem[]
+): ToolSequenceItem[] {
+  const completed: ThinkingSegment[] = [];
+  let firstIndex = -1;
+  for (const [index, item] of items.entries()) {
+    if (item.kind !== "passthrough" || !isCompletedThinking(item.segment))
+      continue;
+    if (firstIndex === -1) firstIndex = index;
+    completed.push(item.segment);
+  }
+  if (completed.length < 2) return items;
+  const fold: ToolSequenceItem = {
+    kind: "thinking-fold",
+    turnId: completed[0]?.turnId ?? "",
+    segments: completed,
+    durationMs: thinkingFoldDurationMs(completed),
+  };
+  const output: ToolSequenceItem[] = [];
+  for (const [index, item] of items.entries()) {
+    if (index === firstIndex) output.push(fold);
+    if (item.kind === "passthrough" && isCompletedThinking(item.segment))
+      continue;
+    output.push(item);
+  }
   return output;
 }

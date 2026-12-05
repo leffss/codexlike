@@ -55,6 +55,7 @@ import type {
 import { thinkingSummary } from "../lib/thinking-summary";
 import {
   foldTerminalReads,
+  foldTurnThinking,
   formatDurationCn,
   formatWorkDuration,
   groupConsecutiveTools,
@@ -711,6 +712,15 @@ function TurnGroupItem(props: {
 }) {
   const { turn } = props;
   const failed = turn.segments.some((segment) => segment.kind === "error");
+  // 呈现管线（票 02/03 + 二期票 05）：同类相邻 → read 锚点 → 按轮成组 →
+  // 思考聚合。思考聚合放最后：工具成组时思考段仍是 passthrough 边界，
+  // 锚点只收拢已定型的呈现项，不改变工具分组结果。
+  const sequence = foldTurnThinking(
+    groupToolRounds(
+      foldTerminalReads(groupConsecutiveTools(turn.segments)),
+      turn.segments
+    )
+  );
   return (
     <li
       data-testid="message-turn"
@@ -726,17 +736,16 @@ function TurnGroupItem(props: {
             questionDraft={props.questionDraft}
           />
         )}
-        {groupToolRounds(
-          foldTerminalReads(groupConsecutiveTools(turn.segments)),
-          turn.segments
-        ).map((item) => (
+        {sequence.map((item) => (
           <ToolSequenceView
             key={
               item.kind === "group"
                 ? `group-${item.segments[0]?.id}`
                 : item.kind === "terminal-read"
                   ? `terminal-read-${item.sessionId}`
-                  : `single-${item.segment.id}`
+                  : item.kind === "thinking-fold"
+                    ? `thinking-fold-${item.turnId}`
+                    : `single-${item.segment.id}`
             }
             item={item}
             showActions={
@@ -766,10 +775,9 @@ function TurnGroupItem(props: {
 }
 
 /**
- * 连续同类工具统计分组序列的形态分派（spec 用户故事 29）：只做
- * passthrough / single / group 三形态分派，自身不挂 Hook——提前
- * return 之后调用 hook 违反 Rules of Hooks，组形态的折叠开合由
- * ToolGroupView 固定子组件承载。
+ * 呈现序列的形态分派（spec 用户故事 29）：passthrough / single / group /
+ * terminal-read / thinking-fold 分派，自身不挂 Hook——提前 return 之后
+ * 调用 hook 违反 Rules of Hooks，折叠开合由固定子组件承载。
  */
 function ToolSequenceView(props: {
   item: ToolSequenceItem;
@@ -817,6 +825,9 @@ function ToolSequenceView(props: {
         onOpen={props.onOpenTerminal}
       />
     );
+  }
+  if (item.kind === "thinking-fold") {
+    return <ThinkingFoldBlock item={item} />;
   }
   if (item.kind === "single") {
     // 工作计划更新（ADR 0016）：流内只留极简标记行（当前状态看顶部常驻条），
@@ -997,6 +1008,61 @@ function ThinkingBlock(props: { segment: ThinkingSegment }) {
           </div>
         )}
       </details>
+    </li>
+  );
+}
+
+/**
+ * 思考聚合锚点（ADR 0041 二期票 05）：同轮 ≥2 张已完成思考卡收成一行
+ * 「思考 × N · 共 X 秒」，位置在首张已完成思考卡处；展开后按原时序渲染
+ * 原思考卡（各自仍可开合，保留详情按需挂载）。组头是原生 button，键盘
+ * 可聚焦/触发；开合按呈现轮次记忆（thinking-fold-${turnId}），流式更新
+ * 不会把用户手动展开的锚点收回。缺打点的段不计入用时，全缺则不显示。
+ */
+function ThinkingFoldBlock(props: {
+  item: Extract<ToolSequenceItem, { kind: "thinking-fold" }>;
+}) {
+  const { item } = props;
+  const { open, toggle } = useCollapseState(
+    `thinking-fold-${item.turnId}`,
+    false
+  );
+  return (
+    <li
+      data-testid="thinking-fold"
+      data-count={item.segments.length}
+      data-turn-id={item.turnId}
+    >
+      <button
+        type="button"
+        data-testid="thinking-fold-toggle"
+        aria-expanded={open}
+        onClick={toggle}
+        className="flex w-full items-center gap-2 rounded-lg bg-surface-muted px-3.5 py-[9px] text-left text-xs hover:bg-hover"
+      >
+        <DisclosureArrow open={open} />
+        <span data-testid="thinking-fold-title" className="shrink-0">
+          思考 × {item.segments.length}
+        </span>
+        {item.durationMs !== null && (
+          <span
+            data-testid="thinking-fold-duration"
+            className="ml-auto shrink-0 font-mono text-xs text-fg-subtle"
+          >
+            · 共 {formatDurationCn(item.durationMs)}
+          </span>
+        )}
+      </button>
+      {open && (
+        <ol
+          data-testid="thinking-fold-items"
+          className="mt-2 flex flex-col gap-2"
+        >
+          {item.segments.map((segment) => (
+            <ThinkingBlock key={segment.id} segment={segment} />
+          ))}
+        </ol>
+      )}
     </li>
   );
 }

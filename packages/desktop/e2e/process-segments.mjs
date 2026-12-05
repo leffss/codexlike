@@ -1,6 +1,7 @@
 // E2E 过程段逐段呈现（ADR 0015，GLOSSARY「轮次」「过程段」；ADR 0041
 // 工具调用按工具轮次成组）：
-// 1) 轮完成后过程段平铺常驻：思考/中间正文卡/工具组各自显示段耗时，
+// 1) 轮完成后过程段平铺常驻：同轮多张思考卡收成锚点（ADR 0041 二期票 05），
+//    思考卡/中间正文卡/工具组各自显示段耗时，
 //    被隔断的中间正文以过程卡（默认收起、摘要行回看）呈现；
 // 2) 运行中的工具卡默认单行，手动展开后完成仍保持展开；
 // 3) 同一工具轮次的多张成功卡收成「第 N 轮工具调用 · M 个调用」组头，
@@ -322,18 +323,26 @@ async function main() {
         JSON.stringify([
           "message-turn",
           "message-user",
-          "thinking-block",
+          "thinking-fold",
           "process-text-block",
           "tool-call-group",
           "tool-call-card",
           "tool-call-group",
           "tool-call-card",
           "tool-call-card",
-          "thinking-block",
           "message-assistant",
         ]),
-      `轮完成后过程段应平铺常驻（思考/中间正文卡/轮组/失败卡/轮组/单卡/思考/最终正文）：${JSON.stringify(order)}`
+      `轮完成后过程段应平铺常驻（思考锚点/中间正文卡/轮组/失败卡/轮组/单卡/最终正文）：${JSON.stringify(order)}`
     );
+
+    // 同轮两段思考聚合为一个锚点（ADR 0041 二期票 05）：展开锚点后
+    // 两张原思考卡按原时序呈现，各自摘要行仍带段耗时。
+    const thinkingFold = window.getByTestId("thinking-fold");
+    assert(
+      (await thinkingFold.getAttribute("data-count")) === "2",
+      "同轮两段思考应聚合为一个锚点"
+    );
+    await thinkingFold.getByTestId("thinking-fold-toggle").click();
 
     // 各段自带耗时：思考卡、中间正文卡、单张工具卡摘要行、组头跨度
     assert(
@@ -364,7 +373,7 @@ async function main() {
       (await window.getByTestId("tool-call-group-duration").count()) === 2,
       "两个轮组组头都应显示跨度汇总"
     );
-    console.log("[e2e] 过程段平铺常驻：思考/中间正文卡/工具卡逐段自带耗时");
+    console.log("[e2e] 过程段平铺常驻：思考锚点/中间正文卡/工具卡逐段自带耗时");
 
     // ---- 场景 2：按工具轮次成组 + 失败卡析出（ADR 0041）----
     const groups = window.getByTestId("tool-call-group");
