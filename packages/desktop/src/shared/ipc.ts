@@ -40,6 +40,7 @@ import type {
 import type { SearchSettings } from "../search/search-settings-store";
 import type { SubagentSettings } from "../subagents/subagent-settings-store";
 import type { AgentSettings } from "../execution/agent-settings-store";
+import type { DisplaySettings } from "../display/display-settings-store";
 import type { TerminalShell } from "@codexlike/agent-core/node";
 import type { PtySize } from "@codexlike/agent-core/node";
 import type {
@@ -78,6 +79,7 @@ export type { TaskStatusInfo };
 export type { SearchSettings };
 export type { SubagentSettings };
 export type { AgentSettings };
+export type { DisplaySettings };
 export type { TerminalSettings };
 export type { TerminalShell };
 // 工作区打开器（GLOSSARY）：候选/打开通道的公共形状
@@ -268,6 +270,11 @@ export const IPC = {
   themeSettings: {
     get: "theme-settings:get",
     set: "theme-settings:set",
+  },
+  /** 消息流显示设置（ADR 0041 二期票 06）：全局「只看正文」开关，默认关闭 */
+  displaySettings: {
+    get: "display-settings:get",
+    set: "display-settings:set",
   },
   /** 托盘驻留与开机启动（ADR 0025）：开机启动开关（托盘菜单与设置页双入口同步） */
   traySettings: {
@@ -956,6 +963,15 @@ export interface CodexLikeApi {
     get(): Promise<ThemeName | null>;
     /** 保存主题偏好（light / dark），立即生效并同步原生窗口底色 */
     set(theme: ThemeName): Promise<ThemeName>;
+  };
+  displaySettings: {
+    /** 当前消息流显示设置（「只看正文」默认关闭，ADR 0041 二期票 06） */
+    get(): Promise<DisplaySettings>;
+    /**
+     * 保存只看正文开关（布尔校验，非法值以中文异常抛回）；重启后保持，
+     * 已打开任务的呈现由渲染端 Provider 状态立即切换。
+     */
+    set(input: DisplaySettings): Promise<DisplaySettings>;
   };
   traySettings: {
     /**

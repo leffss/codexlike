@@ -18,6 +18,8 @@ import {
   groupConsecutiveTools,
   groupToolRounds,
   groupTurns,
+  isHideableProcessItem,
+  summarizeProcessItems,
   type ToolSequenceItem,
 } from "../src/lib/turn-view";
 
@@ -1130,5 +1132,214 @@ describe("foldTurnThinking：思考卡按轮聚合（ADR 0041 二期票 05）", 
     expect(first.segments.map((segment) => segment.id)).toEqual(["c1", "c2"]);
     expect(second.toolRoundId).toBe("r2");
     expect(second.segments.map((segment) => segment.id)).toEqual(["c3", "c4"]);
+  });
+});
+
+describe("summarizeProcessItems：只看正文摘要（ADR 0041 二期票 06）", () => {
+  /** 与 MessageStream 相同的完整呈现管线（含二期思考聚合） */
+  function presentation(segments: MessageSegment[]): ToolSequenceItem[] {
+    return foldTurnThinking(pipeline(segments));
+  }
+
+  it("段数与用时只统计被收起的过程段：失败卡/错误/交互/状态/最终正文常驻不计", () => {
+    const status = {
+      kind: "status" as const,
+      id: "st1",
+      seq: ++nextSeq,
+      turnId: "u1",
+      responseId: null,
+      content: "任务状态",
+      at: 4_800,
+    };
+    const items = presentation([
+      thinkSeg("t1", "u1", 1_000, { endedAt: 2_000 }),
+      textSeg("mid", "u1", 2_100, { endedAt: 2_500 }),
+      toolSeg("c1", "u1", 3_000, {
+        toolRoundId: "r1",
+        endedAt: 3_500,
+      }),
+      toolSeg("c2", "u1", 3_600, {
+        toolRoundId: "r1",
+        endedAt: 4_000,
+      }),
+      toolSeg("fail", "u1", 4_100, {
+        toolRoundId: "r1",
+        isError: true,
+        endedAt: 4_500,
+      }),
+      errorSeg("e1", "u1", 4_600),
+      interactionSeg("i1", "u1", 4_700),
+      status,
+      textSeg("final", "u1", 5_000, { endedAt: 5_500 }),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "passthrough", // 思考单卡
+      "passthrough", // 中间正文
+      "group", // 两张成功工具卡
+      "single", // 失败卡
+      "passthrough", // 错误段
+      "passthrough", // 交互问答
+      "passthrough", // /status 报告
+      "passthrough", // 最终正文
+    ]);
+
+    const summary = summarizeProcessItems(items, "final");
+    // 思考 1 + 中间正文 1 + 轮组内 2 + /status 1 = 5 段被收起；
+    // 失败卡、错误段、交互问答与最终正文不计。
+    expect(summary).toEqual({
+      count: 5,
+      durationMs: 1_000 + 400 + 500 + 400,
+      firstIndex: 0,
+    });
+    expect(isHideableProcessItem(items[2]!, "final")).toBe(true);
+    expect(isHideableProcessItem(items[3]!, "final")).toBe(false);
+    expect(isHideableProcessItem(items[4]!, "final")).toBe(false);
+    expect(isHideableProcessItem(items[5]!, "final")).toBe(false);
+    expect(isHideableProcessItem(items[6]!, "final")).toBe(true);
+    expect(isHideableProcessItem(items[7]!, "final")).toBe(false);
+  });
+
+  it("思考聚合锚点与工具轮组按内部各段累计；缺打点段不计用时", () => {
+    const items = presentation([
+      thinkSeg("t1", "u1", 1_000, { endedAt: 2_000 }),
+      thinkSeg("t2", "u1", 3_000, { endedAt: 4_500 }),
+      toolSeg("c1", "u1", 5_000, { toolRoundId: "r1", endedAt: 5_500 }),
+      toolSeg("c2", "u1", 6_000, { toolRoundId: "r1", endedAt: 7_000 }),
+      textSeg("final", "u1", 8_000),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "thinking-fold",
+      "group",
+      "passthrough",
+    ]);
+    expect(summarizeProcessItems(items, "final")).toEqual({
+      count: 4,
+      durationMs: 1_000 + 1_500 + 500 + 1_000,
+      firstIndex: 0,
+    });
+
+    const untimed = presentation([
+      thinkSeg("u1-t", "u1", 0, { at: undefined }),
+      toolSeg("u1-c", "u1", 1_000, { toolRoundId: "r1" }),
+      textSeg("final", "u1", 2_000),
+    ]);
+    expect(summarizeProcessItems(untimed, "final")).toEqual({
+      count: 2,
+      durationMs: null,
+      firstIndex: 0,
+    });
+  });
+
+  it("没有可收起过程段时返回 null（只有最终正文/错误/交互/失败卡）", () => {
+    const items = presentation([
+      toolSeg("fail", "u1", 1_000, { toolRoundId: "r1", isError: true }),
+      errorSeg("e1", "u1", 2_000),
+      interactionSeg("i1", "u1", 3_000),
+      textSeg("final", "u1", 4_000),
+    ]);
+    expect(summarizeProcessItems(items, "final")).toBeNull();
+  });
+
+  it("摘要位置 = 第一段可收起过程内容（常驻可见项之前的错误段不占位）", () => {
+    const items = presentation([
+      errorSeg("e1", "u1", 0),
+      thinkSeg("t1", "u1", 1_000, { endedAt: 2_000 }),
+      textSeg("final", "u1", 3_000),
+    ]);
+    expect(summarizeProcessItems(items, "final")).toEqual({
+      count: 1,
+      durationMs: 1_000,
+      firstIndex: 1,
+    });
+  });
+
+  it("旧数据同类组：无失败时可收起，含失败卡时整组常驻", () => {
+    const success = presentation([
+      toolSeg("c1", "u1", 1_000, { endedAt: 1_500 }),
+      toolSeg("c2", "u1", 2_000, { endedAt: 2_500 }),
+      textSeg("final", "u1", 3_000),
+    ]);
+    expect(success[0]?.kind).toBe("group");
+    expect(summarizeProcessItems(success, "final")).toEqual({
+      count: 2,
+      durationMs: 1_000,
+      firstIndex: 0,
+    });
+
+    const withError = presentation([
+      toolSeg("c3", "u1", 1_000, { endedAt: 1_500 }),
+      toolSeg("c4", "u1", 2_000, { isError: true, endedAt: 2_500 }),
+      textSeg("final", "u1", 3_000),
+    ]);
+    expect(withError[0]?.kind).toBe("group");
+    expect(summarizeProcessItems(withError, "final")).toBeNull();
+  });
+
+  it("terminal_read 锚点可收起；锚点内出现失败读取时整锚点常驻", () => {
+    const read = (
+      id: string,
+      at: number,
+      extra: Partial<ToolCallSegment> = {}
+    ) =>
+      toolSeg(id, "u1", at, {
+        toolName: "terminal_read",
+        arguments: '{"sessionId":"sess-1"}',
+        output: "输出",
+        endedAt: at + 500,
+        ...extra,
+      });
+    const hidden = presentation([
+      read("r1", 1_000),
+      read("r2", 2_000),
+      textSeg("final", "u1", 3_000),
+    ]);
+    expect(hidden[0]?.kind).toBe("terminal-read");
+    expect(summarizeProcessItems(hidden, "final")).toEqual({
+      count: 2,
+      durationMs: 1_000,
+      firstIndex: 0,
+    });
+
+    const failed = presentation([
+      read("r3", 1_000, { isError: true }),
+      read("r4", 2_000),
+      textSeg("final", "u1", 3_000),
+    ]);
+    expect(failed[0]?.kind).toBe("terminal-read");
+    expect(summarizeProcessItems(failed, "final")).toBeNull();
+  });
+
+  it("子代理标记与终端标记作为过程段收起", () => {
+    const terminal: MessageSegment = {
+      kind: "terminal",
+      id: "term-1",
+      seq: ++nextSeq,
+      turnId: "u1",
+      responseId: null,
+      at: 1_200,
+      sessionId: "sess-1",
+      name: "git-bash · 1",
+      shell: "git-bash",
+      origin: "user",
+      status: "running",
+      createdAt: "2026-12-05T08:00:00Z",
+    };
+    const items = presentation([
+      subSeg("sub1", "u1", 1_000, "done"),
+      terminal,
+      textSeg("final", "u1", 2_000),
+    ]);
+    expect(items.map((item) => item.kind)).toEqual([
+      "passthrough",
+      "passthrough",
+      "passthrough",
+    ]);
+    expect(summarizeProcessItems(items, "final")).toEqual({
+      count: 2,
+      durationMs: null,
+      firstIndex: 0,
+    });
+    expect(isHideableProcessItem(items[0]!, "final")).toBe(true);
+    expect(isHideableProcessItem(items[1]!, "final")).toBe(true);
   });
 });

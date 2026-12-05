@@ -65,6 +65,8 @@ import {
   type ThemeName,
   type ThemeSettingsStore,
 } from "./theme/theme-settings-store";
+import { createDisplaySettingsStore } from "./display/display-settings-store";
+import { registerDisplaySettingsHandlers } from "./display/display-settings-ipc";
 import {
   createLaunchStateStore,
   isLaunchView,
@@ -524,6 +526,9 @@ void app.whenReady().then(async () => {
   const themeSettingsStore = createThemeSettingsStore({ dir: dataDir() });
   const themePreference = await themeSettingsStore.get();
   applyNativeTheme(themePreference);
+  // 消息流显示设置（ADR 0041 二期票 06）：只看正文开关，默认关闭。
+  // 渲染端 Provider 启动时读取，开关变化由渲染端即时应用并异步落盘。
+  const displaySettingsStore = createDisplaySettingsStore({ dir: dataDir() });
   // 浏览器工具组（工单 11）：Playwright headless Chromium 任务级复用；
   // 首次使用自动下载（进度打到主进程日志，镜像默认 npmmirror）。
   const browserManager = createBrowserTaskManager({
@@ -773,6 +778,7 @@ void app.whenReady().then(async () => {
       mainWindow?.setBackgroundColor(WINDOW_BACKGROUND[theme]);
     },
   });
+  registerDisplaySettingsHandlers({ store: displaySettingsStore });
   registerMcpHandlers(mcpService);
   // 输入队列（票 01 / ADR 0013）：与管理库同文件的独立连接（ADR 0014 新库文件名）
   const queueStore = createSqliteInputQueueStore(

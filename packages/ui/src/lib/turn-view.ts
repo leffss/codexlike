@@ -456,3 +456,123 @@ export function foldTurnThinking(
   }
   return output;
 }
+
+/* ------------------------------------------------------------------ */
+/* 只看正文（ADR 0041 二期票 06）：过程段摘要                            */
+
+/** 段自身耗时（endedAt - at）；缺任一时点返回 null（该段不计入摘要用时） */
+function segmentDurationMs(segment: MessageSegment): number | null {
+  if (segment.at === undefined) return null;
+  const endedAt = (segment as { endedAt?: unknown }).endedAt;
+  if (typeof endedAt !== "number") return null;
+  return Math.max(0, endedAt - segment.at);
+}
+
+/** 过程段是否被「只看正文」收起：失败卡、错误、交互、compact 摘要与最终正文除外 */
+function isHideableSegment(
+  segment: MessageSegment,
+  finalAssistantId: string | null
+): boolean {
+  switch (segment.kind) {
+    case "thinking":
+      return true;
+    case "assistant":
+      // 轮内最后一段正文是最终正文，始终直接可见；其余是中间正文过程段
+      return segment.id !== finalAssistantId;
+    case "tool-call":
+      return segment.isError !== true;
+    case "subagent":
+    case "terminal":
+    case "goal-verification":
+    case "status":
+      return true;
+    case "error":
+    case "interaction":
+    case "compact-summary":
+    case "user":
+      return false;
+  }
+}
+
+/**
+ * 呈现序列条目是否可被「只看正文」摘要收起。失败工具卡（含旧数据同类组
+ * 与 terminal_read 锚点里的失败卡）与交互/错误/compact 摘要保持常驻，
+ * 避免把错误藏进摘要；其余思考、工具、中间正文、子代理/终端标记等过程段
+ * 均可收起。
+ */
+export function isHideableProcessItem(
+  item: ToolSequenceItem,
+  finalAssistantId: string | null
+): boolean {
+  switch (item.kind) {
+    case "thinking-fold":
+      return true;
+    case "terminal-read":
+      return item.calls.every((call) => call.isError !== true);
+    case "group":
+      // 旧数据同类组可能含失败卡（ADR 0041 回退）：含失败时整组常驻
+      return !item.hasError;
+    case "single":
+      return item.segment.isError !== true;
+    case "passthrough":
+      return isHideableSegment(item.segment, finalAssistantId);
+  }
+}
+
+/** 呈现条目覆盖的原始消息段（摘要段数与用时按段统计） */
+function itemSegments(item: ToolSequenceItem): MessageSegment[] {
+  switch (item.kind) {
+    case "single":
+    case "passthrough":
+      return [item.segment];
+    case "group":
+      return item.segments;
+    case "terminal-read":
+      return item.calls;
+    case "thinking-fold":
+      return item.segments;
+  }
+}
+
+/** 「只看正文」单轮摘要：被收起段数 + 这些段 endedAt - at 之和 + 首个可收起项位置 */
+export interface ProcessSummary {
+  /** 被收起的消息段数（组/锚点按内部各段累计；常驻可见项不计） */
+  count: number;
+  /** 被收起段各自 endedAt - at 之和；全部缺打点时为 null（省略用时） */
+  durationMs: number | null;
+  /** 首个可收起过程项在呈现序列中的下标（摘要行落位） */
+  firstIndex: number;
+}
+
+/**
+ * 计算「只看正文」摘要（ADR 0041 二期票 06）：只统计会被收起的段，
+ * 失败卡/交互/错误/compact 摘要/最终正文不计入；没有可收起过程段时返回
+ * null（不渲染摘要，轮次保持原样）。摘要默认收起，展开由渲染层记忆。
+ */
+export function summarizeProcessItems(
+  items: ToolSequenceItem[],
+  finalAssistantId: string | null
+): ProcessSummary | null {
+  let count = 0;
+  let durationMs = 0;
+  let timed = 0;
+  let firstIndex = -1;
+  for (const [index, item] of items.entries()) {
+    if (!isHideableProcessItem(item, finalAssistantId)) continue;
+    if (firstIndex === -1) firstIndex = index;
+    const segments = itemSegments(item);
+    count += segments.length;
+    for (const segment of segments) {
+      const duration = segmentDurationMs(segment);
+      if (duration === null) continue;
+      durationMs += duration;
+      timed += 1;
+    }
+  }
+  if (firstIndex === -1) return null;
+  return {
+    count,
+    durationMs: timed === 0 ? null : durationMs,
+    firstIndex,
+  };
+}

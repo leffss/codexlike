@@ -47,6 +47,7 @@
     "test:e2e:input-queue-composer": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:input-queue-composer",
     "test:e2e:voice": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:voice",
     "test:e2e:process-segments": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:process-segments",
+    "test:e2e:final-text-only": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:final-text-only",
     "test:e2e:packaged": "pnpm --filter @codexlike/desktop run test:e2e:packaged",
     "test:e2e:credentials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:credentials",
     "prepare": "husky",

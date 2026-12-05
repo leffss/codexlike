@@ -207,6 +207,11 @@ function installBrowserStub(): void {
         return theme;
       },
     },
+    displaySettings: {
+      // 形状对齐真实 IPC 契约（ADR 0041 二期票 06）：只看正文默认关闭
+      get: async () => ({ finalTextOnly: false }),
+      set: async (input: { finalTextOnly: boolean }) => input,
+    },
     traySettings: {
       // 形状对齐真实 IPC 契约（托盘轮）：get/set 往返样例值（气泡标志置
       // 已展示，dev 预览不弹）；无 Electron 托盘菜单，订阅恒空——设置页

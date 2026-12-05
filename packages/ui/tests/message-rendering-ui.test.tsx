@@ -800,3 +800,176 @@ describe("思考卡按轮聚合锚点（ADR 0041 二期票 05）", () => {
     expect(screen.queryByTestId("thinking-fold-duration")).toBeNull();
   });
 });
+
+describe("只看正文开关（ADR 0041 二期票 06）", () => {
+  function think(
+    id: string,
+    at: number | undefined,
+    extra: Partial<ThinkingSegment> = {}
+  ): ThinkingSegment {
+    return {
+      kind: "thinking",
+      id,
+      seq: 1,
+      turnId: "u1",
+      responseId: "u1",
+      content: `思考 ${id}`,
+      at,
+      ...extra,
+    };
+  }
+
+  function assistant(
+    id: string,
+    content: string,
+    at?: number,
+    extra: Partial<AssistantSegment> = {}
+  ): AssistantSegment {
+    return {
+      kind: "assistant",
+      id,
+      seq: 1,
+      turnId: "u1",
+      responseId: "u1",
+      content,
+      at,
+      ...extra,
+    };
+  }
+
+  function interaction(id: string): InteractionSegment {
+    return {
+      kind: "interaction",
+      id,
+      seq: 1,
+      turnId: "u1",
+      responseId: null,
+      interaction: {
+        request: {
+          id: `approval-${id}`,
+          taskId: "s1",
+          turnId: "u1",
+          toolCallId: "ask-1",
+          kind: "approval",
+          source: { kind: "main" },
+          createdAt: "2026-12-05T08:00:00Z",
+          toolName: "run_terminal_command",
+          command: "pnpm test",
+          commandWord: "pnpm",
+        },
+        status: "pending",
+        response: null,
+        resolvedAt: null,
+        cancelReason: null,
+      },
+    };
+  }
+
+  /**
+   * 一轮完整过程：2 张思考卡（折叠锚点）、1 段中间正文、2 张同轮成功卡
+   * （轮组）、1 张失败卡（常驻）、1 个交互问答（常驻）、最终正文。
+   */
+  function baseItems(): MessageSegment[] {
+    return [
+      userMessage(),
+      think("t1", 1_000, { endedAt: 2_000 }),
+      think("t2", 2_500, { endedAt: 3_000 }),
+      assistant("mid", "中间正文", 3_100, { endedAt: 3_600 }),
+      tool("c1", {
+        toolRoundId: "r1",
+        at: 4_000,
+        endedAt: 4_500,
+      }),
+      tool("c2", {
+        toolRoundId: "r1",
+        at: 4_500,
+        endedAt: 5_000,
+      }),
+      tool("fail", {
+        toolRoundId: "r1",
+        at: 5_100,
+        endedAt: 5_500,
+        isError: true,
+        output: "命令执行失败",
+      }),
+      interaction("ask-1"),
+      assistant("final", "最终正文", 6_000),
+    ];
+  }
+
+  it("开启后过程收成一行摘要：失败卡/交互/最终正文常驻，摘要默认收起且可键盘展开", () => {
+    render(
+      <MessageStream items={baseItems()} taskId="final-text" finalTextOnly />
+    );
+
+    const summary = screen.getByTestId("process-summary");
+    // 2 段思考 + 1 段中间正文 + 2 张轮组工具卡 = 5 段；失败卡/交互/最终正文不计
+    expect(summary.getAttribute("data-count")).toBe("5");
+    const toggle = within(summary).getByTestId("process-summary-toggle");
+    expect(toggle.tagName).toBe("BUTTON");
+    expect((toggle as HTMLButtonElement).type).toBe("button");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toContain("过程 5 段");
+    expect(toggle.textContent).toContain("共 3 秒");
+    // 可聚焦（键盘可达）
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+
+    // 过程段全部收起：思考锚点/中间正文/轮组不挂载；失败卡、交互、最终正文常驻
+    expect(screen.queryByTestId("thinking-fold")).toBeNull();
+    expect(screen.queryByTestId("process-text-block")).toBeNull();
+    expect(screen.queryByTestId("tool-call-group")).toBeNull();
+    const failed = screen.getByTestId("tool-call-card");
+    expect(failed.textContent).toContain("命令执行失败");
+    expect(screen.getByTestId("interaction-history")).toBeTruthy();
+    expect(screen.getByTestId("message-assistant").textContent).toContain(
+      "最终正文"
+    );
+    expect(screen.queryByText("中间正文")).toBeNull();
+
+    // 展开摘要：完整过程序列按原样回归；摘要行保留为可再次收起的组头
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByTestId("thinking-fold")).toBeTruthy();
+    expect(screen.getByTestId("process-text-block")).toBeTruthy();
+    expect(screen.getAllByTestId("tool-call-group")).toHaveLength(1);
+    expect(screen.getByTestId("interaction-history")).toBeTruthy();
+    expect(screen.getByTestId("message-assistant").textContent).toContain(
+      "最终正文"
+    );
+    expect(screen.getByTestId("process-summary")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("thinking-fold")).toBeNull();
+    expect(screen.queryByTestId("process-text-block")).toBeNull();
+  });
+
+  it("关闭开关后完全恢复票 02/03/05 的现行呈现", () => {
+    const view = render(
+      <MessageStream items={baseItems()} taskId="restore" finalTextOnly />
+    );
+    expect(screen.getByTestId("process-summary")).toBeTruthy();
+    expect(screen.queryByTestId("thinking-fold")).toBeNull();
+
+    view.rerender(<MessageStream items={baseItems()} taskId="restore" />);
+    expect(screen.queryByTestId("process-summary")).toBeNull();
+    expect(screen.getByTestId("thinking-fold")).toBeTruthy();
+    expect(screen.getByTestId("process-text-block")).toBeTruthy();
+    expect(screen.getAllByTestId("tool-call-group")).toHaveLength(1);
+    expect(screen.getByTestId("interaction-history")).toBeTruthy();
+    expect(screen.getByText("中间正文")).toBeTruthy();
+  });
+
+  it("没有可收起过程段时不渲染摘要（只有最终正文）", () => {
+    render(
+      <MessageStream
+        items={[userMessage(), assistant("final", "只有最终正文", 0)]}
+        taskId="final-only"
+        finalTextOnly
+      />
+    );
+    expect(screen.queryByTestId("process-summary")).toBeNull();
+    expect(screen.getByText("只有最终正文")).toBeTruthy();
+  });
+});
