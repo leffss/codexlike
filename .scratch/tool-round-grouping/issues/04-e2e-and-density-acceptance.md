@@ -11,3 +11,8 @@
 - [ ] 记录 p50 / p90 / max 观察值；降幅不足 60% 时用实测校准并更新 ADR 0041
 - [ ] agent-core 单测、UI 单测、相关 e2e 全部通过（直接取退出码，不接管道）
 - [ ] 统计脚本与结果留在本特性 `.scratch` 目录，可复核
+
+## Comments
+
+- 2026-12-05 实现者验收：`process-segments` e2e 已覆盖「同轮多调用 → 第 N 轮工具调用 · M 个调用」组头、展开见原卡/收起、失败卡组外单列且同轮前后两组 `data-round-number` 相同（`data-tool-round-id` 相同）、运行中轮次不成组、重启恢复轮组无用时、旧数据（无 `toolRoundId`）维持同类相邻旧组且无轮组头。相关场景 `process-segments` / `tool-result-specials` / `computer-use` / `work-plan` / `message-order` 全部实跑通过；UI 单测 927 通过。
+- A/B 统计（`density.stats.test.ts`，结果 `density-results.json`，记录 `acceptance.md`）：agent-core 脚本化新跑 5 个任务 / 15 轮 / 273 次工具调用 / 60 个工具轮次，全部带 `toolRoundId`。旧「同类相邻」231 行、新「按轮聚合」81 行，降幅 64.9%（≥60%）；p50 15→5、p90 17→7、max 17→7。目标达成，未修改 ADR 0041。

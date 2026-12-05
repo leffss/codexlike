@@ -96,9 +96,21 @@ try {
     "计划胶囊收起时显示保存故障"
   );
   const group = stream.getByTestId("tool-call-group");
+  assert((await group.count()) === 1, "同轮两张成功 read_file 应成一个轮组");
+  assert(
+    (await group.getAttribute("data-count")) === "2" &&
+      (await group.getAttribute("data-round-number")) === "1",
+    "轮组应聚合第 1 轮的两张成功 read_file"
+  );
+  assert(
+    (await group.getByTestId("tool-call-round-title").textContent())?.includes(
+      "第 1 轮工具调用 · 2 个调用"
+    ) === true,
+    "轮组头应显示轮次序号与调用数"
+  );
   assert(
     (await group.textContent()).includes(warning),
-    "主任务收起分组显示保存故障"
+    "主任务收起轮组显示保存故障"
   );
   await group.getByTestId("tool-call-group-toggle").click();
   const success = group.getByTestId("tool-call-card").first();
@@ -114,7 +126,19 @@ try {
     ).includes("text-warn-fg"),
     "成功操作保存故障为警告色"
   );
-  const failure = group.getByTestId("tool-call-card").last();
+  // ADR 0041：失败卡析出轮组、组外单列常驻
+  const failure = stream
+    .locator('[data-testid="tool-call-card"]')
+    .filter({ hasText: "missing.txt" });
+  assert((await failure.count()) === 1, "失败卡应在组外单列");
+  assert(
+    await failure.evaluate(
+      (node) =>
+        node.closest('[data-testid="tool-call-group"]') === null &&
+        node.closest('[data-testid="tool-call-group-items"]') === null
+    ),
+    "失败卡不得被轮组吞掉"
+  );
   assert(
     (await failure.getByTestId("tool-call-status").textContent()).includes(
       "失败："

@@ -1,16 +1,21 @@
-// E2E 过程段逐段呈现（ADR 0015，GLOSSARY「轮次」「过程段」；取代原
-// worked-history.mjs 的已工作折叠区场景）：
+// E2E 过程段逐段呈现（ADR 0015，GLOSSARY「轮次」「过程段」；ADR 0041
+// 工具调用按工具轮次成组）：
 // 1) 轮完成后过程段平铺常驻：思考/中间正文卡/工具组各自显示段耗时，
 //    被隔断的中间正文以过程卡（默认收起、摘要行回看）呈现；
 // 2) 运行中的工具卡默认单行，手动展开后完成仍保持展开；
-// 3) 连续同类工具呈统计分组（组头计数、含失败标记），展开组仍由原卡片
-//    渲染，工具卡摘要行带耗时，失败详情在状态位可查；
-// 4) 中断终态保留部分正文（可复制），错误终态正文不伪装成功。
+// 3) 同一工具轮次的多张成功卡收成「第 N 轮工具调用 · M 个调用」组头，
+//    展开组仍由原卡片渲染；失败卡析出组外单列常驻，同一轮次被失败卡
+//    切成前后两组（组号相同）；
+// 4) 重启恢复后轮组仍按 toolRoundId 还原、组头无用时（恢复记录缺结束时刻）；
+// 5) 旧数据 fixture（无 toolRoundId）维持同类相邻旧组、不出现轮组头；
+// 6) 中断终态保留部分正文（可复制），错误终态正文不伪装成功。
 // 运行：pnpm test:e2e:process-segments（先 pnpm build）。
+import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { DatabaseSync } from "node:sqlite";
 
 import {
   assert,
@@ -34,36 +39,101 @@ async function segmentOrder(window) {
   });
 }
 
+/**
+ * 同一 finish 帧连续下发多个 tool_call（ADR 0041 的「工具轮次」= 一次模型
+ * 响应发出的整批调用；helpers 的 toolCallRound 只发单个调用，造不出轮组）。
+ */
+function multiToolRound(ctx, calls) {
+  ctx.send({
+    delta: {
+      tool_calls: calls.map(([id, name, args], index) => ({
+        index,
+        id,
+        type: "function",
+        function: { name, arguments: JSON.stringify(args) },
+      })),
+    },
+    finish_reason: null,
+  });
+  setTimeout(() => ctx.finishWith("tool_calls"), 20);
+}
+
+const LEGACY_USER = "旧数据分组说明标记：连续读取两个文件";
+const LEGACY_REPLY = "旧数据分组收尾标记。";
+
+/**
+ * 旧数据 fixture（ADR 0041 回退规则）：应用已退出后向首个任务追加
+ * 「user → 两条无 tool_round_id 的 read_file → assistant」。插入时省略
+ * tool_round_id 列（默认 NULL），模拟升级前的历史记录。
+ */
+function injectLegacyToolGroup(dbPath) {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const task = db
+      .prepare("SELECT id FROM tasks ORDER BY created_at, rowid LIMIT 1")
+      .get();
+    assert(task?.id, "应存在可注入旧数据的任务");
+    const base = Date.now() + 60_000;
+    const at = (offset) => new Date(base + offset).toISOString();
+    db.prepare(
+      "INSERT INTO messages (id, task_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)"
+    ).run(randomUUID(), task.id, LEGACY_USER, at(1000));
+    ["legacy-a.txt", "legacy-b.txt"].forEach((path, index) => {
+      db.prepare(
+        "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, created_at) VALUES (?, ?, 'read_file', ?, ?, 0, ?)"
+      ).run(
+        randomUUID(),
+        task.id,
+        JSON.stringify({ path }),
+        `旧数据内容 ${path}`,
+        at(2000 + index * 1000)
+      );
+    });
+    db.prepare(
+      "INSERT INTO messages (id, task_id, role, content, created_at) VALUES (?, ?, 'assistant', ?, ?)"
+    ).run(randomUUID(), task.id, LEGACY_REPLY, at(5000));
+  } finally {
+    db.close();
+  }
+}
+
 async function main() {
   const { server, port, seenBodies } = await startMockProvider(
     (ctx, { index }) => {
       if (index === 1) {
-        // 第 1 轮开始：思考 → 中间正文 → 第一个 read_file
+        // 工具轮次 1：思考 → 中间正文 → 同一响应下发 5 个 read_file
+        // （成功、成功、失败、成功、成功）——失败卡把同一轮次切成前后两组
         ctx.send({
           delta: { reasoning_content: "先规划读哪些文件" },
           finish_reason: null,
         });
         ctx.send({ delta: { content: "先读文件，" }, finish_reason: null });
-        ctx.toolCallRound("worked-c1", "read_file", { path: "note.txt" });
+        multiToolRound(ctx, [
+          ["worked-c1", "read_file", { path: "note.txt" }],
+          ["worked-c2", "read_file", { path: "note2.txt" }],
+          ["worked-c3", "read_file", { path: "missing.txt" }],
+          ["worked-c4", "read_file", { path: "note.txt" }],
+          ["worked-c5", "read_file", { path: "note2.txt" }],
+        ]);
         return;
       }
       if (index === 2) {
-        ctx.toolCallRound("worked-c2", "read_file", { path: "note2.txt" });
+        // 工具轮次 2：同轮一个快读 + 一个慢命令（约 2 秒）。
+        // 慢命令运行期间整轮逐卡单行显示；结束后因退出码 7 为失败卡，
+        // 该轮不成组（失败卡不进组，与轮次 1 的组形成对照）。
+        multiToolRound(ctx, [
+          ["worked-c6", "read_file", { path: "note.txt" }],
+          [
+            "worked-c7",
+            "run_terminal_command",
+            {
+              command: "node slow.js #" + "中".repeat(4000) + "parameter-tail",
+            },
+          ],
+        ]);
         return;
       }
       if (index === 3) {
-        // 连续第三个同类（目标缺失 → 失败卡，验证组头「含失败」与失败详情）
-        ctx.toolCallRound("worked-c3", "read_file", { path: "missing.txt" });
-        return;
-      }
-      if (index === 4) {
-        // 慢速命令（约 2 秒）：给「运行中工具卡默认展开」留出观察窗口
-        ctx.toolCallRound("worked-c4", "run_terminal_command", {
-          command: "node slow.js #" + "中".repeat(4000) + "parameter-tail",
-        });
-        return;
-      }
-      if (index === 5) {
         // 第 1 轮收尾：再思考 → 最终正文
         ctx.send({
           delta: { reasoning_content: "读完了，做个结论" },
@@ -72,7 +142,7 @@ async function main() {
         ctx.textRound("调研完成：文件都看过了");
         return;
       }
-      if (index === 6) {
+      if (index === 4) {
         // 第 2 条消息：思考 + 慢速长文（供中途停止）
         ctx.send({
           delta: { reasoning_content: "开始写长文" },
@@ -84,7 +154,7 @@ async function main() {
         );
         return;
       }
-      if (index === 7) {
+      if (index === 5) {
         ctx.send({
           delta: { content: "失败前保留的正文" },
           finish_reason: null,
@@ -92,7 +162,7 @@ async function main() {
         ctx.toolCallRound("failed-c1", "read_file", { path: "note.txt" });
         return;
       }
-      if (index === 8) {
+      if (index === 6) {
         ctx.res.writeHead(401, { "content-type": "application/json" });
         ctx.res.end(
           JSON.stringify({
@@ -165,6 +235,15 @@ async function main() {
       ),
       "运行时已按需读取原参数，且大参数按页显示"
     );
+    // 运行中的工具轮次不提前成组：轮次 2 的慢命令还在跑，整轮成员逐卡单行
+    // 显示（轮次 1 已完成的两组照常存在，但不能出现「第 2 轮」组头）。
+    assert(
+      (await window
+        .getByTestId("tool-call-round-title")
+        .filter({ hasText: "第 2 轮工具调用" })
+        .count()) === 0,
+      "运行中的工具轮次不得提前收成组头"
+    );
     console.log("[e2e] 运行中的工具卡默认单行，用户可展开详情");
 
     // ---- 场景 1：轮完成后过程段平铺常驻，各段自带工时 ----
@@ -172,10 +251,10 @@ async function main() {
       .getByTestId("message-assistant")
       .getByText("调研完成：文件都看过了")
       .waitFor({ timeout: 30_000 });
-    for (let tick = 0; tick < 100 && seenBodies.length < 5; tick++) {
+    for (let tick = 0; tick < 100 && seenBodies.length < 3; tick++) {
       await new Promise((r) => setTimeout(r, 100));
     }
-    assert(seenBodies.length === 5, `预期 5 个请求，实际 ${seenBodies.length}`);
+    assert(seenBodies.length === 3, `预期 3 个请求，实际 ${seenBodies.length}`);
     await new Promise((r) => setTimeout(r, 300));
 
     assert(
@@ -194,9 +273,9 @@ async function main() {
       status.includes("snapshot-failure-tail") && status.includes("退出码 7"),
       "失败摘要直接显示错误与退出码"
     );
-    const commandResult = JSON.parse(seenBodies[4]).messages.find(
+    const commandResult = JSON.parse(seenBodies[2]).messages.find(
       (message) =>
-        message.role === "tool" && message.tool_call_id === "worked-c4"
+        message.role === "tool" && message.tool_call_id === "worked-c7"
     );
     assert(
       Buffer.byteLength(commandResult.content) <= 8192,
@@ -247,10 +326,13 @@ async function main() {
           "process-text-block",
           "tool-call-group",
           "tool-call-card",
+          "tool-call-group",
+          "tool-call-card",
+          "tool-call-card",
           "thinking-block",
           "message-assistant",
         ]),
-      `轮完成后过程段应平铺常驻（思考/中间正文卡/工具组/单卡/思考/最终正文）：${JSON.stringify(order)}`
+      `轮完成后过程段应平铺常驻（思考/中间正文卡/轮组/失败卡/轮组/单卡/思考/最终正文）：${JSON.stringify(order)}`
     );
 
     // 各段自带耗时：思考卡、中间正文卡、单张工具卡摘要行、组头跨度
@@ -279,46 +361,107 @@ async function main() {
       "单张工具卡摘要行应显示耗时"
     );
     assert(
-      (await window.getByTestId("tool-call-group-duration").count()) === 1,
-      "工具组组头应显示跨度汇总"
+      (await window.getByTestId("tool-call-group-duration").count()) === 2,
+      "两个轮组组头都应显示跨度汇总"
     );
     console.log("[e2e] 过程段平铺常驻：思考/中间正文卡/工具卡逐段自带耗时");
 
-    // ---- 场景 2：连续同类工具统计分组 + 失败详情 ----
-    const group = window.getByTestId("tool-call-group");
-    assert((await group.count()) === 1, "应有一个连续同类工具统计组");
+    // ---- 场景 2：按工具轮次成组 + 失败卡析出（ADR 0041）----
+    const groups = window.getByTestId("tool-call-group");
     assert(
-      (await group.getAttribute("data-tool-name")) === "read_file" &&
-        (await group.getAttribute("data-count")) === "3",
-      "组头应统计 read_file × 3"
+      (await groups.count()) === 2,
+      `同一轮次的成功卡应被失败卡切成前后两组，实际 ${await groups.count()} 组`
+    );
+    const roundTitles = window.getByTestId("tool-call-round-title");
+    assert(
+      (await roundTitles.count()) === 2,
+      "两个轮组头都应显示「第 N 轮工具调用」标题"
+    );
+    for (let i = 0; i < 2; i++) {
+      const group = groups.nth(i);
+      assert(
+        (await group.getAttribute("data-tool-name")) === "read_file" &&
+          (await group.getAttribute("data-count")) === "2" &&
+          (await group.getAttribute("data-round-number")) === "1",
+        `轮组应统计第 1 轮的成功调用 × 2：${JSON.stringify({
+          toolName: await group.getAttribute("data-tool-name"),
+          count: await group.getAttribute("data-count"),
+          round: await group.getAttribute("data-round-number"),
+        })}`
+      );
+      const title = await group
+        .getByTestId("tool-call-round-title")
+        .textContent();
+      assert(
+        title === "第 1 轮工具调用 · 2 个调用",
+        `轮组头文案应为「第 1 轮工具调用 · 2 个调用」，实际 ${JSON.stringify(title)}`
+      );
+      assert(
+        (await group.getByTestId("tool-call-group-name").count()) === 0,
+        "轮组不应再显示旧版「工具名 × 计数」标题"
+      );
+    }
+    const roundIds = await Promise.all(
+      [0, 1].map((i) => groups.nth(i).getAttribute("data-tool-round-id"))
     );
     assert(
-      (await window.getByTestId("tool-call-group-error").count()) === 1,
-      "组内含失败卡时组头应有「含失败」标记"
+      typeof roundIds[0] === "string" &&
+        roundIds[0] !== "" &&
+        roundIds[0] === roundIds[1],
+      `失败卡前后两组应指向同一工具轮次：${JSON.stringify(roundIds)}`
     );
     assert(
-      (await window.getByTestId("tool-call-card").count()) === 1,
-      "组收起时除组外单卡外不应渲染组内原卡片"
+      (await window.getByTestId("tool-call-group-error").count()) === 0,
+      "失败卡不进入轮组，组头不应出现「含失败」"
     );
-    // 组头是单行行族、无展开体：只校验标题文字左缘（与工具卡徽章同口径，
-    // 避免「apply_patch × N」组头比相邻已思考标题多缩进）
-    await assertCollapseInsets(
-      group.getByTestId("tool-call-group-toggle"),
-      "工具组组头",
-      { title: group.getByTestId("tool-call-group-name") }
+    assert(
+      (await window.getByTestId("tool-call-group-items").count()) === 0,
+      "轮组默认收起，组内原卡不挂载"
     );
 
-    // 展开组：3 张原卡，可展开看输出；失败卡状态位悬停可查错误详情
-    await group.getByTestId("tool-call-group-toggle").click();
-    await window.getByTestId("tool-call-group-items").waitFor();
-    const cards = window.getByTestId("tool-call-card");
-    assert((await cards.count()) === 4, "展开组后应有 4 张原卡片（3+1）");
-    const firstCard = cards.nth(0);
+    // 失败卡单列常驻：组收起时仍能看到失败卡，且它不在任何组内
+    const failedCard = window
+      .locator('[data-testid="tool-call-card"]')
+      .filter({ hasText: "missing.txt" });
+    assert(
+      (await failedCard.count()) === 1 && (await failedCard.isVisible()),
+      "失败卡应在组外单列常驻可见"
+    );
+    assert(
+      await failedCard.evaluate(
+        (node) =>
+          node.closest('[data-testid="tool-call-group"]') === null &&
+          node.closest('[data-testid="tool-call-group-items"]') === null
+      ),
+      "失败卡不得被轮组吞掉"
+    );
+    // 组头是单行行族、无展开体：只校验标题文字左缘（与工具卡徽章同口径）
+    await assertCollapseInsets(
+      groups.nth(0).getByTestId("tool-call-group-toggle"),
+      "轮组组头",
+      { title: groups.nth(0).getByTestId("tool-call-round-title") }
+    );
+
+    // 展开组：原工具卡可见；内层卡开合不得收起组；再次点组头收起
+    const firstGroup = groups.nth(0);
+    await firstGroup.getByTestId("tool-call-group-toggle").click();
+    await firstGroup.getByTestId("tool-call-group-items").waitFor();
+    assert(
+      (await firstGroup.getByTestId("tool-call-card").count()) === 2,
+      "展开轮组后应渲染原来的 2 张工具卡"
+    );
+    const firstCard = firstGroup.getByTestId("tool-call-card").first();
     await firstCard.getByTestId("tool-call-toggle").click();
     await firstCard.getByText("第一个文件内容").waitFor({ timeout: 10_000 });
     assert(
+      (await firstGroup
+        .getByTestId("tool-call-group-toggle")
+        .getAttribute("aria-expanded")) === "true",
+      "展开内层工具卡不得收起轮组"
+    );
+    assert(
       (await firstCard.getByTestId("tool-call-duration").count()) === 1,
-      "工具卡摘要行应显示耗时"
+      "组内工具卡摘要行应显示耗时"
     );
     // 折叠卡内距契约（2026-11-26 用户反馈）：已思考/过程段与工具卡同基准——
     // 摘要标题文字左缘 26px、展开体正文左缘 28px。工具卡即基准卡。
@@ -340,9 +483,17 @@ async function main() {
       title: firstCard.getByTestId("tool-call-name"),
       body: firstCard.getByTestId("tool-call-body"),
     });
-    const failedCard = window
-      .locator('[data-testid="tool-call-card"]')
-      .filter({ hasText: "missing.txt" });
+    await firstGroup.getByTestId("tool-call-group-toggle").click();
+    await firstGroup
+      .getByTestId("tool-call-group-items")
+      .waitFor({ state: "detached" });
+    assert(
+      (await firstGroup
+        .getByTestId("tool-call-group-toggle")
+        .getAttribute("aria-expanded")) === "false",
+      "再次点组头应收起轮组"
+    );
+    // 失败卡状态位悬停可查错误详情（组外单卡行为不变）
     await failedCard.getByTestId("tool-call-toggle").click();
     const failedStatus = failedCard.getByTestId("tool-call-status");
     assert(
@@ -354,7 +505,17 @@ async function main() {
       failedDetail !== null && failedDetail.length > 0,
       "失败详情应在状态位可查（悬停提示）"
     );
-    console.log("[e2e] 连续同类统计分组 + 原卡渲染 + 耗时/失败详情");
+    // 轮次 2 的慢命令退出码 7 为失败，失败卡不进组 → 不出现「第 2 轮」组头
+    assert(
+      (await window
+        .getByTestId("tool-call-round-title")
+        .filter({ hasText: "第 2 轮工具调用" })
+        .count()) === 0,
+      "含失败卡的轮次不应成组"
+    );
+    console.log(
+      "[e2e] 按工具轮次成组 + 失败卡析出单列 + 原卡渲染 + 耗时/失败详情"
+    );
 
     // ---- 场景 3：中断终态保留部分正文（可复制），思考卡收起 ----
     await window.evaluate(() => {
@@ -488,6 +649,37 @@ async function main() {
       '[data-testid="tool-call-card"][data-tool-name="run_terminal_command"]'
     );
     await recovered.waitFor({ timeout: 20_000 });
+    // 轮组从 tool_round_id 恢复：组头仍在、仍按轮聚合；恢复记录只有
+    // startedAt（缺 endedAt），组头不显示用时；默认收起不挂载原卡。
+    const restoredGroups = window.getByTestId("tool-call-group");
+    assert(
+      (await restoredGroups.count()) === 2,
+      `重启恢复后应按工具轮次恢复两个组，实际 ${await restoredGroups.count()} 组`
+    );
+    assert(
+      (await window.getByTestId("tool-call-round-title").count()) === 2,
+      "重启恢复后组头仍显示「第 N 轮工具调用」"
+    );
+    assert(
+      (await window.getByTestId("tool-call-group-duration").count()) === 0,
+      "恢复记录缺少结束时刻，组头不应显示用时"
+    );
+    assert(
+      (await window.getByTestId("tool-call-group-items").count()) === 0,
+      "恢复后轮组默认收起"
+    );
+    await restoredGroups.first().getByTestId("tool-call-group-toggle").click();
+    await restoredGroups.first().getByTestId("tool-call-group-items").waitFor();
+    assert(
+      (await restoredGroups.first().getByTestId("tool-call-card").count()) ===
+        2,
+      "恢复后展开轮组仍见原来的两张工具卡"
+    );
+    await restoredGroups.first().getByTestId("tool-call-group-toggle").click();
+    await restoredGroups
+      .first()
+      .getByTestId("tool-call-group-items")
+      .waitFor({ state: "detached" });
     assert(
       (await recovered.getByTestId("tool-call-body").count()) === 0,
       "重启恢复工具默认收起"
@@ -508,7 +700,67 @@ async function main() {
       seenBodies.length === requestCountBeforeRestart,
       "重启和查看原次详情不重新执行工具或请求模型"
     );
-    console.log("[e2e] 重启后按需详情及分页仍可读取，没有重跑原命令");
+    console.log("[e2e] 重启后轮组恢复、按需详情及分页仍可读取，没有重跑原命令");
+    await closeApp(app);
+
+    // ---- 场景 5：旧数据 fixture（无 toolRoundId）维持同类相邻旧组 ----
+    injectLegacyToolGroup(join(homeDir, "task-workbench.db"));
+    const legacyLaunch = await launchApp({ homeDir });
+    app = legacyLaunch.app;
+    window = legacyLaunch.window;
+    await window
+      .getByTestId("task-item")
+      .filter({ hasText: "调研这些文件" })
+      .first()
+      .click();
+    await window
+      .getByTestId("message-user")
+      .filter({ hasText: LEGACY_USER })
+      .waitFor({ timeout: 20_000 });
+    await window
+      .getByTestId("message-assistant")
+      .filter({ hasText: LEGACY_REPLY })
+      .first()
+      .waitFor({ timeout: 20_000 });
+    const legacyGroup = window
+      .getByTestId("tool-call-group")
+      .filter({ has: window.getByTestId("tool-call-group-name") });
+    assert(
+      (await legacyGroup.count()) === 1,
+      `旧数据应维持一个同类相邻旧组，实际 ${await legacyGroup.count()} 组`
+    );
+    assert(
+      (await legacyGroup.getAttribute("data-tool-name")) === "read_file" &&
+        (await legacyGroup.getAttribute("data-count")) === "2" &&
+        (await legacyGroup.getAttribute("data-tool-round-id")) === null &&
+        (await legacyGroup.getAttribute("data-round-number")) === null,
+      "旧组应统计 read_file × 2，且不带工具轮次标识"
+    );
+    assert(
+      (await legacyGroup.getByTestId("tool-call-round-title").count()) === 0,
+      "旧数据不得出现「第 N 轮工具调用」组头"
+    );
+    assert(
+      (
+        await legacyGroup.getByTestId("tool-call-group-name").textContent()
+      )?.includes("read_file") === true,
+      "旧组组头仍显示工具名"
+    );
+    assert(
+      (await window.getByTestId("tool-call-round-title").count()) === 2,
+      "旧数据注入不应影响新任务的轮组呈现"
+    );
+    assert(
+      (await window.getByTestId("tool-call-group-items").count()) === 0,
+      "旧组同样默认收起"
+    );
+    await legacyGroup.getByTestId("tool-call-group-toggle").click();
+    await legacyGroup.getByTestId("tool-call-group-items").waitFor();
+    assert(
+      (await legacyGroup.getByTestId("tool-call-card").count()) === 2,
+      "展开旧组后应见两张旧工具卡"
+    );
+    console.log("[e2e] 旧数据无 toolRoundId：维持同类相邻旧组，不出现轮组头");
     await closeApp(app);
     console.log("[e2e] 过程段逐段呈现场景通过 ✅");
   } catch (error) {
