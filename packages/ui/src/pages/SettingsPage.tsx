@@ -1,3 +1,4 @@
+import { NotificationSettingsSection } from "../components/NotificationSettingsSection";
 import { useEffect, useState } from "react";
 
 import {
@@ -37,6 +38,7 @@ export function SettingsPage() {
       sections={{
         appearance: <ThemeSettingsSection />,
         startup: <TraySettingsSection />,
+        notifications: <NotificationSettingsSection />,
         models: <ModelSettingsSection />,
         subagents: <SubagentSettingsSection />,
         execution: <ExecutionSettingsSection />,

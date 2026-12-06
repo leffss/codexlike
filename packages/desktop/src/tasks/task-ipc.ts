@@ -1,3 +1,4 @@
+import type { TaskNotifications } from "../notifications/task-notifications";
 import { latestProposedPlan } from "@codexlike/agent-core/node";
 import { parseCollaborationMode } from "@codexlike/agent-core";
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
@@ -74,6 +75,7 @@ import {
 /** 注册任务相关 IPC 指令；事件流经 task:events 推送给主窗口 */
 export function registerTaskHandlers(options: {
   manager: TaskManager;
+  notifications?: TaskNotifications;
   profiles: ProfileStore;
   getWindow: () => BrowserWindow | null;
   /** 队列状态属于任务：所有工作台窗口都接收同一权威事件。 */
@@ -210,6 +212,7 @@ export function registerTaskHandlers(options: {
     // 任务排队态（票 02）不属于执行现场：信封活动态统一走 activityOf 单点
     // 取数叠加 queued（review 修复 F5：live-tasks 不感知应用级排队）。
     envelope.activity = activityOf(input.taskId);
+    options.notifications?.observe(envelope, manager.get(input.taskId)?.record);
     const win = getWindow();
     if (win !== null && !win.isDestroyed()) {
       win.webContents.send(IPC.taskEvents, envelope);
@@ -2158,6 +2161,7 @@ export function registerTaskHandlers(options: {
     const envelope = liveTasks.accept(taskId, executionId, event);
     if (!envelope) return;
     envelope.activity = activityOf(taskId);
+    options.notifications?.observe(envelope, manager.get(taskId)?.record);
     for (const window of getWindows()) {
       if (!window.isDestroyed()) {
         window.webContents.send(IPC.taskEvents, envelope);

@@ -156,6 +156,9 @@ export function WorkspacePage(props: {
   state?: WorkspaceState;
   /** 启动现场的工作台目标（票03）：冷启动恢复的第一优先级；缺省走现有回退链 */
   initialTarget?: WorkbenchTarget | null;
+  notificationNavigation?:
+    import("@codexlike/desktop/ipc").NotificationNavigation | null;
+  onNotificationOpened?(id: string): void;
   /**
    * 消息卡首行右侧的动作组（App 装配）：settingsButton / themeToggle 分开成
    * 槽（右栏开关夹在两者之间——用户指定「设置 ↔ 右栏开关」对调）；
@@ -198,6 +201,14 @@ export function WorkspacePage(props: {
     Record<string, string | null>
   >({});
   const [currentId, setCurrentId] = useState<string | null>(null);
+  useEffect(() => {
+    const api = window.codexlike.notifications;
+    if (!api) return;
+    void api.present(currentId);
+    return () => {
+      void api.present(null);
+    };
+  }, [currentId]);
   const [messages, setMessages] = useState<MessageSegment[]>([]);
   /**
    * 输入队列状态（票 01/02/03，review 重构收拢三元组）：排队条目 + 暂停标志 +
@@ -812,6 +823,32 @@ export function WorkspacePage(props: {
     ]
   );
 
+  const notificationNavigationRef = useRef(props.notificationNavigation);
+  notificationNavigationRef.current = props.notificationNavigation;
+  useEffect(() => {
+    const navigation = props.notificationNavigation;
+    if (!navigation) return;
+    void (async () => {
+      const view = await window.codexlike.tasks.view(navigation.taskId);
+      if (notificationNavigationRef.current?.id !== navigation.id) return;
+      if (view) await openTask(navigation.taskId);
+      else
+        toastState.show("notification-missing-task", {
+          kind: "info",
+          content: "任务已删除",
+        });
+      props.onNotificationOpened?.(navigation.id);
+    })().catch((error: unknown) => {
+      toastState.show("notification-navigation-error", {
+        kind: "error",
+        content: String(error),
+      });
+      props.onNotificationOpened?.(navigation.id);
+    });
+    // A navigation id is consumed once; unrelated render changes do not reopen the task.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.notificationNavigation?.id, openTask, toastState]);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -832,6 +869,7 @@ export function WorkspacePage(props: {
       // 由 App 级 workspaceState.activeTaskId 承载——切设置页卸载本页后重挂
       // 时它仍是用户最后查看的任务，不得以挂载时刻固化的启动目标抢占，否则
       // 拉回旧任务并把它重新写回启动现场。
+      if (notificationNavigationRef.current) return;
       const target = initialTargetRef.current;
       const coldStart =
         workspaceState.activeTaskId === null &&

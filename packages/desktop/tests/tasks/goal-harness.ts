@@ -46,7 +46,8 @@ vi.mock("electron", () => ({
 /** 按 IPC 表键调用主进程 handler（如 ipcInvoke("pendingApprovals", taskId)） */
 export function ipcInvoke(name: string, ...args: unknown[]): any {
   const channel =
-    (IPC.tasks as Record<string, string>)[name] ?? `tasks:${name}`;
+    (IPC.tasks as Record<string, string>)[name] ??
+    (name.includes(":") ? name : `tasks:${name}`);
   const handler = handlers.get(channel);
   if (!handler) throw new Error(`未注册通道 ${channel}`);
   return handler({}, ...args);
@@ -224,6 +225,7 @@ afterEach(async () => {
 export async function setupGoalApp(
   options: {
     admission?: WorktreeAdmission;
+    notifications?: Parameters<typeof registerTaskHandlers>[0]["notifications"];
     concurrencyLimit?: () => number;
     /** 任务可用工具（缺省纯对话）；工具活动与审批用例注入 */
     tools?: ToolDefinition[];
@@ -422,6 +424,7 @@ export async function setupGoalApp(
     } as unknown as BrowserWindow;
     const runtime = registerTaskHandlers({
       admission: options.admission,
+      notifications: options.notifications,
       manager,
       profiles: gatedProfiles,
       getWindow: () => window,

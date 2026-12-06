@@ -212,6 +212,35 @@ function installBrowserStub(): void {
       get: async () => ({ finalTextOnly: false }),
       set: async (input: { finalTextOnly: boolean }) => input,
     },
+    notifications: {
+      // Preview has no OS delivery or navigation; retain the real settings contract.
+      get: async () => ({
+        settings: {
+          enabled: true,
+          interaction: true,
+          completion: true,
+          failure: true,
+          sound: false,
+        },
+        error: null,
+        diagnostic: "浏览器预览不发送系统通知",
+      }),
+      set: async () => ({
+        settings: {
+          enabled: true,
+          interaction: true,
+          completion: true,
+          failure: true,
+          sound: false,
+        },
+        error: null,
+        diagnostic: "浏览器预览不保存通知设置",
+      }),
+      present: async () => {},
+      pending: async () => null,
+      acknowledge: async () => {},
+      onNavigate: () => () => {},
+    },
     traySettings: {
       // 形状对齐真实 IPC 契约（托盘轮）：get/set 往返样例值（气泡标志置
       // 已展示，dev 预览不弹）；无 Electron 托盘菜单，订阅恒空——设置页

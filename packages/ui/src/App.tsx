@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import type { WindowState } from "@codexlike/desktop/ipc";
+import type {
+  NotificationNavigation,
+  WindowState,
+} from "@codexlike/desktop/ipc";
 import type { WorkbenchTarget } from "@codexlike/agent-core";
 import { createWorkspaceState } from "./lib/workspace-state";
 import { subscribeWindowState } from "./lib/window-state";
@@ -165,6 +168,26 @@ function AppShell(props: {
   initialTarget?: WorkbenchTarget | null;
 }) {
   const [view, setView] = useState<View>(props.initialView ?? "workspace");
+  const [notificationNavigation, setNotificationNavigation] =
+    useState<NotificationNavigation | null>(null);
+  useEffect(() => {
+    const api = window.codexlike.notifications;
+    if (!api) return;
+    let active = true;
+    const navigate = (navigation: NotificationNavigation) => {
+      if (!active) return;
+      setNotificationNavigation(navigation);
+      switchViewWithReport("workspace", setView);
+    };
+    const unsubscribe = api.onNavigate(navigate);
+    void api.pending().then((navigation) => {
+      if (navigation) navigate(navigation);
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
   const [workspaceState] = useState(() =>
     createWorkspaceState(window.codexlike.workbench)
   );
@@ -199,6 +222,13 @@ function AppShell(props: {
       state={workspaceState}
       onOpenSettings={() => switchViewWithReport("settings", setView)}
       initialTarget={props.initialTarget}
+      notificationNavigation={notificationNavigation}
+      onNotificationOpened={(id) => {
+        setNotificationNavigation((current) =>
+          current?.id === id ? null : current
+        );
+        void window.codexlike.notifications.acknowledge(id);
+      }}
       chrome={chrome}
     />
   );

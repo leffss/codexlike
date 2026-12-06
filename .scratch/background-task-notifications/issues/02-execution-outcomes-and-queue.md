@@ -27,3 +27,7 @@
 ## Comments
 
 - 2026-12-06：已获用户批准发布，待票 01 完成后实施。
+
+- 2026-12-06 票 01 衔接：系统发送策略在 `packages/desktop/src/notifications/task-notifications.ts#createTaskNotifications`，通过 `registerTaskHandlers({ notifications })` 注入。`emit` 和 `pushTaskEvent` 均在 liveTasks.accept 及 activityOf 归并后调用 observe；当前只处理 interaction-request/resolved，不能在原始 manager 事件前订阅。队列 onChange/执行 end 收尾还需本票接入，尤其 sendingId 已取走但尚未发送不能报空闲。请扩展此共用路径，不另建旁路状态机。
+- 2026-12-06 设置契约：`NotificationSettings { enabled, interaction, completion, failure, sound }`（全 boolean），默认前四 true、sound false；`CodexLikeApi.notifications.get/set` 返回 `{ settings|null, error|null, diagnostic|null }`，读取失败不覆盖旧文件。completion/failure 开关已呈现在设置页并持久化，待本票/票03接入行为；发送体只允许任务当时 title + 固定事件类型，silent=!sound。
+- 2026-12-06 测试入口：`tests/tasks/notification-ipc.test.ts` 使用真实 goal-harness（真实 SQLite/TaskManager、本地模型），新增 notifications 装配参数；只假系统发送/窗口动作。`e2e/notifications.mjs` 已纳入 all，隔离 CODEXLIKE_HOME+CODEXLIKE_TEST_USER_DATA 时 main 装配 recording adapter；主进程测试边界 `globalThis.codexlikeTestNotifications.records/click(index)/fail`，不构造原生 Notification。重建全部产物再跑 E2E；UI testid 为 notifications-{enabled,interaction,completion,failure,sound} 与 notifications-diagnostic。通知点击经 App pending/onNavigate → Workspace 正常 openTask → acknowledge，勿直接改 activeTaskId 或重放请求。

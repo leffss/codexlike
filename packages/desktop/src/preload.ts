@@ -220,6 +220,22 @@ const api: CodexLikeApi = {
     get: () => ipcRenderer.invoke(IPC.displaySettings.get),
     set: (input) => ipcRenderer.invoke(IPC.displaySettings.set, input),
   },
+  notifications: {
+    get: () => ipcRenderer.invoke(IPC.notifications.get),
+    set: (patch) => ipcRenderer.invoke(IPC.notifications.set, patch),
+    present: (id) => ipcRenderer.invoke(IPC.notifications.present, id),
+    pending: () => ipcRenderer.invoke(IPC.notifications.pending),
+    acknowledge: (id) => ipcRenderer.invoke(IPC.notifications.acknowledge, id),
+    onNavigate: (listener) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        navigation: import("./shared/ipc").NotificationNavigation
+      ) => listener(navigation);
+      ipcRenderer.on(IPC.notifications.navigation, handler);
+      return () =>
+        ipcRenderer.removeListener(IPC.notifications.navigation, handler);
+    },
+  },
   traySettings: {
     get: () => ipcRenderer.invoke(IPC.traySettings.get),
     set: (input) => ipcRenderer.invoke(IPC.traySettings.set, input),
