@@ -2266,9 +2266,11 @@ export function registerTaskHandlers(options: {
       executions.size > 0 ||
       manager.list().some((record) => management.execution(record.id)?.running),
     freeze: () => {
+      options.notifications?.suspend();
       exiting = true;
     },
     thaw: () => {
+      options.notifications?.resume();
       exiting = false;
       stopping = false;
       if (admissionStop.signal.aborted) admissionStop = new AbortController();
@@ -2278,6 +2280,7 @@ export function registerTaskHandlers(options: {
       runQueuePump();
     },
     async stopAndDrain() {
+      options.notifications?.close();
       stopping = true;
       admissionStop.abort(new Error("应用正在退出"));
       releaseDeferredStarts();

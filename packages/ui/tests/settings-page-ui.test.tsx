@@ -529,6 +529,14 @@ it("通知设置可搜索，静音默认值与分类可编辑，保存失败可�
     (controls.getByRole("checkbox", { name: "声音" }) as HTMLInputElement)
       .checked
   ).toBe(false);
+  fireEvent.click(controls.getByRole("checkbox", { name: "声音" }));
+  await waitFor(() =>
+    expect(
+      (controls.getByRole("checkbox", { name: "声音" }) as HTMLInputElement)
+        .checked
+    ).toBe(true)
+  );
+  expect(controls.queryByText(/磁盘只读/)).toBeNull();
 });
 
 it("读取通知配置失败时不展示可保存的默认开关", async () => {

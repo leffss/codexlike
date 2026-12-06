@@ -445,6 +445,8 @@ export interface TaskActivity {
 export type TaskListItem = TaskRecord & { activity?: TaskActivity };
 
 export interface TaskView {
+  /** Current archive state captured with the view, independent of sidebar metadata. */
+  archivedAt?: string | null;
   taskId: string;
   autoApprove?: boolean;
   executionId: string | null;

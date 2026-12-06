@@ -1,12 +1,48 @@
 import { describe, it, expect, vi } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  readFileSync,
+  renameSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setupGoalApp, ipcInvoke as invoke } from "./goal-harness";
 import { createTaskNotifications } from "../../src/notifications/task-notifications";
 
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, renameSync: vi.fn(fs.renameSync) };
+});
+
+it("通知设置原子写入失败不覆盖旧偏好，之后可通过同一IPC重试", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "notification-write-retry-"));
+  try {
+    const { registerNotificationHandlers } =
+      await import("../../src/notifications/notification-ipc");
+    await registerNotificationHandlers({
+      dir,
+      getWindow: () => null,
+      showWindow() {},
+    });
+    await invoke("notifications:set", { sound: true });
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw new Error("simulated atomic write failure");
+    });
+    await expect(invoke("notifications:set", { sound: false })).rejects.toThrow(
+      "atomic write failure"
+    );
+    expect((await invoke("notifications:get")).settings.sound).toBe(true);
+    await invoke("notifications:set", { sound: false });
+    expect((await invoke("notifications:get")).settings.sound).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 describe("通知偏好持久化", () => {
-  it("默认静音且全分类开启，保存后新进程可恢复", async () => {
+  it("默认静音且全分类开启，父目录缺失可保存且重新装配能读取", async () => {
     const dir = mkdtempSync(join(tmpdir(), "notifications-"));
     try {
       const { registerNotificationHandlers } =
@@ -301,4 +337,63 @@ it("发送失败可诊断且不影响审批与真实任务结局；任务自动�
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("退出确认冻结通知与旧点击，取消后只接收新事件，真正退出隔离在途结局", async () => {
+  const sent: { body: string; click(): void }[] = [];
+  const navigated: string[] = [];
+  const notifications = createTaskNotifications({
+    settings: () => ({
+      enabled: true,
+      interaction: true,
+      completion: true,
+      failure: true,
+      sound: false,
+    }),
+    isViewing: () => false,
+    adapter: {
+      send: (input) => {
+        sent.push(input);
+        return () => {
+          throw new Error("close failed");
+        };
+      },
+    },
+    navigate: (id) => {
+      navigated.push(id);
+    },
+    onError() {
+      throw new Error("diagnostic failed");
+    },
+  });
+  const app = await setupGoalApp({ notifications });
+  const task = await app.newTask("exit notification");
+  sent.length = 0;
+  async function finish(text: string) {
+    const sending = invoke("send", task.id, text, app.profile.id);
+    (await app.hold(text)).finish();
+    await sending;
+    await app.idle(task.id);
+  }
+  await finish("before freeze");
+  expect(sent).toHaveLength(1);
+  const running = invoke("send", task.id, "during freeze", app.profile.id);
+  const held = await app.hold("during freeze");
+  app.runtime.freeze();
+  sent[0]!.click();
+  expect(navigated).toEqual([]);
+  held.finish();
+  await running;
+  app.runtime.thaw();
+  await invoke("queueClear", task.id);
+  expect(sent).toHaveLength(1);
+  sent[0]!.click();
+  expect(navigated).toEqual([task.id]);
+  await finish("after cancel");
+  expect(sent).toHaveLength(2);
+  app.runtime.freeze();
+  await app.runtime.stopAndDrain();
+  sent[1]!.click();
+  expect(navigated).toEqual([task.id]);
+  notifications.close();
 });

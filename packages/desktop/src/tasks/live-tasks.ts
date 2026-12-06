@@ -238,6 +238,7 @@ export function createLiveTasks(manager: TaskManager) {
     const live = tasks.get(id);
     return {
       taskId: id,
+      archivedAt: record.archivedAt,
       autoApprove: record.autoApprove ?? false,
       executionId: live?.executionId ?? null,
       sequence: live?.sequence ?? 0,

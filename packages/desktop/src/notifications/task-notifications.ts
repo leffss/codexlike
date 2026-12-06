@@ -28,6 +28,7 @@ export function createTaskNotifications(options: {
   const outcomes = new Set<string>();
   const disposers = new Set<() => void>();
   let closed = false;
+  let suspended = false;
   const reportError = (error: unknown) => {
     try {
       options.onError?.(String(error));
@@ -40,7 +41,7 @@ export function createTaskNotifications(options: {
     category: "interaction" | "completion" | "failure",
     body: string
   ) {
-    if (closed) return;
+    if (closed || suspended) return;
     try {
       const settings = options.settings();
       if (
@@ -54,7 +55,7 @@ export function createTaskNotifications(options: {
         body,
         silent: !settings.sound,
         click() {
-          if (!closed) {
+          if (!closed && !suspended) {
             try {
               options.navigate(record.id);
             } catch (error) {
@@ -79,6 +80,12 @@ export function createTaskNotifications(options: {
   }
   return {
     failure,
+    suspend() {
+      suspended = true;
+    },
+    resume() {
+      suspended = false;
+    },
     goalCompleted(record: TaskRecord | undefined, identity: string) {
       if (!record || closed || stopped.has(record.id)) return;
       completions.delete(record.id);

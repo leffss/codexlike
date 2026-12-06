@@ -131,13 +131,16 @@ async function sidebarBadge(window) {
  * 进度行按钮组的当前形态：不出现为 null，出现则取可用性（true 可用 / false 禁用）。
  */
 async function controlState(window) {
-  const state = {};
-  for (const id of ["goal-pause", "goal-resume", "goal-edit", "goal-clear"]) {
-    const locator = window.getByTestId(id);
-    state[id] =
-      (await locator.count()) === 0 ? null : !(await locator.isDisabled());
-  }
-  return state;
+  // One render snapshot: sequential locator awaits can span busy→ready and
+  // manufacture a matrix that never existed in the actual UI.
+  return window.evaluate(() =>
+    Object.fromEntries(
+      ["goal-pause", "goal-resume", "goal-edit", "goal-clear"].map((id) => {
+        const button = document.querySelector(`[data-testid="${id}"]`);
+        return [id, button === null ? null : !button.disabled];
+      })
+    )
+  );
 }
 
 /** 进行中：可暂停 / 清除，没有恢复，编辑禁用 */
@@ -479,6 +482,16 @@ async function main() {
     assert(
       (await progressStatus(window)) === "进行中",
       `恢复后进度行状态应为「进行中」（实际 ${await progressStatus(window)}）`
+    );
+    // The goal-changed event precedes the resume IPC response. Wait for that
+    // operation to release its busy lock before checking the active controls.
+    await window.waitForFunction(
+      () => {
+        const pause = document.querySelector('[data-testid="goal-pause"]');
+        return pause !== null && !pause.disabled;
+      },
+      undefined,
+      { timeout: 15_000 }
     );
     assert(
       same(await controlState(window), ACTIVE_CONTROLS),

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { ExitState } from "@codexlike/desktop/ipc";
 import type { WorkspaceState } from "../lib/workspace-state";
+import { ApplicationExitBlocked } from "../lib/application-exit-state";
 
 /** 独立于工作台/搜索/设置页；冻结编辑后复用票03唯一保存屏障。 */
 export function ApplicationExit(props: {
@@ -44,7 +45,9 @@ export function ApplicationExit(props: {
   return (
     <>
       <div className="flex min-h-0 flex-1 flex-col" inert={blocked}>
-        {props.children}
+        <ApplicationExitBlocked value={blocked}>
+          {props.children}
+        </ApplicationExitBlocked>
       </div>
       {blocked && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-overlay">

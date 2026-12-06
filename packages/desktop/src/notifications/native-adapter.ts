@@ -7,10 +7,17 @@ import type {
 export function createNativeNotificationAdapter(
   onError: (message: string) => void
 ): NotificationAdapter {
+  const report = (message: string) => {
+    try {
+      onError(message);
+    } catch {
+      /* Diagnostics cannot break native callbacks. */
+    }
+  };
   return {
     send(input) {
       if (process.platform !== "win32" || !Notification.isSupported()) {
-        onError("当前环境不支持 Windows 系统通知");
+        report("当前环境不支持 Windows 系统通知");
         return;
       }
       const notification = new Notification({
@@ -20,13 +27,23 @@ export function createNativeNotificationAdapter(
       });
       notification.on("click", input.click);
       notification.on("failed", (_event, message) =>
-        onError(`系统通知发送失败：${message}`)
+        report(`系统通知发送失败：${message}`)
       );
-      notification.show();
-      return () => {
+      const dispose = () => {
         notification.removeAllListeners();
         notification.close();
       };
+      try {
+        notification.show();
+      } catch (error) {
+        try {
+          dispose();
+        } catch {
+          /* Preserve the original delivery failure. */
+        }
+        throw error;
+      }
+      return dispose;
     },
   };
 }
