@@ -61,6 +61,16 @@ async function main() {
       );
   });
   let app;
+  async function waitForRequests(count) {
+    const deadline = Date.now() + 10_000;
+    while (model.requestCount() < count && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert(
+      model.requestCount() === count,
+      `模型请求数应为 ${count}，实际 ${model.requestCount()}`
+    );
+  }
   try {
     let window;
     ({ app, window } = await launchApp({ homeDir, workspaceDir }));
@@ -455,6 +465,7 @@ async function main() {
     for (let round = 0; round < 4; round++) {
       await window.getByTestId("composer-input").fill(`问答后继续${round}`);
       await window.getByTestId("composer-send").click();
+      await waitForRequests(5 + round);
       await window.waitForFunction(async (text) => {
         const tasks = await window.codexlike.tasks.list();
         const task = tasks.find((s) => s.title === "提问草稿验收");
@@ -462,6 +473,8 @@ async function main() {
         const history = await window.codexlike.tasks.messages(task.id);
         return (
           !view.activity.running &&
+          history.at(-1)?.kind === "message" &&
+          history.at(-1)?.message.role === "assistant" &&
           history.some(
             (item) => item.kind === "message" && item.message.content === text
           )
@@ -528,15 +541,19 @@ async function main() {
       const task = (await window.codexlike.tasks.list()).find(
         (s) => s.title === "提问草稿验收"
       );
+      const history = await window.codexlike.tasks.messages(task.id);
       return (
         !(await window.codexlike.tasks.execution(task.id)).running &&
-        (await window.codexlike.tasks.messages(task.id)).some(
+        history.at(-1)?.kind === "message" &&
+        history.at(-1)?.message.role === "assistant" &&
+        history.some(
           (item) =>
             item.kind === "message" &&
             item.message.content === "Compact后保存并退出"
         )
       );
     });
+    await waitForRequests(10);
     assert(model.requestCount() === 10, "Compact与显式继续之外没有重放请求");
     console.log(
       "[e2e] 草稿、偏好、阅读、真实重启及Compact→编辑→flush→正常退出→继续发送通过"
