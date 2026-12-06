@@ -21,7 +21,10 @@ import {
 } from "../../src/shared/ipc";
 import { createSqliteInputQueueStore } from "../../src/tasks/input-queue-store";
 import { registerTaskHandlers } from "../../src/tasks/task-ipc";
-import { createProfileStore } from "../../src/profiles/profile-store";
+import {
+  createProfileStore,
+  type SafeStorageLike,
+} from "../../src/profiles/profile-store";
 import { listenMock } from "./mock-server";
 import type { WorktreeAdmission } from "../../src/git/worktree-admission";
 
@@ -226,6 +229,7 @@ afterEach(async () => {
 export async function setupGoalApp(
   options: {
     admission?: WorktreeAdmission;
+    safeStorage?: SafeStorageLike;
     notifications?: Parameters<typeof registerTaskHandlers>[0]["notifications"];
     concurrencyLimit?: () => number;
     /** 任务可用工具（缺省纯对话）；工具活动与审批用例注入 */
@@ -247,7 +251,7 @@ export async function setupGoalApp(
     });
   const profiles = createProfileStore({
     dir: root,
-    safeStorage: {
+    safeStorage: options.safeStorage ?? {
       isEncryptionAvailable: async () => true,
       encryptString: async (text) => Buffer.from(text),
       decryptString: async (bytes) => bytes.toString(),

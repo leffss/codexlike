@@ -3,13 +3,9 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import {
-  launchApp,
-  closeApp,
-  startMockProvider,
-  assert,
-  multiToolRound,
-} from "./helpers.mjs";
+import { launchApp, closeApp, assert, multiToolRound } from "./helpers.mjs";
+import { startGoalMockProvider } from "./goal-stub.mjs";
+const verdicts = [];
 const homeDir = mkdtempSync(join(tmpdir(), "codexlike-notifications-"));
 mkdirSync(join(homeDir, "workspace"));
 const waiting = new Map();
@@ -25,20 +21,25 @@ const questions = [
     ],
   },
 ];
-const mock = await startMockProvider((ctx, { body }) => {
-  const messages = JSON.parse(body).messages;
-  if (messages.some((message) => message.role === "tool"))
-    return ctx.textRound("回应后继续完成");
-  const text = messages
-    .filter((message) => message.role === "user")
-    .at(-1)?.content;
-  if (body.includes("CodexLike 的子代理")) {
-    waiting.set("child", ctx);
-    return;
-  }
-  if (text === "建立任务A" || text === "建立任务B" || text === "建立任务C")
-    return ctx.textRound("已准备");
-  waiting.set(text, ctx);
+const mock = await startGoalMockProvider({
+  work(ctx, { body }) {
+    const messages = JSON.parse(body).messages;
+    if (messages.some((message) => message.role === "tool"))
+      return ctx.textRound("回应后继续完成");
+    const text = messages
+      .filter((message) => message.role === "user")
+      .at(-1)?.content;
+    if (body.includes("CodexLike 的子代理")) {
+      waiting.set("child", ctx);
+      return;
+    }
+    if (text === "建立任务A" || text === "建立任务B" || text === "建立任务C")
+      return ctx.textRound("已准备");
+    waiting.set(text, ctx);
+  },
+  verdict(ctx) {
+    verdicts.push(ctx);
+  },
 });
 let app;
 let window;
@@ -491,8 +492,107 @@ try {
     "Stop drains"
   );
   assert((await count()) === failureCount + 1, "Stop does not notify");
+  // Goal outcomes: intermediate rounds stay silent; final success survives queue handoff.
+  await window.getByTestId("settings-open").click();
+  const goalCount = await count();
+  await window.evaluate(
+    (id) => window.codexlike.tasks.goalSet(id, "notification-goal"),
+    c.id
+  );
+  await until(() => waiting.has("notification-goal"), "goal starts");
+  await window.evaluate(
+    (id) => window.codexlike.tasks.send(id, "goal-followup"),
+    c.id
+  );
+  waiting.get("notification-goal").textRound("intermediate work");
+  await until(() => verdicts.length === 1, "first verdict waiting");
+  assert(
+    (await count()) === goalCount,
+    "verification does not notify completion"
+  );
+  verdicts.shift().verdictRound({
+    passed: false,
+    reason: "more work",
+    nextAction: "continue",
+  });
+  const continuation = () =>
+    [...waiting.keys()].find((text) => text.includes("【目标续跑】"));
+  await until(() => !!continuation(), "goal continues");
+  assert(
+    (await count()) === goalCount,
+    "continuation does not notify completion"
+  );
+  waiting.get(continuation()).textRound("goal achieved");
+  await until(() => verdicts.length === 1, "final verdict waiting");
+  verdicts
+    .shift()
+    .verdictRound({ passed: true, reason: "done", nextAction: "" });
+  await until(
+    () => waiting.has("goal-followup"),
+    "queue follows completed goal"
+  );
+  assert(
+    (await count()) === goalCount + 1,
+    "goal completion sent before followup ends"
+  );
+  assert(
+    await app.evaluate(
+      (_electron, index) =>
+        globalThis.codexlikeTestNotifications.records[index].body ===
+        "目标已完成",
+      goalCount
+    ),
+    "goal completion type"
+  );
+  waiting.get("goal-followup").textRound("ordinary followup done");
+  await until(
+    async () => (await count()) === goalCount + 2,
+    "followup completion is independent"
+  );
+  await window.evaluate((id) => window.codexlike.tasks.goalClear(id), c.id);
+  await window.evaluate(
+    (id) => window.codexlike.tasks.goalSet(id, "budget-notification-goal"),
+    c.id
+  );
+  await until(
+    () => waiting.has("budget-notification-goal"),
+    "budget goal starts"
+  );
+  await window.evaluate(
+    (id) => window.codexlike.tasks.goalSetBudget(id, 1),
+    c.id
+  );
+  const guardCount = await count();
+  waiting
+    .get("budget-notification-goal")
+    .textRound("work", { promptTokens: 2, completionTokens: 2 });
+  await until(() => verdicts.length === 1, "budget verdict waiting");
+  verdicts.shift().verdictRound({
+    passed: false,
+    reason: "remaining",
+    nextAction: "continue",
+  });
+  await until(
+    async () => (await count()) === guardCount + 1,
+    "guard stop immediately notifies"
+  );
+  await click(guardCount);
+  await window
+    .getByTestId("goal-progress-status")
+    .filter({ hasText: "预算受限" })
+    .waitFor();
+  assert(
+    await window.evaluate(
+      async (id) =>
+        (await window.codexlike.tasks.view(id)).goal.status ===
+        "budget-limited",
+      c.id
+    ),
+    "notification click does not resume goal"
+  );
+  assert(verdicts.length === 0, "click did not request another verification");
   console.log(
-    "notification E2E passed: foreground, other task, settings, hidden/minimized/blurred, main+child merge, old click, preference, queue completion, execution failure, Stop"
+    "notification E2E passed: goal final/queue/guard/click, foreground, other task, settings, hidden/minimized/blurred, main+child merge, old click, preference, queue completion, execution failure, Stop"
   );
 } finally {
   if (app) await closeApp(app);

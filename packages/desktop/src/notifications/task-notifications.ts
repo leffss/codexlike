@@ -79,6 +79,14 @@ export function createTaskNotifications(options: {
   }
   return {
     failure,
+    goalCompleted(record: TaskRecord | undefined, identity: string) {
+      if (!record || closed || stopped.has(record.id)) return;
+      completions.delete(record.id);
+      const key = `${record.id}:goal-completed:${identity}`;
+      if (outcomes.has(key)) return;
+      outcomes.add(key);
+      send(record, "completion", "目标已完成");
+    },
     stop(taskId: string) {
       stopped.add(taskId);
       completions.delete(taskId);
