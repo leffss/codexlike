@@ -677,6 +677,7 @@ export function MessageStream(props: {
       {backToLatestVisible(mode, props.items.length) && (
         <BackToLatestButton
           testId="back-to-latest"
+          running={props.streaming === true}
           onClick={() => {
             const element = container.current;
             if (!element) return;

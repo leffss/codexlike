@@ -568,6 +568,7 @@ export function SubagentDetail(props: {
       {backToLatestVisible(mode, 1) && (
         <BackToLatestButton
           testId="subagent-back-to-latest"
+          running={streaming}
           onClick={() => {
             const element = container.current;
             if (!element) return;
