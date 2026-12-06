@@ -9,8 +9,9 @@ import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { execFileSync } from "node:child_process";
 
-import { DESKTOP_DIR } from "./launch-target.mjs";
+import { DESKTOP_DIR, electron } from "./launch-target.mjs";
 import { assert, closeApp, launchApp } from "./helpers.mjs";
 
 // 打包产物优先取 CODEXLIKE_PACKAGED_EXE（launchTarget 同名机制），缺省指向
@@ -25,12 +26,78 @@ assert(existsSync(exe), `打包产物不存在：${exe}（先 pnpm dist）`);
 const homeRoot = join(tmpdir(), `codexlike-packaged-${Date.now()}`);
 const homeDir = join(homeRoot, "nested", "deeper");
 
+for (const flag of ["-Embedding", "-eMbEdDiNg", "/Embedding"]) {
+  const rejectedHome = join(homeRoot, `rejected-${flag.slice(1)}`);
+  const output = execFileSync(
+    exe,
+    [flag, `--user-data-dir=${join(homeRoot, "com-cache")}`],
+    {
+      env: {
+        ...process.env,
+        CODEXLIKE_HOME: rejectedHome,
+        CODEXLIKE_TEST_USER_DATA: join(rejectedHome, "electron"),
+      },
+      timeout: 15_000,
+      encoding: "utf8",
+      windowsHide: true,
+    }
+  );
+  assert(
+    !existsSync(rejectedHome),
+    `${flag} initialized application data before rejection`
+  );
+  assert(!output.includes("已启动"), `${flag} reached application bootstrap`);
+}
+console.log(
+  "[packaged] COM argv simulation: three exact embedding switches exited 0 without application data/bootstrap; native COM not invoked"
+);
+
+const hiddenHome = join(homeRoot, "hidden");
+const hiddenApp = await electron.launch({
+  executablePath: exe,
+  args: ["--hidden"],
+  env: {
+    ...process.env,
+    CODEXLIKE_HOME: hiddenHome,
+    CODEXLIKE_TEST_USER_DATA: join(hiddenHome, "electron"),
+  },
+});
+try {
+  await hiddenApp.firstWindow();
+  assert(
+    await hiddenApp.evaluate(
+      ({ BrowserWindow }) => !BrowserWindow.getAllWindows()[0].isVisible()
+    ),
+    "--hidden must still initialize without showing the window"
+  );
+} finally {
+  await closeApp(hiddenApp);
+}
+
 const { app, window } = await launchApp({
   homeDir,
   // Electron 缓存与业务库分离，不能由测试隔离提前建好缺失的业务父目录。
   env: { CODEXLIKE_TEST_USER_DATA: join(homeRoot, "electron-user-data") },
 });
 try {
+  for (const flag of ["-Embedding", "/EMBEDDING"]) {
+    assert(
+      await app.evaluate(({ app, BrowserWindow }, flag) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.hide();
+        app.emit("second-instance", {}, [process.execPath, flag], "");
+        return !win.isVisible();
+      }, flag),
+      "second-instance COM switch must not show a window"
+    );
+  }
+  assert(
+    await app.evaluate(({ app, BrowserWindow }) => {
+      app.emit("second-instance", {}, [process.execPath], "");
+      return BrowserWindow.getAllWindows()[0].isVisible();
+    }),
+    "ordinary second-instance still shows the main window"
+  );
   // firstWindow 已隐含「窗口创建」断言（无窗口则超时抛错）；标题再显式确认
   assert((await window.title()).length > 0, "窗口标题为空（窗口未真正创建）");
   assert(existsSync(homeDir), "数据目录未自动创建（打包冷启动黑屏回归）");

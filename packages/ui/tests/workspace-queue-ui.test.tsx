@@ -652,3 +652,121 @@ describe("WorkspacePage 队列编辑与工作台草稿", () => {
     expect(reopened.composer("A")).toBe("A 原草稿");
   });
 });
+
+it("通知导航采用查询返回的归档当前态，侧栏旧快照不能让历史可编辑", async () => {
+  const { api, state } = setup();
+  const opened = vi.fn();
+  api.tasks.markViewed.mockImplementation(() => new Promise(() => {}));
+  api.tasks.view.mockImplementation(async (id) => ({
+    ...taskView(id),
+    archivedAt: "2026-12-06T00:00:00Z",
+  }));
+  render(
+    <WorkspacePage
+      state={state}
+      onOpenSettings={() => {}}
+      chrome={{ settingsButton: null, themeToggle: null, windowControls: null }}
+      notificationNavigation={{ id: "notice", taskId: "B" }}
+      onNotificationOpened={opened}
+    />
+  );
+  await waitFor(() => expect(opened).toHaveBeenCalledWith("notice"));
+  await waitFor(() => expect(composer().placeholder).toContain("已归档"));
+});
+
+it("通知预查后任务删除时明确提示，不能留下可发送的任务", async () => {
+  const { api, state } = setup();
+  api.tasks.view
+    .mockResolvedValue(null as never)
+    .mockResolvedValueOnce(taskView("B"));
+  const opened = vi.fn();
+  render(
+    <WorkspacePage
+      state={state}
+      onOpenSettings={() => {}}
+      chrome={{ settingsButton: null, themeToggle: null, windowControls: null }}
+      notificationNavigation={{ id: "deleted", taskId: "B" }}
+      onNotificationOpened={opened}
+    />
+  );
+  await screen.findByText("任务已删除");
+  expect(opened).toHaveBeenCalledWith("deleted");
+  expect(api.tasks.markViewed).not.toHaveBeenCalled();
+});
+
+it("通知加载草稿期间归档时再次读取当前状态，不展示旧的可执行状态", async () => {
+  const { api, state, workbench } = setup();
+  const read = deferred<WorkbenchEntry>();
+  workbench.read.mockImplementation(async (target) =>
+    target.kind === "task" && target.taskId === "B"
+      ? read.promise
+      : workbenchEntry()
+  );
+  api.tasks.markViewed.mockImplementation(() => new Promise(() => {}));
+  const opened = vi.fn();
+  render(
+    <WorkspacePage
+      state={state}
+      onOpenSettings={() => {}}
+      chrome={{ settingsButton: null, themeToggle: null, windowControls: null }}
+      notificationNavigation={{ id: "racing-archive", taskId: "B" }}
+      onNotificationOpened={opened}
+    />
+  );
+  await waitFor(() => expect(api.tasks.view).toHaveBeenCalledTimes(2));
+  api.tasks.view.mockResolvedValue({
+    ...taskView("B"),
+    archivedAt: "2026-12-06T00:00:00Z",
+  });
+  await act(async () => read.resolve(workbenchEntry()));
+  await waitFor(() => expect(opened).toHaveBeenCalled());
+  expect(composer().placeholder).toContain("已归档");
+});
+
+it("通知查询在途时退出冻结取消导航，取消退出后也不重放旧点击", async () => {
+  const { api, state, exitListeners } = setup();
+  const opened = vi.fn();
+  const chrome = {
+    settingsButton: null,
+    themeToggle: null,
+    windowControls: null,
+  };
+  const rendered = render(
+    <ApplicationExit state={state}>
+      <WorkspacePage state={state} onOpenSettings={() => {}} chrome={chrome} />
+    </ApplicationExit>
+  );
+  await waitFor(() => expect(composer().value).toBe("A 原草稿"));
+  const pending = deferred<TaskView>();
+  api.tasks.view.mockImplementation(async (id) =>
+    id === "B" ? pending.promise : taskView(id)
+  );
+  rendered.rerender(
+    <ApplicationExit state={state}>
+      <WorkspacePage
+        state={state}
+        onOpenSettings={() => {}}
+        chrome={chrome}
+        notificationNavigation={{ id: "exit-inflight", taskId: "B" }}
+        onNotificationOpened={opened}
+      />
+    </ApplicationExit>
+  );
+  await waitFor(() => expect(api.tasks.view).toHaveBeenCalledWith("B"));
+  api.launchState.setWorkbenchTarget.mockClear();
+  act(() => {
+    for (const listener of exitListeners)
+      listener({ id: "exit", phase: "confirming" });
+  });
+  await act(async () => pending.resolve(taskView("B")));
+  act(() => {
+    for (const listener of exitListeners)
+      listener({ id: "exit", phase: "idle" });
+  });
+  expect(composer().value).toBe("A 原草稿");
+  expect(api.launchState.setWorkbenchTarget).not.toHaveBeenCalledWith({
+    kind: "task",
+    taskId: "B",
+  });
+  expect(opened).toHaveBeenCalledWith("exit-inflight");
+});

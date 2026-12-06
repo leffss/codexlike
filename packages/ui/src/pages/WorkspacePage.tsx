@@ -3,6 +3,7 @@ import { forgetCommitDraft } from "../lib/commit-drafts";
 import type { CollaborationMode } from "@codexlike/agent-core";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,6 +12,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { ApplicationExitBlocked } from "../lib/application-exit-state";
 import {
   createWorkspaceState,
   type WorkspaceState,
@@ -702,7 +704,10 @@ export function WorkspacePage(props: {
      * ——中断等终态未读提醒（d87c04e 口径）保留到用户显式打开才熄灭；
      * 该路径下 live 无执行现场，markViewed 只是 recoveredViewed 记账。
      */
-    async (id: string, options?: { countAsViewed?: boolean }) => {
+    async (
+      id: string,
+      options?: { countAsViewed?: boolean; notificationActive?: () => boolean }
+    ) => {
       reportWorkbenchTarget({ kind: "task", taskId: id });
       setDraftProjectId(undefined);
       workspaceState.activeDraftProjectId = undefined;
@@ -716,7 +721,9 @@ export function WorkspacePage(props: {
       currentIdRef.current = id;
       const request = ++taskRequestRef.current;
       const isCurrent = () =>
-        currentIdRef.current === id && taskRequestRef.current === request;
+        currentIdRef.current === id &&
+        taskRequestRef.current === request &&
+        (options?.notificationActive?.() ?? true);
       setMessages([]);
       queueSequenceRef.current = -1;
       setQueueState(EMPTY_QUEUE_STATE);
@@ -746,17 +753,44 @@ export function WorkspacePage(props: {
       loadingRef.current = buffer;
       const snapshotVersion = workspaceState.version();
       try {
-        const [view] = await Promise.all([
+        const [initialView] = await Promise.all([
           window.codexlike.tasks.view(id),
           workspaceState.loadTask(id),
         ]);
         if (!isCurrent()) return;
+        // Draft hydration can be delayed while the task is archived or deleted.
+        // Notification clicks must apply a fresh snapshot after that await.
+        const view = options?.notificationActive
+          ? await window.codexlike.tasks.view(id)
+          : initialView;
+        if (!isCurrent()) return;
+        if (!view && options?.notificationActive) {
+          toastState.show("notification-missing-task", {
+            kind: "info",
+            content: "任务已删除",
+          });
+          setTasks((list) => list.filter((task) => task.id !== id));
+          setCurrentId(null);
+          currentIdRef.current = null;
+          workspaceState.activeTaskId = null;
+          setLoading(false);
+          loadingRef.current = null;
+          return;
+        }
         if (!view) throw new Error("任务不存在或已损坏");
         const live = hydrateLiveTask(view, buffer.events);
         liveRef.current = live;
         setTasks((list) =>
           list.map((task) =>
-            task.id === id ? { ...task, autoApprove: live.autoApprove } : task
+            task.id === id
+              ? {
+                  ...task,
+                  ...(view.archivedAt === undefined
+                    ? {}
+                    : { archivedAt: view.archivedAt }),
+                  autoApprove: live.autoApprove,
+                }
+              : task
           )
         );
         workspaceState.reconcile(
@@ -823,15 +857,32 @@ export function WorkspacePage(props: {
     ]
   );
 
+  const exitBlocked = useContext(ApplicationExitBlocked);
+  const [notificationReady, setNotificationReady] = useState(false);
+  const exitBlockedRef = useRef(exitBlocked);
+  exitBlockedRef.current = exitBlocked;
+  const cancelledNotifications = useRef(new Set<string>());
   const notificationNavigationRef = useRef(props.notificationNavigation);
   notificationNavigationRef.current = props.notificationNavigation;
   useEffect(() => {
     const navigation = props.notificationNavigation;
-    if (!navigation) return;
+    if (navigation && exitBlocked) {
+      cancelledNotifications.current.add(navigation.id);
+      props.onNotificationOpened?.(navigation.id);
+      return;
+    }
+    if (navigation && cancelledNotifications.current.has(navigation.id)) return;
+    if (!navigation || !notificationReady) return;
+    let active = true;
+    const isActive = () =>
+      active &&
+      !exitBlockedRef.current &&
+      notificationNavigationRef.current?.id === navigation.id;
     void (async () => {
       const view = await window.codexlike.tasks.view(navigation.taskId);
-      if (notificationNavigationRef.current?.id !== navigation.id) return;
-      if (view) await openTask(navigation.taskId);
+      if (!isActive()) return;
+      if (view)
+        await openTask(navigation.taskId, { notificationActive: isActive });
       else
         toastState.show("notification-missing-task", {
           kind: "info",
@@ -839,15 +890,25 @@ export function WorkspacePage(props: {
         });
       props.onNotificationOpened?.(navigation.id);
     })().catch((error: unknown) => {
+      if (!isActive()) return;
       toastState.show("notification-navigation-error", {
         kind: "error",
         content: String(error),
       });
       props.onNotificationOpened?.(navigation.id);
     });
+    return () => {
+      active = false;
+    };
     // A navigation id is consumed once; unrelated render changes do not reopen the task.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.notificationNavigation?.id, openTask, toastState]);
+  }, [
+    props.notificationNavigation?.id,
+    notificationReady,
+    exitBlocked,
+    openTask,
+    toastState,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -861,6 +922,7 @@ export function WorkspacePage(props: {
       if (!active) return;
       setTasks(list);
       setProfiles(profileList);
+      setNotificationReady(true);
       // 冷启动恢复（票03）：第一优先级取启动现场的工作台目标——记住的任务
       // （归档照常恢复）或新建草稿入口（连同项目关联，草稿文本由 workbench_state
       // 既有机制恢复）。项目已删除的草稿目标视为失效，走回退链。

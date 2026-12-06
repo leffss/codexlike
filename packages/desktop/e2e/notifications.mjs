@@ -1,13 +1,19 @@
 // Real isolated tasks/events/navigation; only OS delivery is replaced at application assembly.
-import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchApp, closeApp, assert, multiToolRound } from "./helpers.mjs";
 import { startGoalMockProvider } from "./goal-stub.mjs";
 const verdicts = [];
 const homeDir = mkdtempSync(join(tmpdir(), "codexlike-notifications-"));
 mkdirSync(join(homeDir, "workspace"));
+// The close-to-tray path is real; suppress its unrelated first-run OS balloon.
+writeFileSync(
+  join(homeDir, "tray-settings.json"),
+  JSON.stringify({ launchAtLogin: false, residencyHintShown: true })
+);
 const waiting = new Map();
 const questions = [
   {
@@ -224,7 +230,7 @@ try {
     ctx = await sendTask(a.id, mode);
     await app.evaluate(({ BrowserWindow }, mode) => {
       const win = globalThis.notificationE2EPrimary;
-      if (mode === "hidden") win.hide();
+      if (mode === "hidden") win.close();
       else if (mode === "minimized") win.minimize();
       else {
         globalThis.notificationE2EOther = new BrowserWindow({
@@ -591,12 +597,105 @@ try {
     "notification click does not resume goal"
   );
   assert(verdicts.length === 0, "click did not request another verification");
+  // Opening an old notification uses current archive/deletion state, even when
+  // the mounted sidebar still holds metadata from before the management IPC.
+  await window.evaluate((id) => window.codexlike.tasks.archive(id, true), a.id);
+  await click(1);
+  await until(
+    async () =>
+      (
+        await window.getByTestId("composer-input").getAttribute("placeholder")
+      )?.includes("已归档"),
+    "archived notification opens read-only history"
+  );
+  assert(
+    await window.evaluate(
+      async (id) =>
+        !!(await window.codexlike.tasks.list()).find((item) => item.id === id)
+          ?.archivedAt,
+      a.id
+    ),
+    "click did not restore archived task"
+  );
+  await window.evaluate((id) => window.codexlike.tasks.remove(id, true), a.id);
+  await click(1);
+  await window.getByText("任务已删除", { exact: true }).first().waitFor();
+  assert(
+    await window.evaluate(
+      async (id) => (await window.codexlike.tasks.view(id)) === null,
+      a.id
+    ),
+    "deleted notification does not recreate task"
+  );
+
+  // Real new process, same isolated SQLite and preferences. Historical goal and
+  // execution outcomes plus a crash-left pending interaction never replay.
+  await window.evaluate(() =>
+    window.codexlike.notifications.set({ sound: true, failure: false })
+  );
+  ctx = await sendTask(b.id, "restart-pending");
+  await window.getByTestId("settings-open").click();
+  ctx.toolCallRound("restart-question", "ask_user_question", { questions });
+  await until(
+    () =>
+      window.evaluate(
+        async (id) =>
+          (await window.codexlike.tasks.pendingInteractions(id)).length === 1,
+        b.id
+      ),
+    "pending interaction persisted before restart"
+  );
+  const stopped = new Promise((resolve) => app.process().once("exit", resolve));
+  if (process.platform === "win32")
+    await new Promise((resolve) =>
+      execFile(
+        "taskkill",
+        ["/PID", String(app.process().pid), "/T", "/F"],
+        resolve
+      )
+    );
+  else app.process().kill("SIGKILL");
+  await stopped;
+  ({ app, window } = await launchApp({ homeDir }));
+  await window.getByTestId("settings-page").waitFor();
+  assert(
+    (await count()) === 0,
+    "startup does not notify restored history or cancelled interaction"
+  );
+  assert(
+    await window.evaluate(
+      async (id) =>
+        (await window.codexlike.tasks.pendingInteractions(id)).length === 0,
+      b.id
+    ),
+    "restart cancels old interaction"
+  );
+  assert(
+    await window.evaluate(
+      async () => (await window.codexlike.notifications.get()).settings.sound
+    ),
+    "sound preference survives process restart"
+  );
+  ctx = await sendTask(b.id, "new-after-restart");
+  ctx.textRound("new result");
+  await until(
+    async () => (await count()) === 1,
+    "new event after restart still notifies"
+  );
   console.log(
     "notification E2E passed: goal final/queue/guard/click, foreground, other task, settings, hidden/minimized/blurred, main+child merge, old click, preference, queue completion, execution failure, Stop"
   );
+} catch (error) {
+  console.error("[notifications] scenario failed", error);
+  throw error;
 } finally {
   if (app) await closeApp(app);
   mock.server.closeAllConnections();
   await new Promise((resolve) => mock.server.close(resolve));
-  rmSync(homeDir, { recursive: true, force: true });
+  rmSync(homeDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 500,
+  });
 }
