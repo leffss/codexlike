@@ -19,6 +19,7 @@ import {
   type TaskActivity,
   type TaskEventEnvelope,
 } from "../../src/shared/ipc";
+import { createSqliteInputQueueStore } from "../../src/tasks/input-queue-store";
 import { registerTaskHandlers } from "../../src/tasks/task-ipc";
 import { createProfileStore } from "../../src/profiles/profile-store";
 import { listenMock } from "./mock-server";
@@ -229,6 +230,7 @@ export async function setupGoalApp(
     concurrencyLimit?: () => number;
     /** 任务可用工具（缺省纯对话）；工具活动与审批用例注入 */
     tools?: ToolDefinition[];
+    enableSubagents?: boolean;
   } = {}
 ): Promise<GoalApp> {
   const root = mkdtempSync(join(tmpdir(), "goal-ipc-"));
@@ -413,6 +415,13 @@ export async function setupGoalApp(
       persistence,
       resourcesFor,
       tools: options.tools ?? [],
+      subagents: options.enableSubagents
+        ? {
+            tools: options.tools ?? [],
+            settings: () => ({ maxConcurrent: 3 }),
+            resolveModel: async () => null,
+          }
+        : undefined,
     });
     const delivered: TaskEventEnvelope[] = [];
     const window = {
@@ -422,7 +431,10 @@ export async function setupGoalApp(
           delivered.push(structuredClone(envelope)),
       },
     } as unknown as BrowserWindow;
+    const queueStore = createSqliteInputQueueStore(dbPath);
+    cleanups.push(() => queueStore.close());
     const runtime = registerTaskHandlers({
+      queueStore,
       admission: options.admission,
       notifications: options.notifications,
       manager,

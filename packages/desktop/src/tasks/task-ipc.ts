@@ -73,6 +73,10 @@ import {
 } from "../shared/ipc";
 
 /** 注册任务相关 IPC 指令；事件流经 task:events 推送给主窗口 */
+// Temporary scheduler backpressure is not an execution failure. Preserve its
+// structured identity across asynchronous queue preparation without parsing text.
+class ExecutionCapacityError extends Error {}
+
 export function registerTaskHandlers(options: {
   manager: TaskManager;
   notifications?: TaskNotifications;
@@ -212,7 +216,11 @@ export function registerTaskHandlers(options: {
     // 任务排队态（票 02）不属于执行现场：信封活动态统一走 activityOf 单点
     // 取数叠加 queued（review 修复 F5：live-tasks 不感知应用级排队）。
     envelope.activity = activityOf(input.taskId);
-    options.notifications?.observe(envelope, manager.get(input.taskId)?.record);
+    options.notifications?.observe(
+      envelope,
+      manager.get(input.taskId)?.record,
+      !goals.isRunning(input.taskId)
+    );
     const win = getWindow();
     if (win !== null && !win.isDestroyed()) {
       win.webContents.send(IPC.taskEvents, envelope);
@@ -233,7 +241,27 @@ export function registerTaskHandlers(options: {
         .map((record) => record.id),
     // 开跑排队任务：走发送主路径的内部消费（跳过用户路径检查与闸门入队，
     // 满员竞态由 deliverMessage 复查兜底），参数取入队时的快照。
-    start: (entry, signal) => track(sendInternal(entry.taskId, entry, signal)),
+    start: (entry, signal) =>
+      track(
+        (async () => {
+          options.notifications?.begin(entry.taskId);
+          try {
+            await sendInternal(entry.taskId, entry, signal);
+          } catch (error) {
+            if (
+              !signal.aborted &&
+              !stopping &&
+              !exiting &&
+              !(error instanceof ExecutionCapacityError)
+            )
+              options.notifications?.failure(
+                manager.get(entry.taskId)?.record,
+                `task-queue:${entry.createdAt}:${entry.position}`
+              );
+            throw error;
+          }
+        })()
+      ),
     onChange: (taskId, reason, queue) => {
       // 排队变更经任务事件信封推送（空闲任务无执行现场也延续水位，与
       // 输入队列 queue-changed 同构），所有工作台窗口收到同一权威快照。
@@ -250,6 +278,7 @@ export function registerTaskHandlers(options: {
           window.webContents.send(IPC.taskEvents, envelope);
         }
       }
+      settleNotification(taskId);
     },
   });
 
@@ -313,7 +342,8 @@ export function registerTaskHandlers(options: {
         false) ||
       (management.execution(taskId, true)?.running ?? false) ||
       taskQueue.isQueued(taskId) ||
-      goals.isRunning(taskId),
+      goals.isRunning(taskId) ||
+      taskQueue.isFull(),
     // 队首还在读取凭据/准备发送时也算在途工作，退出需等它复查闸门后排空。
     dispatch: (taskId, entry, onSettled) =>
       track(dispatchQueued(taskId, entry, onSettled)),
@@ -333,6 +363,7 @@ export function registerTaskHandlers(options: {
           window.webContents.send(IPC.taskEvents, envelope);
         }
       }
+      settleNotification(taskId);
     },
   });
   admission?.onRelease(() => {
@@ -341,12 +372,29 @@ export function registerTaskHandlers(options: {
     runQueuePump();
   });
 
+  // onIdle can synchronously select a queue head before its first await. Check
+  // both the host execution and sendingId, including the final inflight cleanup.
+  function settleNotification(taskId: string) {
+    options.notifications?.settle(
+      taskId,
+      manager.get(taskId)?.record,
+      !stopping &&
+        !exiting &&
+        !executions.has(taskId) &&
+        !goals.isRunning(taskId) &&
+        !taskQueue.isQueued(taskId) &&
+        queues.sendingItem(taskId) === null &&
+        (queues.isPaused(taskId) || queues.snapshot(taskId).length === 0)
+    );
+  }
+
   /** 队列消费的发送：走发送主路径；启动成功即返回，流结束经 onSettled 回调。 */
   async function dispatchQueued(
     taskId: string,
     entry: QueuedMessage,
     onSettled: () => void
   ) {
+    options.notifications?.begin(taskId);
     let settled = false;
     const release = () => {
       if (settled) return;
@@ -361,6 +409,11 @@ export function registerTaskHandlers(options: {
     } catch (error) {
       // 启动失败：注销等待（end() 可能已提前释放），条目由协调器保留
       waiters.delete(release);
+      if (!stopping && !exiting && !(error instanceof ExecutionCapacityError))
+        options.notifications?.failure(
+          manager.get(taskId)?.record,
+          `queue:${entry.id}`
+        );
       throw error;
     }
   }
@@ -373,12 +426,13 @@ export function registerTaskHandlers(options: {
    */
   function beginExecution(
     taskId: string,
-    options: { forGoalLoop?: boolean } = {}
+    executionOptions: { forGoalLoop?: boolean } = {}
   ) {
-    const forGoalLoop = options.forGoalLoop === true;
+    const forGoalLoop = executionOptions.forGoalLoop === true;
     management.assertCanExecute(taskId, { forGoalLoop });
     if (!forGoalLoop && taskQueue.isFull())
-      throw new Error("任务并发已满，请等待空位后重试");
+      throw new ExecutionCapacityError("任务并发已满，请等待空位后重试");
+    options.notifications?.begin(taskId);
     const executionId = randomUUID();
     executions.set(taskId, executionId);
     const rollbackLive = liveTasks.begin(taskId, executionId);
@@ -400,6 +454,7 @@ export function registerTaskHandlers(options: {
           continueInputQueues();
           if (advanceTaskQueue) runQueuePump();
         }
+        settleNotification(taskId);
       },
     };
   }
@@ -1032,7 +1087,7 @@ export function registerTaskHandlers(options: {
         return;
       }
     } else if (taskQueue.isFull()) {
-      throw new Error("任务并发已满，等待空位后自动重试");
+      throw new ExecutionCapacityError("任务并发已满，等待空位后自动重试");
     }
     if (input.planMessageId) assertImplementable(taskId, input.planMessageId);
     // 宿主原子占位，第二次 send 不得覆盖第一轮的中断通道。
@@ -1300,6 +1355,7 @@ export function registerTaskHandlers(options: {
       if (typeof taskId !== "string") {
         throw new Error("interrupt：taskId 必须是字符串");
       }
+      options.notifications?.stop(taskId);
       cancelPreparation(taskId);
       // 本次停止是否让目标离开进行中（Stop = 暂停，ADR 0035）：循环在本进程存活
       //（在途回合 / 判定在途 / 轮间窗口），或本次调用直接把尚未开跑的目标转
@@ -2201,6 +2257,7 @@ export function registerTaskHandlers(options: {
       admissionStop.abort(new Error("应用正在退出"));
       releaseDeferredStarts();
       for (const id of executions.keys()) {
+        options.notifications?.stop(id);
         interrupts.interrupt(id);
         liveTasks.stop(id);
       }

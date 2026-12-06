@@ -27,3 +27,7 @@
 ## Comments
 
 - 2026-12-06：已获用户批准发布，依赖票 02 的普通执行结局与重复防护完成后实施。
+
+- 2026-12-06 票 02 衔接：`createTaskNotifications` 仍是唯一发送策略；新增 `begin(taskId)`、`stop(taskId)`、`settle(taskId, record, idle)` 与 `failure(record, identity)`。accepted `error` 用 **executionId** 消费异常身份；目标因同一执行错误暂停时，传同一 executionId 到 `failure` 即去重（过滤/发送失败也消费，不补发）。目标护栏在成功回合后发生时应另给目标状态变化身份，不能复用已被 assistant-done 消费的 executionId；目标完成与具体暂停原因仍由票 03 接入，不从 paused/中文文本猜测。
+- 2026-12-06 票 02 队列收尾：普通 assistant-done 仅形成候选（目标循环中不形成）；`beginExecution.end` 释放登记、唤醒队列后，以及输入队列/任务排队 onChange 都经 `settleNotification` 检查：无宿主执行、目标循环、任务排队、sendingId，且无可继续的输入队列。队首准备与 inflight 清除都覆盖，不用延迟。新准备/执行与 Stop 清候选。输入队列准备失败身份 `queue:${entry.id}`，任务排队准备失败身份 `task-queue:${createdAt}:${position}`；保留条目重试不会重复弹同一失败。容量回压用 `ExecutionCapacityError`，不是异常提醒。
+- 2026-12-06 票 02 测试入口：`notification-outcomes-ipc.test.ts` 用真实 TaskManager/SQLite 输入队列/本地模型，涵盖连续两条队列与 profile 准备闸、执行/队列准备失败、Stop 迟到终态、工具失败、子代理完成/失败、Compact 成功/失败、目标验证与续跑准备、分类与前台过滤；共用 goal-harness 默认接真实 SQLite 输入队列，可按需 `enableSubagents`。`e2e/notifications.mjs` 增加连续三轮只发一次、失败不等后续队列、真实点击导航与 Stop，不发送原生系统通知。

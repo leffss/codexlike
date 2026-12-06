@@ -36,7 +36,7 @@ const mock = await startMockProvider((ctx, { body }) => {
     waiting.set("child", ctx);
     return;
   }
-  if (text === "建立任务A" || text === "建立任务B")
+  if (text === "建立任务A" || text === "建立任务B" || text === "建立任务C")
     return ctx.textRound("已准备");
   waiting.set(text, ctx);
 });
@@ -109,6 +109,9 @@ try {
       models: ["mock"],
     });
   }, mock.port);
+  await window.evaluate(() =>
+    window.codexlike.notifications.set({ completion: false })
+  );
   const tasks = [];
   for (const text of ["建立任务A", "建立任务B"]) {
     tasks.push(
@@ -381,8 +384,115 @@ try {
     "send failure visible in notification settings"
   );
   await answerTask(a.id);
+  // Ordinary reply outcomes use the same real task/queue/navigation path.
+  await app.evaluate(() => {
+    globalThis.codexlikeTestNotifications.fail = false;
+  });
+  const c = await window.evaluate(() =>
+    window.codexlike.tasks.start({
+      requestId: "queue-outcomes",
+      projectId: null,
+      text: "建立任务C",
+    })
+  );
+  await until(
+    () =>
+      window.evaluate(
+        async (id) => !(await window.codexlike.tasks.execution(id)).running,
+        c.id
+      ),
+    "C idle"
+  );
+  await window.evaluate(() =>
+    window.codexlike.notifications.set({ completion: true, sound: false })
+  );
+  const queueCount = await count();
+  ctx = await sendTask(c.id, "queue-first");
+  for (const text of ["queue-second", "queue-third"]) {
+    await window.evaluate(
+      ({ id, text }) => window.codexlike.tasks.send(id, text),
+      { id: c.id, text }
+    );
+  }
+  ctx.textRound("first result");
+  await until(() => waiting.has("queue-second"), "second queue reply starts");
+  assert(
+    (await count()) === queueCount,
+    "no notification between first and second"
+  );
+  waiting.get("queue-second").textRound("second result");
+  await until(() => waiting.has("queue-third"), "third queue reply starts");
+  assert(
+    (await count()) === queueCount,
+    "no notification between second and third"
+  );
+  waiting.get("queue-third").textRound("third result");
+  await until(
+    async () => (await count()) === queueCount + 1,
+    "queue ends with exactly one notification"
+  );
+  assert(
+    await app.evaluate(
+      (_electron, index) =>
+        globalThis.codexlikeTestNotifications.records[index].body ===
+        "执行结束",
+      queueCount
+    ),
+    "ordinary completion type"
+  );
+  await click(queueCount);
+  await until(
+    () =>
+      window.evaluate(
+        async (id) =>
+          (await window.codexlike.launchState.get()).workbenchTarget?.taskId ===
+          id,
+        c.id
+      ),
+    "completion click opens real task C"
+  );
+  await window.getByTestId("composer-input").waitFor();
+  await window.getByTestId("settings-open").click();
+  const failureCount = await count();
+  ctx = await sendTask(c.id, "failing-execution");
+  await window.evaluate(
+    ({ id }) => window.codexlike.tasks.send(id, "after-failure"),
+    { id: c.id }
+  );
+  ctx.res.writeHead(401, { "content-type": "application/json" });
+  ctx.res.end(JSON.stringify({ error: { message: "isolated model failure" } }));
+  await until(
+    () => waiting.has("after-failure"),
+    "queue continues after failed reply"
+  );
+  assert(
+    (await count()) === failureCount + 1,
+    "failure not held until queue empty"
+  );
+  assert(
+    await app.evaluate(
+      (_electron, index) =>
+        globalThis.codexlikeTestNotifications.records[index].body ===
+        "异常停止",
+      failureCount
+    ),
+    "failure category"
+  );
+  await click(failureCount);
+  await window.getByTestId("composer-input").waitFor();
+  await window.evaluate((id) => window.codexlike.tasks.interrupt(id), c.id);
+  waiting.get("after-failure").textRound("late done after user Stop");
+  await until(
+    () =>
+      window.evaluate(
+        async (id) => !(await window.codexlike.tasks.execution(id)).running,
+        c.id
+      ),
+    "Stop drains"
+  );
+  assert((await count()) === failureCount + 1, "Stop does not notify");
   console.log(
-    "notification E2E passed: foreground, other task, settings, hidden/minimized/blurred, main+child merge, old click, preference"
+    "notification E2E passed: foreground, other task, settings, hidden/minimized/blurred, main+child merge, old click, preference, queue completion, execution failure, Stop"
   );
 } finally {
   if (app) await closeApp(app);
