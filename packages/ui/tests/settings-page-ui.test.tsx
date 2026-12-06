@@ -83,6 +83,31 @@ function setup() {
       get: vi.fn(async () => ({ apiKey: "stored-search-key" })),
       set: vi.fn(async (input: { apiKey: string }) => input),
     },
+    notifications: {
+      get: vi.fn(async () => ({
+        settings: {
+          enabled: true,
+          interaction: true,
+          completion: true,
+          failure: true,
+          sound: false,
+        },
+        error: null,
+        diagnostic: null,
+      })),
+      set: vi.fn(async (patch: object) => ({
+        settings: {
+          enabled: true,
+          interaction: true,
+          completion: true,
+          failure: true,
+          sound: false,
+          ...patch,
+        },
+        error: null,
+        diagnostic: null,
+      })),
+    },
     traySettings: {
       get: vi.fn(async () => ({ launchAtLogin: true })),
       set: vi.fn(async (input: { launchAtLogin: boolean }) => input),
@@ -473,4 +498,61 @@ describe("只看正文设置（ADR 0041 二期票 06）", () => {
     await waitFor(() => expect(toggle.checked).toBe(true));
     expect(api.displaySettings.set).not.toHaveBeenCalled();
   });
+});
+
+it("通知设置可搜索，静音默认值与分类可编辑，保存失败可见", async () => {
+  const api = setup();
+  render(<SettingsPage />);
+  fireEvent.change(screen.getByRole("searchbox"), {
+    target: { value: "通知" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /系统通知/ }));
+  const controls = section("通知");
+  await waitFor(() =>
+    expect(
+      (controls.getByRole("checkbox", { name: "启用通知" }) as HTMLInputElement)
+        .checked
+    ).toBe(true)
+  );
+  expect(
+    (controls.getByRole("checkbox", { name: "声音" }) as HTMLInputElement)
+      .checked
+  ).toBe(false);
+  fireEvent.click(controls.getByRole("checkbox", { name: "需要回应" }));
+  await waitFor(() =>
+    expect(api.notifications.set).toHaveBeenCalledWith({ interaction: false })
+  );
+  api.notifications.set.mockRejectedValueOnce(new Error("磁盘只读"));
+  fireEvent.click(controls.getByRole("checkbox", { name: "声音" }));
+  await controls.findByText(/磁盘只读/);
+  expect(
+    (controls.getByRole("checkbox", { name: "声音" }) as HTMLInputElement)
+      .checked
+  ).toBe(false);
+  fireEvent.click(controls.getByRole("checkbox", { name: "声音" }));
+  await waitFor(() =>
+    expect(
+      (controls.getByRole("checkbox", { name: "声音" }) as HTMLInputElement)
+        .checked
+    ).toBe(true)
+  );
+  expect(controls.queryByText(/磁盘只读/)).toBeNull();
+});
+
+it("读取通知配置失败时不展示可保存的默认开关", async () => {
+  const api = setup();
+  api.notifications.get.mockResolvedValueOnce({
+    settings: null,
+    error: "通知配置损坏",
+    diagnostic: null,
+  } as never);
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByTestId("settings-category-app"));
+  const controls = section("通知");
+  await controls.findByText("通知配置损坏");
+  expect(
+    (controls.getByRole("checkbox", { name: "启用通知" }) as HTMLInputElement)
+      .disabled
+  ).toBe(true);
+  expect(api.notifications.set).not.toHaveBeenCalled();
 });

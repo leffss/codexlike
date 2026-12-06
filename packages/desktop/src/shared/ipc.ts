@@ -1,3 +1,14 @@
+import type { NotificationSettings } from "../notifications/settings";
+export type { NotificationSettings };
+export interface NotificationStatus {
+  settings: NotificationSettings | null;
+  error: string | null;
+  diagnostic: string | null;
+}
+export interface NotificationNavigation {
+  id: string;
+  taskId: string;
+}
 import type { CollaborationMode } from "@codexlike/agent-core";
 import type {
   ApprovalDecision,
@@ -99,6 +110,14 @@ export type { QueuedTaskStart, TaskQueueChangeReason };
  * 主→渲染：任务事件流（`task:events` channel，按任务 ID 多路复用）。
  */
 export const IPC = {
+  notifications: {
+    get: "notifications:get",
+    set: "notifications:set",
+    present: "notifications:present",
+    navigation: "notifications:navigation",
+    pending: "notifications:pending",
+    acknowledge: "notifications:acknowledge",
+  },
   voice: {
     transcribe: "voice:transcribe",
     cancel: "voice:cancel",
@@ -426,6 +445,8 @@ export interface TaskActivity {
 export type TaskListItem = TaskRecord & { activity?: TaskActivity };
 
 export interface TaskView {
+  /** Current archive state captured with the view, independent of sidebar metadata. */
+  archivedAt?: string | null;
   taskId: string;
   autoApprove?: boolean;
   executionId: string | null;
@@ -972,6 +993,16 @@ export interface CodexLikeApi {
      * 已打开任务的呈现由渲染端 Provider 状态立即切换。
      */
     set(input: DisplaySettings): Promise<DisplaySettings>;
+  };
+  notifications: {
+    get(): Promise<NotificationStatus>;
+    set(patch: Partial<NotificationSettings>): Promise<NotificationStatus>;
+    present(taskId: string | null): Promise<void>;
+    pending(): Promise<NotificationNavigation | null>;
+    acknowledge(id: string): Promise<void>;
+    onNavigate(
+      listener: (navigation: NotificationNavigation) => void
+    ): () => void;
   };
   traySettings: {
     /**

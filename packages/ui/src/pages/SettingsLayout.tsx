@@ -5,7 +5,7 @@ const categories = [
     id: "app",
     title: "应用偏好",
     description: "调整界面外观、开机启动与托盘行为。",
-    sections: ["appearance", "startup"],
+    sections: ["appearance", "startup", "notifications"],
   },
   {
     id: "models",
@@ -36,6 +36,13 @@ const settingsSearch: Record<SectionId, SearchEntry[]> = {
   appearance: [
     ["外观主题", "浅色 深色 亮色 暗色 light dark"],
     ["只看正文", "过程 摘要 收起 折叠 思考 工具调用 消息流", "final-text-only"],
+  ],
+  notifications: [
+    [
+      "系统通知",
+      "需要回应 执行结束 异常停止 审批 问答 声音 静音 通知",
+      "notifications-enabled",
+    ],
   ],
   startup: [
     ["登录时启动", "开机启动 自启动 后台 驻留 托盘", "tray-launch-at-login"],

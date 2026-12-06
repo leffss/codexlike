@@ -324,7 +324,11 @@ describe("真实 Electron 构建产物（内存构建，无网络、无应用启
           ).toContainEqual(
             expect.objectContaining({ path: "playwright-core", external: true })
           );
-          expect(loaded.app.whenReady).toHaveBeenCalledOnce();
+          // The guarded entry loads the application only after rejecting COM
+          // activation. Bundle evaluation can therefore finish before bootstrap.
+          await vi.waitFor(() =>
+            expect(loaded.app.whenReady).toHaveBeenCalledOnce()
+          );
         } else {
           expect(loaded.contextBridge.exposeInMainWorld).toHaveBeenCalledWith(
             "codexlike",
