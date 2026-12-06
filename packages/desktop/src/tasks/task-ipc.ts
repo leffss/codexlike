@@ -162,6 +162,11 @@ export function registerTaskHandlers(options: {
   // （判定在途与两轮之间没有执行登记，任务仍视为持续执行），故先于管理规则创建。
   const goals = createGoalOrchestrator({
     manager,
+    onFailure: (taskId) =>
+      options.notifications?.failure(
+        manager.get(taskId)?.record,
+        `goal-failure:${randomUUID()}`
+      ),
     // apiKey 只在主进程解密：按任务上次发送所用的 Provider Profile 解析判定模型
     profileFor: async (profileId) =>
       (await profiles.list()).find((item) => item.id === profileId),
@@ -474,6 +479,7 @@ export function registerTaskHandlers(options: {
     end: () => void,
     toolActivity: boolean
   ): Promise<void> {
+    const executionId = executions.get(taskId)!;
     let result: GoalBoundaryResult = { action: "none" };
     try {
       // 终态事件已全部下发（流已排空）：宿主活动态的 outcome 即本轮结局
@@ -482,6 +488,25 @@ export function registerTaskHandlers(options: {
         outcome: liveTasks.activity(taskId).outcome,
         toolActivity,
       });
+      if (result.action === "verified")
+        options.notifications?.goalCompleted(
+          manager.get(taskId)?.record,
+          executionId
+        );
+      if (
+        result.action === "blocked" ||
+        (result.action === "paused" &&
+          result.reason === "verification-unavailable")
+      )
+        options.notifications?.failure(
+          manager.get(taskId)?.record,
+          `goal-boundary:${executionId}`
+        );
+      if (result.action === "paused" && result.reason === "turn-failed")
+        options.notifications?.failure(
+          manager.get(taskId)?.record,
+          executionId
+        );
     } catch (error) {
       // 编排异常不得让执行登记泄漏：记录后照常收尾（目标侧兜底见 abandonGoal）
       console.error("[tasks] 目标 idle 边界编排异常", error);

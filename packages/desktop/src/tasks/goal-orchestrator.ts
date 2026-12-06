@@ -101,6 +101,8 @@ type GoalLoopPhase = "turn" | "verifying";
 
 export function createGoalOrchestrator(deps: {
   manager: TaskManager;
+  /** New live failure only; never emitted for user control or recovery snapshots. */
+  onFailure?: (taskId: string) => void;
   /**
    * 任务上次发送所用 Provider Profile 的解析（apiKey 只在主进程解密）；
    * 解析不到（已删除）返回 undefined——任务当前模型不可用，判定记为不可用。
@@ -198,9 +200,10 @@ export function createGoalOrchestrator(deps: {
         error instanceof Error ? error.message : String(error)
       }`;
       // 等待期间目标已被用户停止 / 清除时不再改它的状态，也就不算「因发起失败而暂停」
-      return pauseIfActive(taskId, reason) === null
-        ? { started: false, paused: false, reason: null }
-        : { started: false, paused: true, reason };
+      if (pauseIfActive(taskId, reason) === null)
+        return { started: false, paused: false, reason: null };
+      deps.onFailure?.(taskId);
+      return { started: false, paused: true, reason };
     }
     return { started: true };
   }
@@ -404,7 +407,8 @@ export function createGoalOrchestrator(deps: {
      */
     abandon(taskId: string): void {
       endLoop(taskId);
-      pauseIfActive(taskId);
+      if (pauseIfActive(taskId) !== null && !deps.isStopping())
+        deps.onFailure?.(taskId);
     },
   };
 }
