@@ -68,3 +68,7 @@
 设计汇总见 [ADR 0043](../../docs/adr/0043-background-task-notifications.md)，状态为 accepted。
 
 2026-12-06：用户确认测试 seam 和四票纵向拆分，并明确同意发布工单。规格与四张独立工单均置 ready-for-agent，依赖链及入口见 [spec.md](spec.md)。本轮未开始产品实现。
+
+## 实施检查点（2026-12-06）
+
+01–03 已合入；04 软件实现提交 `8c273f7`，生命周期、COM 参数拒绝、重启不补发和降级隔离已有自动化证据。最终构建、相关 Electron 专项与 NSIS/zip 身份记录见 [acceptance.md](acceptance.md)。04 保持 ready-for-human：安装版和便携版原生 banner、操作中心点击、静音/声音、通知禁用/勿扰及真正退出仍需在保护既有快捷方式/注册现场的干净身份环境实测；参数模拟和 recording adapter 不替代这部分。
