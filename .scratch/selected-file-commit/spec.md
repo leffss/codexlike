@@ -1,6 +1,6 @@
 # Spec：勾选文件提交
 
-Status: ready-for-agent
+Status: done
 
 设计与测试范围、五票拆分及依赖均已于 2026-12-05 获用户确认。行为权威来源为同目录 decisions.md；代码定位与探索事实见 notes.md。
 
@@ -98,4 +98,10 @@ Status: ready-for-agent
 - 五票拆分及阻塞关系已经用户确认，票面均直接进入 ready-for-agent，无需再次 triage。
 - 01 提供独立可验证的基础闭环；02 和 03 可在其稳定接口上分别推进；04 依赖 02；05 验证全部组合。
 - 各票完成只表示对应切片通过，不表示本规格全部交付；完整验收前不得宣布整个功能完成。
-- 本轮只写规格与任务票，未开始产品实现或执行验证。
+- 规格发布阶段只写文档；后续实现、验证与审查已于 2026-12-06 完成，五票全部关闭。
+
+## Delivery
+
+集成分支：`codex/selected-file-commit`。完整审查基线为 `f09b250`；实现、集成验收与两项审查修复已合入 `607be20`。两名原审查代理分别独立复核通过，无未解决的明确发现。
+
+最终正常提交检查：core 907 passed + 1 Windows symlink skip，desktop 731 passed + 1 既有 skip，UI 968 passed；类型、lint、ADR、定位规则及构建通过。修复后的真实 Electron changes（含合法 `..notes`）、goal-continuation、input-queue-pause 均通过。详细证据与限制见 [验收记录](acceptance.md) 和 [审查记录](REVIEW.md)。未运行全量 Electron 套件或发行打包，不扩大该验收口径。

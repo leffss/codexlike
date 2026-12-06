@@ -1,6 +1,6 @@
 # 勾选文件提交：最终审查修复
 
-审查基线：integration `a9f3669`，修复分支 `codex/selected-commit-fixes`。本轮只处理以下两项已确认发现；05 与 spec 的最终关闭由父代理负责。
+完整审查基线：`f09b250`；修复前集成提交：`a9f3669`，修复提交：`c184460`，合入后：`607be20`。本轮只处理以下两项已确认发现；两轴独立复核通过后关闭 05 与规格。
 
 ## Standards
 
@@ -37,3 +37,11 @@
 ## 已知边界
 
 不扩大本票至其他路径策略或调度重构。外部写入仍不受跨进程事务保护；Windows 文件 symlink 的既有 EPERM skip 如实保留，不据此宣称 POSIX 链接验证完成。changes 收尾仍有既有 ConPTY `AttachConsole failed` 非致命日志；同树保护的拒绝日志为测试预期。三个 Electron 场景均有调试器断开提示，全部进程 exit 0。未运行全部 Electron 套件或打包发行检查。
+
+## 独立复核与关闭（2026-12-06）
+
+- Standards 原审查代理确认：原 P3 已解决；`sendSnapshot: QueueEnqueueInput` 由四分支复用，准入、等待与同步占位顺序保持一致。增量六文件新增硬性违反 0、基线 smell 0。
+- Spec 原审查代理确认：原 P2 已解决，修复增量无明确规格偏差。直接导入当前源码在临时真实仓库再次验证 `..notes` 与普通文件均能加载，所选 diff／实际 HEAD 仅含 `..notes`，未选普通文件磁盘保留；`..`、`../escape.txt` 仍被拒绝。快照字段与调用位置保持。
+- 修复正常 hooks 全通过：core 907 passed + 1 skip，desktop 731 passed + 1 skip，UI 968 passed；类型、lint、ADR、定位检查及 desktop／UI 构建均 exit 0。
+
+两轴均无未解决发现；05 与规格已据此关单。
