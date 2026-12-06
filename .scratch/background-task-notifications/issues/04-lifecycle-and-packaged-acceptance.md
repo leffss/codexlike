@@ -30,3 +30,8 @@ acceptance.md 区分自动化真实链路（系统动作替身）、Electron 真
 ## Comments
 
 - 2026-12-06：已获用户批准发布；本票补齐生命周期行为并完成组合验收，不替代前三票各自默认回归及相关 E2E。
+
+- 2026-12-06 票 01 衔接：`notifications/notification-ipc.ts` 提供运行期 pending 导航及 acknowledge、实时 presented task 和设置诊断；App 顶层监听并切回 workspace，Workspace 正常 openTask 消费（先 tasks.view 查存在，缺失本地提示「任务已删除」）。旧 click、设置页重挂、草稿保存和隐藏/最小化均已有真实 Electron E2E；归档/删除竞态、重启与退出全组合请本票继续补。退出 releaseResources 调用 host.close + notifications.close；close 禁用迟到 click 并 best-effort 关闭本次 native 实例，完整 freeze/取消退出/在途事件仍需本票检视。
+- 2026-12-06 平台约束（务必读）：`C:/Users/leffss/AppData/Local/Temp/codex-notification-platform-notes-20261206.md`。Electron45.2.3 Notification 构造可自动补快捷方式/COM注册，NSIS 与 zip 都不能凭静态 appId 判成功或失败。本票已显式 `app.setAppUserModelId("com.codexlike.app")`；仅实例 click、未接全局 handleActivation；普通 E2E 完整替换 adapter，不是仅 stub show。
+- 2026-12-06 冷激活待本票实施：Electron 的 LocalServer32 可在退出后由旧 toast 发起 exe，并附 `-Embedding`。应在 Windows packaged 的最早 bootstrap、单实例锁/whenReady/任务恢复之前精确拒绝 -Embedding（可兼容 /Embedding、忽略大小写），`app.exit(0)` 且保证后续不初始化；second-instance 也不得因 COM argv 唤窗。勿删用户注册表或快捷方式。可用隔离参数模拟测试快速退出、无窗口/恢复/adapter初始化，但不得写成已实测原生 COM；允许系统短暂创建 exe，保证不回工作台、不恢复或常驻，不宣称系统永不拉起进程。
+- 2026-12-06 共用测试/设置：`tests/tasks/notification-ipc.test.ts`、`e2e/notifications.mjs`；`NotificationAdapter.send` 返回 disposer（原生实例保留至运行期 close），recording adapter 的 records/click/fail 仅在隔离测试装配。通知设置 `notification-settings.json` 全局持久；get 返回 `{settings|null,error|null,diagnostic|null}`，读失败不可用默认覆盖，重读可恢复。`notifications-diagnostic` 是稳定诊断入口，当前展示同步发送与原生 failed 检测结果，不声称确定送达。安装版/zip 原生发送、操作中心 click、静音/声音/勿扰需分别实机记录；票01未做真实桌面投递。

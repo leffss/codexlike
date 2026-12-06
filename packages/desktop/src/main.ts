@@ -80,6 +80,12 @@ import {
   resolveLaunchBounds,
 } from "./launch-state/display-geometry";
 import { trackWindowLaunchState } from "./launch-state/window-save";
+import { registerNotificationHandlers } from "./notifications/notification-ipc";
+import { createTaskNotifications } from "./notifications/task-notifications";
+import {
+  createNativeNotificationAdapter,
+  createRecordingNotificationAdapter,
+} from "./notifications/native-adapter";
 import { registerTaskHandlers } from "./tasks/task-ipc";
 import { createSqliteInputQueueStore } from "./tasks/input-queue-store";
 import { createSqliteTaskQueueStore } from "./tasks/task-queue-store";
@@ -791,7 +797,22 @@ void app.whenReady().then(async () => {
     join(dataDir(), WORKBENCH_DB_FILENAME)
   );
   const admission = createWorktreeAdmission();
+  if (process.platform === "win32") app.setAppUserModelId("com.codexlike.app");
+  const notificationHost = await registerNotificationHandlers({
+    dir: dataDir(),
+    getWindow: () => mainWindow,
+    showWindow: () => trayResidency?.showMainWindow(),
+  });
+  const notificationAdapter =
+    process.env.CODEXLIKE_TEST_USER_DATA && process.env.CODEXLIKE_HOME
+      ? createRecordingNotificationAdapter()
+      : createNativeNotificationAdapter(notificationHost.onError);
+  const notifications = createTaskNotifications({
+    ...notificationHost,
+    adapter: notificationAdapter,
+  });
   const taskRuntime = registerTaskHandlers({
+    notifications,
     admission,
     manager,
     profiles: store,
@@ -919,6 +940,8 @@ void app.whenReady().then(async () => {
       taskQueueStore.close();
     },
     releaseResources: async () => {
+      notificationHost.close();
+      notifications.close();
       await Promise.allSettled([
         mcpService.shutdown(),
         browserManager.close(),
