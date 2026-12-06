@@ -228,7 +228,10 @@ async function main() {
       .waitFor({ timeout: 30_000 });
     console.log("[e2e] 场景2：改动面板 Monaco 双栏 diff 可见");
 
-    // 一键 commit：先让模型生成提交消息（与 changes.mjs 同流程），再提交
+    // 显式选择文件，再生成提交消息并提交（与 changes.mjs 同流程）。
+    await panel
+      .getByRole("checkbox", { name: "提交 calc.js", exact: true })
+      .check();
     await panel.getByTestId("changes-generate-message").click();
     const messageBox = panel.getByTestId("changes-commit-message");
     await messageBox.waitFor({ timeout: 10_000 });
