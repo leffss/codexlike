@@ -21,6 +21,11 @@ export function createTaskNotifications(options: {
 }) {
   const waiting = new Map<string, Set<string>>();
   const seenRequests = new Set<string>();
+  // A completed ordinary reply remains a candidate until the host proves both
+  // execution and queue preparation have settled. This is not a delivery queue.
+  const completions = new Map<string, string>();
+  const stopped = new Set<string>();
+  const outcomes = new Set<string>();
   const disposers = new Set<() => void>();
   let closed = false;
   const reportError = (error: unknown) => {
@@ -30,10 +35,73 @@ export function createTaskNotifications(options: {
       /* Diagnostics are best effort. */
     }
   };
+  function send(
+    record: TaskRecord,
+    category: "interaction" | "completion" | "failure",
+    body: string
+  ) {
+    if (closed) return;
+    try {
+      const settings = options.settings();
+      if (
+        !settings?.enabled ||
+        !settings[category] ||
+        options.isViewing(record.id)
+      )
+        return;
+      const dispose = options.adapter.send({
+        title: record.title,
+        body,
+        silent: !settings.sound,
+        click() {
+          if (!closed) {
+            try {
+              options.navigate(record.id);
+            } catch (error) {
+              reportError(error);
+            }
+          }
+        },
+      });
+      if (dispose) disposers.add(dispose);
+    } catch (error) {
+      reportError(error);
+    }
+  }
+  /** Shared identity with goal failure handling: use the accepted executionId. */
+  function failure(record: TaskRecord | undefined, identity: string) {
+    if (!record || closed || stopped.has(record.id)) return;
+    completions.delete(record.id);
+    const key = `${record.id}:${identity}`;
+    if (outcomes.has(key)) return;
+    outcomes.add(key);
+    send(record, "failure", "异常停止");
+  }
   return {
-    observe(envelope: TaskEventEnvelope, record: TaskRecord | undefined) {
+    failure,
+    stop(taskId: string) {
+      stopped.add(taskId);
+      completions.delete(taskId);
+    },
+    observe(
+      envelope: TaskEventEnvelope,
+      record: TaskRecord | undefined,
+      ordinary = true
+    ) {
       if (closed || !record) return;
       const event = envelope.event;
+      if (event.type === "error") {
+        failure(record, envelope.executionId);
+        return;
+      }
+      if (event.type === "assistant-done") {
+        const key = `${record.id}:${envelope.executionId}`;
+        if (outcomes.has(key)) return;
+        outcomes.add(key);
+        if (ordinary && !stopped.has(record.id))
+          completions.set(record.id, envelope.executionId);
+        return;
+      }
       if (
         event.type !== "interaction-request" &&
         event.type !== "interaction-resolved"
@@ -58,32 +126,16 @@ export function createTaskNotifications(options: {
       const alreadyWaiting = requests.size > 0;
       requests.add(interaction.request.id);
       if (alreadyWaiting) return;
-      try {
-        const settings = options.settings();
-        if (
-          !settings?.enabled ||
-          !settings.interaction ||
-          options.isViewing(record.id)
-        )
-          return;
-        const dispose = options.adapter.send({
-          title: record.title,
-          body: "需要回应",
-          silent: !settings.sound,
-          click() {
-            if (!closed) {
-              try {
-                options.navigate(record.id);
-              } catch (error) {
-                reportError(error);
-              }
-            }
-          },
-        });
-        if (dispose) disposers.add(dispose);
-      } catch (error) {
-        reportError(error);
-      }
+      send(record, "interaction", "需要回应");
+    },
+    /** Preparation is new work too; a prior successful reply is no longer final. */
+    begin(taskId: string) {
+      stopped.delete(taskId);
+      completions.delete(taskId);
+    },
+    settle(taskId: string, record: TaskRecord | undefined, idle: boolean) {
+      if (!idle || !record || !completions.delete(taskId)) return;
+      send(record, "completion", "执行结束");
     },
     close() {
       closed = true;
@@ -96,6 +148,10 @@ export function createTaskNotifications(options: {
       }
       disposers.clear();
       waiting.clear();
+      completions.clear();
+      stopped.clear();
+      outcomes.clear();
+      seenRequests.clear();
     },
   };
 }

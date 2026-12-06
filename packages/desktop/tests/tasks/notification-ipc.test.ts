@@ -51,7 +51,7 @@ it("后台真实审批发静音最小通知，点击只导航且回应后仍可�
     settings: () => ({
       enabled: true,
       interaction: true,
-      completion: true,
+      completion: false,
       failure: true,
       sound: false,
     }),
@@ -218,6 +218,7 @@ it.each([
       ],
     });
     const task = await app.newTask(`view-${mode}`);
+    sent.length = 0;
     // setupGoalApp resets task handlers only; the host remains registered through the real IPC map.
     await invoke(
       "notifications:present",
@@ -250,6 +251,7 @@ it("发送失败可诊断且不影响审批与真实任务结局；任务自动�
       getWindow: () => null,
       showWindow() {},
     });
+    await invoke("notifications:set", { completion: false });
     let attempts = 0;
     const notifications = createTaskNotifications({
       ...host,
