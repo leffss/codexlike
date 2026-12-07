@@ -63,6 +63,7 @@ function installBrowserStub(): void {
     application: {
       startupState: async () => ({ phase: "ready" }),
       onStartupState: () => () => {},
+      quitOnStartupFailure: async () => {},
       exitState: async () => ({ id: "", phase: "idle" }),
       answerExit: async () => {},
       flushed: async () => {},
