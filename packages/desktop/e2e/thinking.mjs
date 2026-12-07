@@ -213,12 +213,12 @@ async function assertMenuBounds(window) {
         rect.bottom <= innerHeight + 1 &&
         // 绝对宽度上限：弹层是内容面板不是全屏层——首测锁定若把无宽度约束的
         // portal 块级元素撑满视口（真实缺陷，曾漏过只比前后一致的锁定断言），
-        // 这里直接拦下。220 内容宽 + 边距容差。
-        rect.width <= 240 &&
+        // 这里直接拦下。320 内容宽 + 边距容差。
+        rect.width <= 340 &&
         element.scrollWidth <= element.clientWidth + 1
       );
     }),
-    "dialog 处于视口内、宽度为内容面板级（≤360px）且长名称不产生横向溢出"
+    "dialog 处于视口内、宽度为内容面板级（≤340px）且长名称不产生横向溢出"
   );
   for (const locator of [
     provider,
@@ -239,9 +239,41 @@ async function assertMenuBounds(window) {
           (element === hit || element.contains(hit))
         );
       }),
-      "提供商与五档在 dialog 内可见、可命中，不被模型滚动区盖住"
+      "提供商与档位在 dialog 内可见、可命中，不被模型滚动区盖住"
     );
   }
+}
+
+async function assertSingleRowEfforts(window, expectedCount) {
+  const { efforts } = controls(window);
+  const layout = await efforts.evaluate((group) => {
+    const buttons = Array.from(group.querySelectorAll("button"));
+    const rects = buttons.map((node) => {
+      const rect = node.getBoundingClientRect();
+      return {
+        text: node.textContent?.trim() ?? "",
+        top: rect.top,
+        height: rect.height,
+        overflow: node.scrollWidth > node.clientWidth + 1,
+      };
+    });
+    return {
+      count: buttons.length,
+      singleRow:
+        rects.length > 0 &&
+        rects.every(
+          (rect) =>
+            Math.abs(rect.top - rects[0].top) <= 1 &&
+            rect.height <= 32 &&
+            !rect.overflow
+        ),
+      rects,
+    };
+  });
+  assert(
+    layout.count === expectedCount && layout.singleRow,
+    `${expectedCount} 档思考选项应在加宽弹层内单行完整展示且不折字：${JSON.stringify(layout)}`
+  );
 }
 
 async function assertModelVisible(option) {
@@ -797,6 +829,12 @@ async function assertOfficialThinking(window, port, seenBodies) {
       fields: { reasoning_effort: "max" },
     },
     {
+      provider: "openai",
+      model: "gpt-6.1-terra",
+      effort: "max",
+      fields: { reasoning_effort: "max" },
+    },
+    {
       provider: "glm",
       model: "glm-4.7",
       effort: "on",
@@ -870,6 +908,10 @@ async function assertOfficialThinking(window, port, seenBodies) {
         (await ui.effort("off").count()) === 0,
         "强制思考型号不能提供关闭"
       );
+    if (item.model === "gpt-6.1-terra") {
+      await assertMenuBounds(window);
+      await assertSingleRowEfforts(window, 7);
+    }
     if (item.model === "glm-4.7")
       assert((await ui.effort("high").count()) === 0, "旧 GLM 不虚构官方等级");
     const button = ui.effort(item.effort);
@@ -900,7 +942,9 @@ async function assertOfficialThinking(window, port, seenBodies) {
     );
     await window.getByTestId("composer-send").waitFor();
   }
-  console.log("[e2e:thinking] 官方模型选项、网关格式保存与七组 HTTP 契约通过");
+  console.log(
+    `[e2e:thinking] 官方模型选项、网关格式保存与 ${cases.length} 组 HTTP 契约通过`
+  );
 }
 
 async function main() {

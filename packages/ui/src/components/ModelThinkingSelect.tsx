@@ -255,7 +255,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
             data-testid="model-thinking-popover"
             style={popoverStyle}
             // 弹层统一语汇（ADR 0028）：白卡 + line 发丝线 + shadow-popover 档 + 10px 圆角
-            className="z-50 flex w-[220px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[10px] border border-line bg-surface text-xs text-fg shadow-popover"
+            className="z-50 flex w-[320px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[10px] border border-line bg-surface text-xs text-fg shadow-popover"
           >
             <label className="flex items-center gap-2 px-2.5 py-1.5">
               <span className="shrink-0 text-fg-subtle">提供商</span>
@@ -455,7 +455,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
                     data-effort={option.value}
                     aria-pressed={effectiveEffort === option.value}
                     title={option.title}
-                    className={`min-w-[32px] flex-1 rounded px-1.5 py-1 hover:bg-hover ${
+                    className={`min-w-[32px] flex-1 whitespace-nowrap rounded px-1.5 py-1 hover:bg-hover ${
                       effectiveEffort === option.value ? "bg-hover text-fg" : ""
                     }`}
                     onClick={() => {

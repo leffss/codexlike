@@ -45,7 +45,7 @@ afterEach(() => {
 });
 
 describe("弹层家族：白卡 + 发丝线 + shadow-popover + 10px 圆角", () => {
-  it("model-thinking-popover：220px 宽度纪律与白卡语汇并存，不再手写 shadow-lg", () => {
+  it("model-thinking-popover：320px 宽度纪律与白卡语汇并存，不再手写 shadow-lg", () => {
     const profiles: ProviderProfile[] = [
       {
         id: "p1",
@@ -69,7 +69,7 @@ describe("弹层家族：白卡 + 发丝线 + shadow-popover + 10px 圆角", () 
     const popover = screen.getByTestId<HTMLDivElement>(
       "model-thinking-popover"
     );
-    expect(popover.className).toContain("w-[220px]"); // e2e 宽度上限断言的锚
+    expect(popover.className).toContain("w-[320px]"); // e2e 宽度上限断言的锚
     expect(popover.className).toContain("bg-surface");
     expect(popover.className).toContain("border-line");
     expect(popover.className).toContain("rounded-[10px]");
