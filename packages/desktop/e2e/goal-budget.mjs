@@ -503,6 +503,15 @@ async function main() {
       (await progressStatus(window)) === "进行中",
       `恢复后进度行状态应为「进行中」（实际 ${await progressStatus(window)}）`
     );
+    // goal:snapshot 事件先于 goalResume IPC 返回到达，等 busy 锁释放后再读按钮矩阵
+    await window.waitForFunction(
+      () => {
+        const pause = document.querySelector('[data-testid="goal-pause"]');
+        return pause !== null && !pause.disabled;
+      },
+      undefined,
+      { timeout: 15_000 }
+    );
     assert(
       same(await controlState(window), ACTIVE_CONTROLS),
       `恢复后进行中的按钮矩阵不符：${JSON.stringify(await controlState(window))}`
