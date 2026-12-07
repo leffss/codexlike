@@ -5,11 +5,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>CodexLike</title>
     <script>
-      // 防首帧闪烁（ADR 0006）：渲染前同步应用主题。localStorage 是主进程
-      // JSON 偏好的镜像（ThemeProvider 写入时双写）；未设置时默认浅色。
-      // 始终设置 data-theme：主题 CSS 变量以 [data-theme] 属性选择器为键。
-      document.documentElement.dataset.theme =
-        localStorage.getItem("codexlike.theme") === "dark" ? "dark" : "light";
+      // 防首帧闪烁（ADR 0006 / ADR 0046）：渲染前同步确定主题。
+      // 主进程建窗前已读的主题经 preload 同步注入为高优先级真相源（空渲染缓存下
+      // 深色主题同样零白屏）；未配置或纯浏览器预览时回退 localStorage 镜像与浅色默认。
+      (function () {
+        var injected =
+          window.codexlike &&
+          (window.codexlike.initialTheme === "dark" ||
+            window.codexlike.initialTheme === "light")
+            ? window.codexlike.initialTheme
+            : null;
+        var theme = injected;
+        if (theme === null) {
+          try {
+            theme =
+              localStorage.getItem("codexlike.theme") === "dark"
+                ? "dark"
+                : "light";
+          } catch (_e) {
+            theme = "light";
+          }
+        } else {
+          try {
+            localStorage.setItem("codexlike.theme", theme);
+          } catch (_e) {
+            // 忽略受限存储环境
+          }
+        }
+        document.documentElement.dataset.theme = theme;
+      })();
       // 【dev 诊断 2026-11-26】模块图链接失败（如 Vite 开发服务缓存损坏，
       // 某模块被当成空模块返回）不会触发 main.tsx 里的捕获器——入口模块
       // 本身没执行。这里在模块脚本之前装捕获阶段监听，把失败资源写进标签
@@ -33,9 +57,175 @@
         });
       }
     </script>
+    <style>
+      /* 首帧静态启动加载页内联样式（ADR 0046）：脚本与 styles.css 到达前即可完整绘制 */
+      [data-theme="light"] {
+        --startup-bg: #ffffff;
+        --startup-fg: #37352f;
+        --startup-track: rgba(55, 53, 47, 0.1);
+        --startup-bar: rgba(55, 53, 47, 0.55);
+      }
+
+      [data-theme="dark"] {
+        --startup-bg: #1f1e1c;
+        --startup-fg: #e6e4df;
+        --startup-track: rgba(230, 228, 223, 0.12);
+        --startup-bar: rgba(230, 228, 223, 0.65);
+      }
+
+      html,
+      body,
+      #root {
+        height: 100%;
+        margin: 0;
+      }
+
+      body {
+        background-color: var(--startup-bg, #ffffff);
+        color: var(--startup-fg, #37352f);
+        font-family:
+          "Segoe UI",
+          "Microsoft YaHei",
+          system-ui,
+          -apple-system,
+          sans-serif;
+      }
+
+      .startup-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background-color: var(--startup-bg, #ffffff);
+        color: var(--startup-fg, #37352f);
+        -webkit-app-region: drag;
+        user-select: none;
+        opacity: 1;
+        transition: opacity 180ms ease-out;
+      }
+
+      .startup-screen--fading {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .startup-screen-no-drag,
+      .startup-screen-no-drag * {
+        -webkit-app-region: no-drag;
+      }
+
+      .startup-screen__content {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .startup-screen__icon {
+        display: block;
+        width: 56px;
+        height: 56px;
+      }
+
+      .startup-screen__wordmark {
+        margin-top: 14px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        line-height: 1.2;
+      }
+
+      .startup-screen__progress {
+        position: relative;
+        width: 120px;
+        height: 2px;
+        margin-top: 20px;
+        border-radius: 9999px;
+        overflow: hidden;
+        background-color: var(--startup-track, rgba(55, 53, 47, 0.1));
+      }
+
+      .startup-screen__progress-bar {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 40%;
+        border-radius: 9999px;
+        background-color: var(--startup-bar, rgba(55, 53, 47, 0.55));
+        animation: startup-screen-indeterminate 1.4s
+          cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+
+      @keyframes startup-screen-indeterminate {
+        0% {
+          transform: translateX(-120%);
+        }
+        100% {
+          transform: translateX(300%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .startup-screen {
+          transition-duration: 60ms;
+        }
+        .startup-screen__progress-bar {
+          animation: none;
+          left: 22%;
+          width: 56%;
+          transform: none;
+          opacity: 0.55;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div
+      id="startup-screen-boot"
+      data-testid="startup-screen"
+      data-phase="booting"
+      data-overlay-state="visible"
+      role="status"
+      aria-label="CodexLike 正在启动"
+      class="startup-screen"
+    >
+      <div class="startup-screen__content">
+        <svg
+          class="startup-screen__icon"
+          viewBox="0 0 256 256"
+          width="56"
+          height="56"
+          aria-hidden="true"
+        >
+          <rect width="256" height="256" rx="56" fill="#0f172a" />
+          <path
+            d="M88 90L118 128L88 182"
+            fill="none"
+            stroke="#22d3ee"
+            stroke-width="17"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <line
+            x1="140"
+            y1="172"
+            x2="176"
+            y2="172"
+            stroke="#34d399"
+            stroke-width="17"
+            stroke-linecap="round"
+          />
+        </svg>
+        <div class="startup-screen__wordmark">CodexLike</div>
+        <div class="startup-screen__progress" aria-hidden="true">
+          <div class="startup-screen__progress-bar"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
