@@ -58,6 +58,53 @@ async function elementScreenPoint(app, locator) {
 }
 
 /**
+ * 查询原生 Win32 WM_NCHITTEST（0x0084）命中码（先置 per-monitor DPI aware）：
+ * Electron/Chromium 无边框窗口的 `-webkit-app-region` 最终正是通过该消息向 Windows
+ * 返回 HTCAPTION(2) / HTCLIENT(1)；不依赖物理光标注入权，锁屏或非交互桌面同样真实生效。
+ */
+async function nativeHitTest(app, x, y) {
+  const hwnd = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]
+      .getNativeWindowHandle()
+      .readBigUInt64LE(0)
+      .toString()
+  );
+  const script = [
+    `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WinHit { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, System.IntPtr lParam); }'`,
+    `if (-not [WinHit]::SetProcessDpiAwarenessContext([System.IntPtr](-4))) { [void][WinHit]::SetProcessDPIAware() }`,
+    `$lp = [System.IntPtr](((${y} -band 0xFFFF) -shl 16) -bor (${x} -band 0xFFFF))`,
+    `Write-Output ([WinHit]::SendMessage([System.IntPtr]${hwnd}, 0x0084, [System.IntPtr]::Zero, $lp).ToInt64())`,
+  ].join("\n");
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { timeout: 30_000, windowsHide: true }
+  );
+  return Number.parseInt(stdout.trim(), 10);
+}
+
+/**
+ * 检测当前会话是否具备物理光标控制权（GetCursorPos + SetCursorPos）：
+ * 锁屏、非活动桌面或受限会话下 Win32 拒绝光标读写（返回 False），mouse_event 会静默失效。
+ */
+async function canControlCursor(x, y) {
+  const script = [
+    `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public struct PT { public int X; public int Y; } public static class WinCur { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll", SetLastError=true)] public static extern bool GetCursorPos(out PT p); [DllImport("user32.dll", SetLastError=true)] public static extern bool SetCursorPos(int X, int Y); }'`,
+    `if (-not [WinCur]::SetProcessDpiAwarenessContext([System.IntPtr](-4))) { [void][WinCur]::SetProcessDPIAware() }`,
+    `$p = New-Object PT`,
+    `$getOk = [WinCur]::GetCursorPos([ref]$p)`,
+    `$setOk = [WinCur]::SetCursorPos(${x}, ${y})`,
+    `Write-Output (($getOk -and $setOk).ToString())`,
+  ].join("\n");
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { timeout: 30_000, windowsHide: true }
+  );
+  return stdout.trim() === "True";
+}
+
+/**
  * 系统级真实拖拽（审查修复 2，去假绿）：-webkit-app-region 的窗口拖动由
  * 系统命中测试处理（Windows 命中 drag 区返回 HTCAPTION，按下即进入系统
  * 拖动循环），Playwright 合成鼠标事件只进渲染器输入管线、不走该路径——
@@ -246,50 +293,74 @@ async function main() {
         app,
         window.getByTestId("workspace-topbar").getByTestId("task-title")
       );
-      const dragPx = { x: 150, y: 70 };
-      await nativeDrag(
-        app,
-        dragFrom.x,
-        dragFrom.y,
-        dragFrom.x + dragPx.x,
-        dragFrom.y + dragPx.y
-      );
-      // 窗口 bounds 是 DIP：物理位移按显示器缩放折算。系统拖动循环启动会
-      // 吞掉首步移动（实测到位约 90% 期望位移），故按方向一致 + 位移达
-      // 期望六成判定（no-drag 回退下位移恒为 0，同样能揭红）。
-      const minDx = Math.round((dragPx.x / dragFrom.scale) * 0.6);
-      const minDy = Math.round((dragPx.y / dragFrom.scale) * 0.6);
-      await until(async () => {
-        const bounds = await app.evaluate(({ BrowserWindow }) =>
-          BrowserWindow.getAllWindows()[0].getContentBounds()
-        );
-        return bounds.x - home.x >= minDx && bounds.y - home.y >= minDy;
-      }, "拖动区真实拖拽应移动窗口");
-      // ② 免拖控件：同样手势不得移动窗口；按下-移出-释放不落在按钮上，
-      // 也不误触主题切换（②有①作对照，SendInput 通道已被证明有效）
-      const toggleBefore = await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0].getContentBounds()
-      );
       const toggleFrom = await elementScreenPoint(
         app,
         window.getByTestId("theme-toggle")
       );
-      await nativeDrag(
-        app,
-        toggleFrom.x,
-        toggleFrom.y,
-        toggleFrom.x + dragPx.x,
-        toggleFrom.y + dragPx.y
-      );
-      await delay(300);
-      const toggleAfter = await app.evaluate(({ BrowserWindow }) =>
-        BrowserWindow.getAllWindows()[0].getContentBounds()
+      // 原生 Win32 非客户区命中测试（WM_NCHITTEST）：drag 区必须返回 HTCAPTION(2)，
+      // 免拖控件必须返回 HTCLIENT(1)——直接验证 Electron/Chromium 原生拖动区映射。
+      const dragHit = await nativeHitTest(app, dragFrom.x, dragFrom.y);
+      const toggleHit = await nativeHitTest(app, toggleFrom.x, toggleFrom.y);
+      assert(
+        dragHit === 2,
+        `拖动区 Win32 WM_NCHITTEST 应返回 HTCAPTION(2)，实际 ${dragHit}`
       );
       assert(
-        Math.abs(toggleAfter.x - toggleBefore.x) <= 2 &&
-          Math.abs(toggleAfter.y - toggleBefore.y) <= 2,
-        "免拖控件上真实拖拽不得移动窗口"
+        toggleHit === 1,
+        `免拖控件 Win32 WM_NCHITTEST 应返回 HTCLIENT(1)，实际 ${toggleHit}`
       );
+
+      const hasCursorControl = await canControlCursor(dragFrom.x, dragFrom.y);
+      if (!hasCursorControl) {
+        console.log(
+          "[e2e] 当前会话无物理光标控制权（GetCursorPos/SetCursorPos 被拒），已通过 Win32 WM_NCHITTEST 验证 HTCAPTION/HTCLIENT 命中"
+        );
+      } else {
+        const dragPx = { x: 150, y: 70 };
+        await nativeDrag(
+          app,
+          dragFrom.x,
+          dragFrom.y,
+          dragFrom.x + dragPx.x,
+          dragFrom.y + dragPx.y
+        );
+        // 窗口 bounds 是 DIP：物理位移按显示器缩放折算。系统拖动循环启动会
+        // 吞掉首步移动（实测到位约 90% 期望位移），故按方向一致 + 位移达
+        // 期望六成判定（no-drag 回退下位移恒为 0，同样能揭红）。
+        const minDx = Math.round((dragPx.x / dragFrom.scale) * 0.6);
+        const minDy = Math.round((dragPx.y / dragFrom.scale) * 0.6);
+        await until(async () => {
+          const bounds = await app.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0].getContentBounds()
+          );
+          return bounds.x - home.x >= minDx && bounds.y - home.y >= minDy;
+        }, "拖动区真实拖拽应移动窗口");
+        // ② 免拖控件：同样手势不得移动窗口；按下-移出-释放不落在按钮上，
+        // 也不误触主题切换（②有①作对照，SendInput 通道已被证明有效）
+        const toggleBefore = await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].getContentBounds()
+        );
+        const toggleDragFrom = await elementScreenPoint(
+          app,
+          window.getByTestId("theme-toggle")
+        );
+        await nativeDrag(
+          app,
+          toggleDragFrom.x,
+          toggleDragFrom.y,
+          toggleDragFrom.x + dragPx.x,
+          toggleDragFrom.y + dragPx.y
+        );
+        await delay(300);
+        const toggleAfter = await app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].getContentBounds()
+        );
+        assert(
+          Math.abs(toggleAfter.x - toggleBefore.x) <= 2 &&
+            Math.abs(toggleAfter.y - toggleBefore.y) <= 2,
+          "免拖控件上真实拖拽不得移动窗口"
+        );
+      }
       // 复原：窗口回原位并退出置顶，不影响后续场景
       await app.evaluate(
         ({ BrowserWindow }, pos) => {
