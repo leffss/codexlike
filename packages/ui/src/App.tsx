@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   NotificationNavigation,
   WindowState,
@@ -166,8 +166,17 @@ function AppShell(props: {
   initialView?: View;
   /** 启动现场的工作台目标（票03）：冷启动恢复的第一优先级 */
   initialTarget?: WorkbenchTarget | null;
+  /** 首屏可交互就绪信号（启动加载页退场回调，只调用一次） */
+  onInitialReady?: () => void;
 }) {
   const [view, setView] = useState<View>(props.initialView ?? "workspace");
+  const initialReadySentRef = useRef(false);
+  const onInitialReady = props.onInitialReady;
+  useEffect(() => {
+    if (initialReadySentRef.current) return;
+    initialReadySentRef.current = true;
+    onInitialReady?.();
+  }, [onInitialReady]);
   const [notificationNavigation, setNotificationNavigation] =
     useState<NotificationNavigation | null>(null);
   useEffect(() => {
@@ -257,6 +266,7 @@ function AppShell(props: {
 export function App(props: {
   initialView?: View;
   initialTarget?: WorkbenchTarget | null;
+  onInitialReady?: () => void;
 }) {
   return (
     <ThemeProvider>
@@ -264,6 +274,7 @@ export function App(props: {
         <AppShell
           initialView={props.initialView}
           initialTarget={props.initialTarget}
+          onInitialReady={props.onInitialReady}
         />
       </FinalTextOnlyProvider>
     </ThemeProvider>

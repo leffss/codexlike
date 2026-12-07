@@ -68,6 +68,7 @@ import {
   type ThemeName,
   type ThemeSettingsStore,
 } from "./theme/theme-settings-store";
+import { formatInitialThemeArg } from "./theme/initial-theme-arg";
 import { createDisplaySettingsStore } from "./display/display-settings-store";
 import { registerDisplaySettingsHandlers } from "./display/display-settings-ipc";
 import {
@@ -92,6 +93,11 @@ import { registerTaskHandlers } from "./tasks/task-ipc";
 import { createSqliteInputQueueStore } from "./tasks/input-queue-store";
 import { createSqliteTaskQueueStore } from "./tasks/task-queue-store";
 import { registerApplicationExit } from "./lifecycle/exit-ipc";
+import {
+  createStartupCoordinator,
+  type StartupCoordinator,
+} from "./lifecycle/startup";
+import { registerStartupIpc } from "./lifecycle/startup-ipc";
 import { configureTestDataPaths } from "./lifecycle/test-data-paths";
 import {
   createTraySettingsStore,
@@ -191,8 +197,10 @@ function applyNativeTheme(theme: ThemeName | null): void {
 
 function createMainWindow(
   theme: ThemeName | null,
-  launch: LaunchState | null
+  launch: LaunchState | null,
+  startup: StartupCoordinator
 ): BrowserWindow {
+  const initialThemeArg = formatInitialThemeArg(theme);
   const options: Electron.BrowserWindowConstructorOptions = {
     width: 1280,
     height: 800,
@@ -210,6 +218,7 @@ function createMainWindow(
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false, // preload 需要 require('electron') 的 contextBridge
+      ...(initialThemeArg ? { additionalArguments: [initialThemeArg] } : {}),
     },
   };
   // 启动现场（票01）：有窗口 bounds 现场则按恢复 bounds 建窗（显示器校验纯函数
@@ -252,6 +261,7 @@ function createMainWindow(
   }
 
   registerWindowControls(win);
+  registerStartupIpc({ window: win, coordinator: startup });
 
   const devServerUrl = process.env.VITE_DEV_SERVER_URL;
   // 打包时由 extraResources 提供静态界面；开发目录的生产构建（含 E2E）使用 ui/dist。
@@ -399,6 +409,24 @@ void app.whenReady().then(async () => {
   // 单实例锁未抢到（第二实例）：不装配（app.quit 已在途），立即返回
   if (!hasSingleInstanceLock) return;
   Menu.setApplicationMenu(null);
+
+  // 阶段一（ADR 0046 单窗口提前显窗）：仅读取轻量的主题偏好与启动现场，
+  // 立即按原位置/尺寸/最大化状态与主题底色创建并显示主窗口，首帧直接呈现启动加载页；
+  // 其余耗时服务装配、MCP 启动、任务与队列恢复及业务 IPC 注册全部在阶段二后台完成。
+  const startup = createStartupCoordinator();
+  const themeSettingsStore = createThemeSettingsStore({ dir: dataDir() });
+  const themePreference = await themeSettingsStore.get();
+  applyNativeTheme(themePreference);
+  const launchStateStore = createLaunchStateStore({ dir: dataDir() });
+  const launchState = await launchStateStore.get();
+  mainWindow = createMainWindow(themePreference, launchState, startup);
+  // 启动现场（票02）：建窗后立即挂接窗口事件追踪——加载期拖动/缩放同样防抖落盘；
+  // maximize/unmaximize 及时记录（bounds 始终正常态）；退出屏障请求时 flush。
+  const launchStateTracking = trackWindowLaunchState({
+    win: mainWindow,
+    store: launchStateStore,
+  });
+
   // 三种凭据共享格式分派、在途去重与有限缓存（ADR 0027）；只在需要时调用系统加密。
   const credentialStorage = createCredentialStorage({
     legacy: asSafeStorageLike(),
@@ -464,11 +492,6 @@ void app.whenReady().then(async () => {
       process.env["CODEXLIKE_SHELL"]
     );
 
-  // 外观主题偏好（ADR 0006）：启动时先读偏好再建窗口——窗口底色与页面主题一致，
-  // 避免深色用户重启先闪浅色底；未配置默认浅色。渲染端另有 localStorage 镜像防页内闪烁。
-  const themeSettingsStore = createThemeSettingsStore({ dir: dataDir() });
-  const themePreference = await themeSettingsStore.get();
-  applyNativeTheme(themePreference);
   // 消息流显示设置（ADR 0041 二期票 06）：只看正文开关，默认关闭。
   // 渲染端 Provider 启动时读取，开关变化由渲染端即时应用并异步落盘。
   const displaySettingsStore = createDisplaySettingsStore({ dir: dataDir() });
@@ -795,20 +818,8 @@ void app.whenReady().then(async () => {
   // 排队的任务按原顺序自动开跑（上限内，执行中判定此时为空）；中断出队的
   // 条目已在持久层清除，不会复活。此后由名额释放/上限调大触发推进。
   taskRuntime.pumpTaskQueue();
-  // 启动现场（票01/03）：与主题同构的建窗前时序——先读现场再建窗；无窗口
-  // bounds 现场或损坏（null）维持默认 1280×800 居中。票03 目标/视图上报通道
-  // 建窗前装配（渲染层启动即查询启动现场）。
-  const launchStateStore = createLaunchStateStore({ dir: dataDir() });
-  const launchState = await launchStateStore.get();
+  // 启动现场（票03）：目标/视图上报与冷启动查询通道在就绪握手前注册完毕。
   registerLaunchStateHandlers(launchStateStore);
-  mainWindow = createMainWindow(themePreference, launchState);
-  // 启动现场（票02）：主进程监听窗口事件——move/resize 防抖合并落盘，
-  // maximize/unmaximize 及时记录（bounds 始终正常态）；退出屏障请求时 flush。
-  const launchStateTracking = trackWindowLaunchState({
-    win: mainWindow,
-    store: launchStateStore,
-  });
-  console.log(`[main] CodexLike 已启动，数据目录：${dataDir()}`);
 
   // 托盘驻留（ADR 0025，GLOSSARY「托盘驻留」「开机启动」）：关闭主窗口只
   // 隐藏到托盘、任务后台继续；真退出走托盘菜单「退出」→ app.quit → 退出屏障。
@@ -897,4 +908,8 @@ void app.whenReady().then(async () => {
       );
     },
   });
+
+  // 全部服务装配、业务 IPC 注册、队列恢复与托盘/退出屏障均已就绪，通知渲染层挂载主界面。
+  startup.markReady();
+  console.log(`[main] CodexLike 已启动，数据目录：${dataDir()}`);
 });
