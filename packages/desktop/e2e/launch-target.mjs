@@ -90,14 +90,22 @@ function assertDistFresh() {
   }
 }
 
-/** electron.launch 的启动参数：打包产物优先，开发目录兜底 */
-export function launchTarget(env) {
+/** electron.launch 的启动参数：打包产物优先，开发目录兜底；extraArgs 追加 CLI 参数（如 --hidden） */
+export function launchTarget(env, extraArgs = []) {
   const packagedExe = process.env.CODEXLIKE_PACKAGED_EXE;
   if (packagedExe) {
-    return { executablePath: packagedExe, env };
+    return {
+      executablePath: packagedExe,
+      ...(extraArgs.length > 0 ? { args: [...extraArgs] } : {}),
+      env,
+    };
   }
   assertDistFresh();
-  return { executablePath: ELECTRON_BIN, args: [DESKTOP_DIR], env };
+  return {
+    executablePath: ELECTRON_BIN,
+    args: [DESKTOP_DIR, ...extraArgs],
+    env,
+  };
 }
 
 export { electron };

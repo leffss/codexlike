@@ -688,7 +688,7 @@ export async function startMockProvider(onChat, onOther, options) {
  * workspaceDir 缺省为 <homeDir>/workspace；extra env 合并覆盖（如 CODEXLIKE_TAVILY_URL）。
  * 主进程 stdout/stderr 与渲染进程 console.error 转打到测试日志（排障用）。
  */
-export async function launchApp({ homeDir, workspaceDir, env }) {
+export async function launchApp({ homeDir, workspaceDir, env, args = [] }) {
   const fullEnv = {
     ...process.env,
     CODEXLIKE_HOME: homeDir,
@@ -709,7 +709,7 @@ export async function launchApp({ homeDir, workspaceDir, env }) {
     LC_COLLATE: "",
     ...(env ?? {}),
   };
-  const app = await electron.launch(launchTarget(fullEnv));
+  const app = await electron.launch(launchTarget(fullEnv, args));
   app
     .process()
     .stdout?.on("data", (chunk) =>
