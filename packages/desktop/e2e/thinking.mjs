@@ -28,7 +28,7 @@ const EFFORT_BODIES = [
   ["off", { thinking: { type: "disabled" }, reasoningEffort: undefined }],
 ];
 const EFFORT_LABELS = {
-  auto: "自动",
+  auto: "默认",
   low: "低",
   medium: "中",
   high: "高",
@@ -454,7 +454,7 @@ async function assertDialogInteractions(window, fixture, label) {
   );
   assert(
     (await ui.trigger.textContent()).includes(longModelName) &&
-      (await ui.trigger.textContent()).includes("自动"),
+      (await ui.trigger.textContent()).includes("默认"),
     "trigger 显示模型名与当前档位"
   );
   await window.keyboard.press("Home");
@@ -781,6 +781,128 @@ async function assertResizeAndScroll(app, window, fixture, screenshots) {
   await assertToolbarBounds(window);
 }
 
+/** 真实设置页指定网关格式，再从 composer 发到 HTTP，避免仅验证能力表。 */
+async function assertOfficialThinking(window, port, seenBodies) {
+  const cases = [
+    {
+      provider: "openai",
+      model: "gpt-5.2",
+      effort: "xhigh",
+      fields: { reasoning_effort: "xhigh" },
+    },
+    {
+      provider: "openai",
+      model: "gpt-6.2-sol",
+      effort: "max",
+      fields: { reasoning_effort: "max" },
+    },
+    {
+      provider: "glm",
+      model: "glm-4.7",
+      effort: "on",
+      fields: { thinking: { type: "enabled" } },
+    },
+    {
+      provider: "deepseek",
+      model: "deepseek-flash",
+      effort: "max",
+      fields: { thinking: { type: "enabled" }, reasoning_effort: "max" },
+    },
+    {
+      provider: "qwen",
+      model: "qwen-plus",
+      effort: "off",
+      fields: { enable_thinking: false },
+    },
+    {
+      provider: "kimi",
+      model: "kimi-k3",
+      effort: "high",
+      fields: { reasoning_effort: "high" },
+    },
+    {
+      provider: "gemini",
+      model: "gemini-3-flash-preview",
+      effort: "minimal",
+      fields: { reasoning_effort: "minimal" },
+    },
+  ];
+  await window.getByTestId("settings-open").click();
+  for (const item of cases) {
+    await window.getByTestId("profile-create").click();
+    const form = window.locator("form");
+    await form
+      .getByLabel("名称", { exact: true })
+      .fill(`Official-${item.model}`);
+    await form
+      .getByLabel("baseURL", { exact: true })
+      .fill(`http://127.0.0.1:${port}/v1`);
+    await form.getByLabel("API Key", { exact: true }).fill("sk-e2e");
+    await form.getByLabel("模型 1", { exact: true }).fill(item.model);
+    await form
+      .getByTestId("profile-thinking-provider")
+      .selectOption(item.provider);
+    await form.getByRole("button", { name: /保存|创建/ }).click();
+    await window.getByText(`Official-${item.model}`, { exact: true }).waitFor();
+  }
+  const profiles = await window.evaluate(() =>
+    window.codexlike.providerProfiles.list()
+  );
+  await window.getByTestId("settings-back").click();
+  for (const item of cases) {
+    const profile = profiles.find(
+      (profile) => profile.name === `Official-${item.model}`
+    );
+    assert(
+      profile?.thinkingProvider === item.provider,
+      "格式覆盖必须经过 IPC 保存并可读取"
+    );
+    await selectComposerOption(
+      window,
+      "profile-select",
+      modelOptionValue(profile.id, item.model)
+    );
+    const ui = controls(window);
+    await ui.trigger.click();
+    await ui.dialog.waitFor();
+    if (item.model === "gpt-6.2-sol")
+      assert(
+        (await ui.effort("off").count()) === 0,
+        "强制思考型号不能提供关闭"
+      );
+    if (item.model === "glm-4.7")
+      assert((await ui.effort("high").count()) === 0, "旧 GLM 不虚构官方等级");
+    const button = ui.effort(item.effort);
+    await button.scrollIntoViewIfNeeded();
+    assert(await button.isVisible(), "动态选项在真实菜单可见");
+    await button.click();
+    const before = seenBodies.length;
+    await window
+      .getByTestId("composer-input")
+      .fill(`官方格式：${item.model} ${item.effort}`);
+    await window.getByTestId("composer-send").click();
+    for (let tick = 0; tick < 100 && seenBodies.length <= before; tick++)
+      await delay(100);
+    assert(
+      seenBodies.length === before + 1,
+      "官方格式请求应实际到达 HTTP 端点"
+    );
+    const body = JSON.parse(seenBodies[before]);
+    const fields = Object.fromEntries(
+      Object.entries(body).filter(([key]) =>
+        ["thinking", "reasoning_effort", "enable_thinking"].includes(key)
+      )
+    );
+    assert(
+      body.model === item.model &&
+        JSON.stringify(fields) === JSON.stringify(item.fields),
+      `厂商参数不应混发：${JSON.stringify(body)}`
+    );
+    await window.getByTestId("composer-send").waitFor();
+  }
+  console.log("[e2e:thinking] 官方模型选项、网关格式保存与七组 HTTP 契约通过");
+}
+
 async function main() {
   let releaseToolRound;
   const { server, port, seenBodies } = await startMockProvider(
@@ -1098,6 +1220,7 @@ async function main() {
       "失效模型仍可经真实菜单显式改选可用模型，不改变档位"
     );
     assert(seenBodies.length === 9, "删除和重选模型不额外发送请求");
+    await assertOfficialThinking(window, port, seenBodies);
     await closeApp(app);
     console.log("[e2e] 模型与思考统一选择器主任务全链路通过");
   } catch (error) {

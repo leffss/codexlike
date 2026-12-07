@@ -394,10 +394,15 @@ export type TaskEvent =
       /** 委派所属工具轮次 id（ADR 0041；口径同 subagent-queued） */
       toolRoundId?: string;
     }
-  /**
-   * 子代理内部工具调用进度（嵌套卡片显示「当前活动工具」）：
-   * phase=call 开始执行（运行中），phase=result 完成（含截断输出与失败标记）。
-   */
+  /** 子代理模型不支持继承档位时的运行期说明；不混入报告和模型上下文。 */
+  | {
+      type: "subagent-thinking";
+      subagentId: string;
+      model: string;
+      requested: import("../provider/thinking").ThinkingEffort;
+      effective: import("../provider/thinking").ThinkingEffort;
+    }
+  /** 子代理内部工具进度：call 开始，result 完成。 */
   | {
       type: "subagent-tool";
       subagentId: string;
@@ -408,7 +413,7 @@ export type TaskEvent =
    * 子代理思考过程的流式增量（GLOSSARY「思考档位」，思考档位 03）：
    * 与报告文本分离，按 subagentId 归属各自的嵌套卡片（并发不串流）；
    * 思考全文的权威记录在子代理侧 subagent_messages（票 04 起 spawn 行
-   * 不再拼接）；不回传请求历史（provider 层剥离），
+   * 不再拼接）；协议要求时仅在子代理内部工具续轮回传（ADR 0044），
    * 终态由 subagent-report 一并收敛。
    */
   | {

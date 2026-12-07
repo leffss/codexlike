@@ -494,6 +494,14 @@ export function SubagentDetail(props: {
         className="min-h-0 flex-1 space-y-2 overflow-y-auto px-3 py-2"
       >
         <DelegationBrief subagent={subagent} />
+        {subagent.thinkingNotice && (
+          <p
+            data-testid="subagent-thinking-notice"
+            className="text-xs text-warn-fg"
+          >
+            {subagent.thinkingNotice}
+          </p>
+        )}
         {thinkingRounds.length > 0 && (
           <SubagentThinking
             rounds={thinkingRounds}

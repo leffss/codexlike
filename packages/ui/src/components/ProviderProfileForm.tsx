@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import {
   validateProviderProfile,
+  parseThinkingProvider,
   type ProviderProfileErrors,
   type ProviderProfileInput,
 } from "@codexlike/agent-core";
@@ -87,6 +88,9 @@ export function ProviderProfileForm(props: {
       baseURL: input.baseURL,
       apiKey: input.apiKey,
       models,
+      ...(input.thinkingProvider && input.thinkingProvider !== "auto"
+        ? { thinkingProvider: input.thinkingProvider }
+        : {}),
       ...(windowTokens !== undefined
         ? { contextWindowTokens: windowTokens }
         : {}),
@@ -207,6 +211,38 @@ export function ProviderProfileForm(props: {
           <span className="text-xs text-danger-fg">{errors.models}</span>
         )}
       </div>
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="text-fg-muted">思考参数格式</span>
+        <select
+          data-testid="profile-thinking-provider"
+          value={input.thinkingProvider ?? "auto"}
+          onChange={(event) =>
+            setInput((prev) => ({
+              ...prev,
+              thinkingProvider: parseThinkingProvider(event.target.value),
+            }))
+          }
+          className="rounded-md bg-surface px-3 py-2 text-fg"
+        >
+          <option value="auto">自动识别官方端点</option>
+          <option value="openai">OpenAI</option>
+          <option value="glm">GLM / 智谱</option>
+          <option value="deepseek">DeepSeek</option>
+          <option value="qwen">Qwen / 百炼</option>
+          <option value="kimi">Kimi / 月之暗面</option>
+          <option value="gemini">Gemini</option>
+          <option value="claude">Claude 官方兼容接口</option>
+          <option value="legacy">通用兼容（支持情况未确认）</option>
+        </select>
+        <span className="text-xs text-fg-subtle">
+          代理或网关请按其文档选择格式；自动识别只匹配官方端点域名。
+        </span>
+        {errors.thinkingProvider && (
+          <span className="text-xs text-danger-fg">
+            {errors.thinkingProvider}
+          </span>
+        )}
+      </label>
       <Field
         label="上下文窗口（tokens，可选）"
         placeholder="如：128000；留空按默认 128k 估算（上下文告警阈值 = 窗口 × 80%）"

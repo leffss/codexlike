@@ -30,6 +30,7 @@ interface StoredProfile {
   encryptedApiKey: string;
   /** 模型上下文窗口（tokens，可选；上下文告警阈值用），旧文件无此字段 */
   contextWindowTokens?: number;
+  thinkingProvider?: ProviderProfile["thinkingProvider"];
 }
 
 interface StoredFile {
@@ -81,6 +82,9 @@ export function createProfileStore(options: {
       name: input.name,
       baseURL: input.baseURL,
       models: input.models,
+      ...(input.thinkingProvider !== undefined
+        ? { thinkingProvider: input.thinkingProvider }
+        : {}),
       encryptedApiKey: encrypted.toString("base64"),
       ...(input.contextWindowTokens !== undefined
         ? { contextWindowTokens: input.contextWindowTokens }
@@ -99,6 +103,9 @@ export function createProfileStore(options: {
       // 两个字段都缺失的坏数据宽容为空列表，与文件损坏回退同款逻辑
       models:
         stored.models ?? (stored.model !== undefined ? [stored.model] : []),
+      ...(stored.thinkingProvider !== undefined
+        ? { thinkingProvider: stored.thinkingProvider }
+        : {}),
       ...(stored.contextWindowTokens !== undefined
         ? { contextWindowTokens: stored.contextWindowTokens }
         : {}),

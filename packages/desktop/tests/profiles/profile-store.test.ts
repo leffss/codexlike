@@ -70,6 +70,18 @@ afterEach(() => {
 });
 
 describe("profile store（safeStorage 加密落盘）", () => {
+  it("思考参数格式跨存储实例保留，切回自动可清除覆盖", async () => {
+    const dir = makeTempDir();
+    const store = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+    const created = await store.create({
+      ...validInput,
+      thinkingProvider: "openai",
+    });
+    const reloaded = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+    expect((await reloaded.list())[0]?.thinkingProvider).toBe("openai");
+    await reloaded.update(created.id, validInput);
+    expect((await store.list())[0]?.thinkingProvider).toBeUndefined();
+  });
   it("create 后 list() 返回明文 apiKey，且数据文件中检索不到明文 key", async () => {
     const dir = makeTempDir();
     const store = createProfileStore({ dir, safeStorage: fakeSafeStorage });

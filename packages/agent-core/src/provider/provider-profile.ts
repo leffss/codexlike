@@ -1,3 +1,5 @@
+import { parseThinkingProvider, type ThinkingProvider } from "./thinking";
+
 /**
  * Provider Profile：一份 LLM 接入配置（见 GLOSSARY.md）。
  * 全部走 OpenAI 兼容协议（baseURL + apiKey + 模型列表），可在界面中配置多份并切换。
@@ -23,6 +25,8 @@ export interface ProviderProfile {
    * 未配置时按默认 128k 估算（见 context/context-warning）。
    */
   contextWindowTokens?: number;
+  /** 自动识别官方端点；代理/第三方网关可显式指定其思考控制格式。 */
+  thinkingProvider?: ThinkingProvider;
 }
 
 /** 设置页表单输入（无 `id`，`id` 由存储层生成） */
@@ -42,7 +46,12 @@ export interface ResolvedModel {
 /** 按字段给出中文错误消息；空对象表示校验通过 */
 export type ProviderProfileErrors = Partial<
   Record<
-    "name" | "baseURL" | "apiKey" | "models" | "contextWindowTokens",
+    | "name"
+    | "baseURL"
+    | "apiKey"
+    | "models"
+    | "contextWindowTokens"
+    | "thinkingProvider",
     string
   >
 >;
@@ -76,6 +85,11 @@ export function validateProviderProfile(
   input: ProviderProfileInput
 ): ProviderProfileErrors {
   const errors: ProviderProfileErrors = {};
+  try {
+    parseThinkingProvider(input.thinkingProvider);
+  } catch {
+    errors.thinkingProvider = "请选择有效的思考参数格式";
+  }
 
   if (input.name.trim() === "") {
     errors.name = "请填写名称";

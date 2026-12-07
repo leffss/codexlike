@@ -137,6 +137,7 @@ function ModelSettingsSection() {
                     apiKey: editingProfile.apiKey,
                     models: editingProfile.models,
                     contextWindowTokens: editingProfile.contextWindowTokens,
+                    thinkingProvider: editingProfile.thinkingProvider,
                   }}
                   submitLabel="保存修改"
                   onCancel={() => setEditing(null)}

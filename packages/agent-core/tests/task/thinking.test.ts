@@ -265,7 +265,7 @@ describe("sendMessage 思考档位快照（GLOSSARY「思考档位」）", () =>
         task.sendMessage({
           text: "你好",
           profile,
-          thinkingEffort: JSON.parse('"max"'),
+          thinkingEffort: JSON.parse('"ultra"'),
         })
       )
     ).rejects.toThrow("无效的思考档位");
@@ -604,10 +604,10 @@ describe("主任务入口 → 真实 provider 工厂（fetch 替身全链路）"
         .map((e) => e.delta)
     ).toEqual(["先看看文件", "最终答案"]);
 
-    // HTTP 契约：第一条 high 档；思考不回传第二轮（provider transformParams 剥离）
+    // GLM-4.7 不支持独立等级：旧 high 偏好采用默认，不发送伪造字段。
     const first = JSON.parse(seenBodies[0]!);
-    expect(first.thinking).toEqual({ type: "enabled" });
-    expect(first.reasoning_effort).toBe("high");
+    expect(first).not.toHaveProperty("thinking");
+    expect(first).not.toHaveProperty("reasoning_effort");
     const second = JSON.parse(seenBodies[1]!);
     expect(JSON.stringify(second)).not.toContain("真实端点思考");
     expect(JSON.stringify(second)).not.toContain("第二轮思考");

@@ -29,6 +29,7 @@ import {
   createWorktreeService,
   resolveModelOf,
   validateProviderProfile,
+  parseThinkingProvider,
   type SearchSource,
 } from "@codexlike/agent-core/node";
 
@@ -310,8 +311,14 @@ function assertValidInput(input: unknown) {
   if (typeof input !== "object" || input === null) {
     throw new Error("Provider Profile 输入不合法");
   }
-  const { name, baseURL, apiKey, models, contextWindowTokens } =
-    input as Record<string, unknown>;
+  const {
+    name,
+    baseURL,
+    apiKey,
+    models,
+    contextWindowTokens,
+    thinkingProvider,
+  } = input as Record<string, unknown>;
   // 上下文窗口为可选数字（表单空串/未填 → undefined，走默认 128k）
   const windowTokens =
     contextWindowTokens === undefined ||
@@ -327,6 +334,9 @@ function assertValidInput(input: unknown) {
     models: Array.isArray(models)
       ? models.map((model) => String(model ?? ""))
       : [],
+    ...(thinkingProvider !== undefined
+      ? { thinkingProvider: parseThinkingProvider(thinkingProvider) }
+      : {}),
     ...(windowTokens !== undefined
       ? { contextWindowTokens: windowTokens }
       : {}),

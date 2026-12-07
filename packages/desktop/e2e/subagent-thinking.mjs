@@ -29,7 +29,7 @@ const SUB_REASONING_1 = "子代理第一轮思考标记AAA";
 const SUB_REASONING_2 = "子代理第二轮思考标记BBB";
 const REPORT_TEXT = "E2E子代理思考档位报告标记CCC：内容已总结。";
 /** 主/子请求识别（mock 同一 server，按 body 的 model 字段分流） */
-const SUB_MODEL = "mock-sub";
+const SUB_MODEL = "glm-4.7";
 
 async function main() {
   const { server, port, seenBodies } = await startMockProvider(
@@ -103,7 +103,7 @@ async function main() {
     await profileForm.getByLabel("名称").fill("MockSub");
     await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
     await profileForm.getByLabel("API Key").fill("sk-e2e-sub");
-    await profileForm.getByLabel("模型 1").fill("mock-sub");
+    await profileForm.getByLabel("模型 1").fill(SUB_MODEL);
     await profileForm.getByRole("button", { name: /保存|创建/ }).click();
     await window.getByText("MockSub").first().waitFor();
 
@@ -114,7 +114,7 @@ async function main() {
     await window.getByTestId("subagent-settings").waitFor({ timeout: 10_000 });
     await window
       .getByTestId("subagent-profile-select")
-      .selectOption({ label: "MockSub · mock-sub" });
+      .selectOption({ label: `MockSub · ${SUB_MODEL}` });
     await window.getByTestId("subagent-settings-save").click();
     await window
       .getByTestId("subagent-settings-message")
@@ -143,7 +143,7 @@ async function main() {
     );
     const subFirst = JSON.parse(seenBodies[1]);
     assert(
-      subFirst.model === "mock-sub",
+      subFirst.model === SUB_MODEL,
       `第 2 个请求应是子代理（mock-sub），实际 ${subFirst.model}`
     );
     await selectComposerOption(window, "thinking-effort-select", "off");
@@ -170,7 +170,7 @@ async function main() {
     // 子代理第二轮：运行中切 off 不影响快照；思考不回传；工具结果已回填
     const subSecond = JSON.parse(seenBodies[2]);
     assert(
-      subSecond.model === "mock-sub",
+      subSecond.model === SUB_MODEL,
       `第 3 个请求应是子代理第二轮，实际 ${subSecond.model}`
     );
     assert(
@@ -271,6 +271,73 @@ async function main() {
       `下一条消息应采用 off 档（disabled、无 effort）：${seenBodies[4]}`
     );
     console.log("[e2e] 切档对下一条消息生效（off）：全链路验证闭环");
+
+    // 显式识别子代理 GLM 格式后，旧 high 偏好不再伪装成该型号的官方等级。
+    await window.getByTestId("composer-send").waitFor();
+    await window.getByTestId("settings-open").click();
+    const subRow = window
+      .locator("li")
+      .filter({ has: window.getByText("MockSub", { exact: true }) });
+    await subRow.getByRole("button", { name: "编辑", exact: true }).click();
+    await window
+      .locator("form")
+      .getByTestId("profile-thinking-provider")
+      .selectOption("glm");
+    await window
+      .locator("form")
+      .getByRole("button", { name: "保存修改", exact: true })
+      .click();
+    await window
+      .getByTestId("profile-thinking-provider")
+      .waitFor({ state: "hidden" });
+    const storedFormat = await window.evaluate(
+      async () =>
+        (await window.codexlike.providerProfiles.list()).find(
+          (profile) => profile.name === "MockSub"
+        )?.thinkingProvider
+    );
+    assert(
+      storedFormat === "glm",
+      `编辑后的思考格式应保存为 glm，实际 ${storedFormat}`
+    );
+    await window.getByTestId("settings-back").click();
+    await prepareDraft(window, { approvalMode: "assist" });
+    await selectComposerOption(window, "thinking-effort-select", "high");
+    await window.getByTestId("composer-input").fill("委派调研读取笔记");
+    const beforeFallback = seenBodies.length;
+    await window.getByTestId("composer-send").click();
+    for (
+      let tick = 0;
+      tick < 150 && seenBodies.length < beforeFallback + 4;
+      tick++
+    )
+      await new Promise((r) => setTimeout(r, 100));
+    await window.getByTestId("composer-send").waitFor();
+    assert(
+      seenBodies.length === beforeFallback + 4,
+      "回退场景完成主/子工具循环"
+    );
+    const fallbackBody = JSON.parse(seenBodies[beforeFallback + 1]);
+    assert(
+      fallbackBody.model === SUB_MODEL &&
+        fallbackBody.thinking === undefined &&
+        fallbackBody.reasoning_effort === undefined,
+      `子代理不支持的 high 使用服务端默认：${JSON.stringify({ model: fallbackBody.model, thinking: fallbackBody.thinking, reasoning_effort: fallbackBody.reasoning_effort })}`
+    );
+    const fallbackPanel = await openSubagentDetail(window);
+    const notice = fallbackPanel.getByTestId("subagent-thinking-notice");
+    await notice.waitFor();
+    assert(
+      (await notice.textContent()).includes("采用服务端默认"),
+      "子代理详情明确显示回退原因"
+    );
+    assert(
+      !(
+        await fallbackPanel.getByTestId("subagent-report").textContent()
+      ).includes("原思考档位"),
+      "回退说明不混入模型报告"
+    );
+    console.log("[e2e] 子代理跨模型档位回退：HTTP 默认与独立详情提示通过");
 
     await closeApp(app);
     console.log("[e2e] 思考档位 03 子代理全链路通过 ✅");

@@ -34,6 +34,33 @@ function submit(): void {
 afterEach(cleanup);
 
 describe("ProviderProfileForm 模型区（动态行）", () => {
+  it("网关可指定思考参数格式，编辑保存时保留选择", async () => {
+    const onSubmit = vi.fn(async () => {});
+    render(
+      <ProviderProfileForm
+        initial={{
+          ...baseInput,
+          models: ["gpt-5.2"],
+          thinkingProvider: "openai",
+        }}
+        submitLabel="创建"
+        onCancel={() => {}}
+        onSubmit={onSubmit}
+      />
+    );
+    expect(
+      screen.getByTestId<HTMLSelectElement>("profile-thinking-provider").value
+    ).toBe("openai");
+    fireEvent.change(screen.getByTestId("profile-thinking-provider"), {
+      target: { value: "gemini" },
+    });
+    submit();
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({ thinkingProvider: "gemini" })
+      )
+    );
+  });
   it("单模型 initial 渲染一行，首行带「默认」角标", () => {
     render(
       <ProviderProfileForm

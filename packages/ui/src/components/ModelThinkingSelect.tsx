@@ -2,6 +2,10 @@ import { useId, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ProviderProfile, ThinkingEffort } from "@codexlike/agent-core";
 import {
+  thinkingCapability,
+  effectiveThinkingEffort,
+} from "@codexlike/agent-core";
+import {
   composerModelOptions,
   composerModelValue,
   modelOptionValue,
@@ -47,6 +51,23 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
   const selectedProfile = props.profiles.find(
     (profile) => profile.id === props.selectedProfileId
   );
+  const capability = thinkingCapability(
+    selectedProfile ?? { baseURL: "" },
+    props.selectedModel || selectedProfile?.models[0] || ""
+  );
+  const effectiveEffort =
+    props.thinkingEffort === null
+      ? null
+      : effectiveThinkingEffort(capability, props.thinkingEffort);
+  const incompatibleEffort = effectiveEffort !== props.thinkingEffort;
+  const effortOptions = capability.efforts.map((effort) =>
+    THINKING_EFFORT_OPTIONS.find((option) => option.value === effort)!
+  );
+  const focusEffort = effortOptions.some(
+    (option) => option.value === activeEffort
+  )
+    ? activeEffort
+    : effectiveEffort;
   const browsedProfile =
     props.profiles.find((profile) => profile.id === browsedProfileId) ??
     props.profiles[0];
@@ -84,7 +105,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
     if (!buttons?.length) return null;
     return (
       Array.from(buttons).find(
-        (button) => button.dataset.effort === props.thinkingEffort
+        (button) => button.dataset.effort === effectiveEffort
       ) ??
       buttons[0] ??
       null
@@ -129,7 +150,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
   const identity = `${selectedProfile?.name ?? props.selectedProfileId} · ${model}`;
   const effortLabel =
     THINKING_EFFORT_OPTIONS.find(
-      (option) => option.value === props.thinkingEffort
+      (option) => option.value === effectiveEffort
     )?.label.replace("思考：", "") ?? "不可用";
 
   useLayoutEffect(() => {
@@ -191,7 +212,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
         type="button"
         data-testid="model-thinking-select"
         data-model-value={value}
-        data-thinking-effort={props.thinkingEffort ?? ""}
+        data-thinking-effort={effectiveEffort ?? ""}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -207,7 +228,10 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
         }}
       >
         <span className="min-w-0 truncate">{modelLabel}</span>
-        <span className="shrink-0"> · {effortLabel}</span>
+        <span className="shrink-0">
+          {" "}
+          · {incompatibleEffort ? "默认（原档位不适用）" : effortLabel}
+        </span>
       </button>
       {open &&
         createPortal(
@@ -408,37 +432,42 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
                         : buttons.length - 1;
                 buttons[next]?.focus();
               }}
-              className="flex gap-1 px-2 py-1.5"
+              className="flex shrink-0 flex-col gap-1 px-2 py-1.5"
             >
-              {THINKING_EFFORT_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  disabled={props.thinkingEffort === null}
-                  type="button"
-                  tabIndex={
-                    (activeEffort ?? props.thinkingEffort) === option.value
-                      ? 0
-                      : -1
-                  }
-                  onFocus={() => setActiveEffort(option.value)}
-                  data-testid={`model-thinking-effort-${option.value}`}
-                  data-effort={option.value}
-                  aria-pressed={props.thinkingEffort === option.value}
-                  title={option.title}
-                  className={`min-w-0 flex-1 rounded px-1.5 py-1 hover:bg-hover ${
-                    props.thinkingEffort === option.value
-                      ? "bg-hover text-fg"
-                      : ""
-                  }`}
-                  onClick={() => {
-                    setOpen(false);
-                    triggerRef.current?.focus({ preventScroll: true });
-                    props.onSelectThinkingEffort(option.value);
-                  }}
-                >
-                  {option.label.replace("思考：", "")}
-                </button>
-              ))}
+              <p
+                className="truncate text-[10px] text-fg-subtle"
+                title={capability.description}
+                data-testid="model-thinking-description"
+              >
+                {incompatibleEffort
+                  ? "原档位不适用，采用服务端默认"
+                  : capability.description}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {effortOptions.map((option) => (
+                  <button
+                    key={option.value}
+                    disabled={props.thinkingEffort === null}
+                    type="button"
+                    tabIndex={focusEffort === option.value ? 0 : -1}
+                    onFocus={() => setActiveEffort(option.value)}
+                    data-testid={`model-thinking-effort-${option.value}`}
+                    data-effort={option.value}
+                    aria-pressed={effectiveEffort === option.value}
+                    title={option.title}
+                    className={`min-w-[32px] flex-1 rounded px-1.5 py-1 hover:bg-hover ${
+                      effectiveEffort === option.value ? "bg-hover text-fg" : ""
+                    }`}
+                    onClick={() => {
+                      setOpen(false);
+                      triggerRef.current?.focus({ preventScroll: true });
+                      props.onSelectThinkingEffort(option.value);
+                    }}
+                  >
+                    {option.label.replace("思考：", "")}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>,
           document.body

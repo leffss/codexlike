@@ -4,16 +4,30 @@ import { wrapLanguageModel, type LanguageModel } from "ai";
 
 import type { ProviderProfile } from "./provider-profile";
 import { firstModelOf } from "./provider-profile";
+import {
+  parseThinkingEffort,
+  thinkingCapability,
+  thinkingRequestOptions,
+  type ThinkingEffort,
+} from "./thinking";
+export {
+  parseThinkingEffort,
+  THINKING_EFFORTS,
+  type ThinkingEffort,
+} from "./thinking";
 
 function projectChatPrompt(
-  prompt: LanguageModelV4Prompt
+  prompt: LanguageModelV4Prompt,
+  replayReasoning = false
 ): LanguageModelV4Prompt {
   return prompt.flatMap((message): LanguageModelV4Prompt => {
     if (message.role === "assistant") {
       return [
         {
           ...message,
-          content: message.content.filter((part) => part.type !== "reasoning"),
+          content: replayReasoning
+            ? message.content
+            : message.content.filter((part) => part.type !== "reasoning"),
         },
       ];
     }
@@ -59,37 +73,6 @@ function projectChatPrompt(
   });
 }
 
-/** 逐条消息的思考档位；缺省保留服务端默认行为。 */
-export type ThinkingEffort = "auto" | "low" | "medium" | "high" | "off";
-
-/** 五档枚举值（IPC 边界校验与 UI 选项列表共用；spec「边界接受值限于上述枚举」） */
-export const THINKING_EFFORTS: readonly ThinkingEffort[] = [
-  "auto",
-  "low",
-  "medium",
-  "high",
-  "off",
-];
-
-/**
- * 五档校验的统一入口（IPC 边界 / 发送入口 / provider 工厂共用）：
- * 接受 unknown，undefined 等价 auto（未传档位的既有语义），
- * 五档内的字符串原样返回；枚举外的值抛「无效的思考档位：<原始值>」——
- * 拒绝把伪造控制值原样发给服务端（spec「边界接受值限于上述枚举」）。
- */
-export function parseThinkingEffort(value: unknown): ThinkingEffort {
-  if (value === undefined) {
-    return "auto";
-  }
-  if (
-    typeof value === "string" &&
-    THINKING_EFFORTS.includes(value as ThinkingEffort)
-  ) {
-    return value as ThinkingEffort;
-  }
-  throw new Error(`无效的思考档位：${String(value)}`);
-}
-
 /** 构造语言模型时可注入的选项 */
 export interface CreateLanguageModelOptions {
   /**
@@ -120,9 +103,10 @@ export function createLanguageModelFromProfile(
   profile: ProviderProfile,
   options: CreateLanguageModelOptions = {}
 ): LanguageModel {
-  // 未传字段的既有调用方走 auto；显式传入的值必须在五档枚举内，
-  // 拒绝把伪造控制值原样发给服务端（spec「边界接受值限于上述枚举」）
   const effort = parseThinkingEffort(options.thinkingEffort);
+  const model = options.model ?? firstModelOf(profile);
+  const capability = thinkingCapability(profile, model);
+  const thinkingOptions = thinkingRequestOptions(capability, effort);
   const provider = createOpenAICompatible({
     name: "codexlike",
     baseURL: profile.baseURL,
@@ -132,23 +116,24 @@ export function createLanguageModelFromProfile(
   return wrapLanguageModel({
     // 任务级模型选择（票 02）：options.model 携带任务所选模型；缺省（未显式
     // 选模型的既有调用方）回退 Profile 列表第一项（ADR 0024 兼容语义）
-    model: provider.chatModel(options.model ?? firstModelOf(profile)),
+    model: provider.chatModel(model),
     middleware: {
       specificationVersion: "v4",
       transformParams: async ({ params }) => ({
         ...params,
-        // compatible 会将 response.messages 的 reasoning 自动转回 reasoning_content。
-        // 思考仅作本次展示，在 SDK prompt 边界剥离；正文与工具调用仍原样往返。
-        prompt: projectChatPrompt(params.prompt),
-        ...(effort === "auto"
+        // 仅在协议要求时保留本次工具循环的 reasoning；其他厂商仍剥离。
+        prompt: projectChatPrompt(
+          params.prompt,
+          capability.replayReasoning && Boolean(params.tools?.length)
+        ),
+        ...(Object.keys(thinkingOptions).length === 0
           ? {}
           : {
               providerOptions: {
                 ...params.providerOptions,
                 codexlike: {
                   ...params.providerOptions?.codexlike,
-                  thinking: { type: effort === "off" ? "disabled" : "enabled" },
-                  ...(effort === "off" ? {} : { reasoning_effort: effort }),
+                  ...thinkingOptions,
                 },
               },
             }),

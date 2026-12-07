@@ -22,7 +22,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: ["glm-5.3"],
 };
 
 /** 子代理独立 Profile（设置页「子代理模型」引用） */
@@ -31,7 +31,7 @@ const subProfile: ProviderProfile = {
   name: "GLM 子代理",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-sub",
-  models: ["glm-4.7-air"],
+  models: ["glm-5.2"],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -297,6 +297,27 @@ function delegateThenSummarize(task: string): ScriptedStep[] {
 }
 
 describe("子代理思考档位快照继承（spec「子代理继承触发消息的档位」）", () => {
+  it("独立模型不支持继承档位时发送明确的子代理回退提示", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "codexlike-ws-"));
+    const { task } = makeSubagentThinkingTask({
+      workspacePath: workspace,
+      main: delegateThenSummarize("调研测试框架"),
+      sub: [{ kind: "text", deltas: ["调研报告"] }],
+    });
+    const events = await collect(
+      task.sendMessage({ text: "帮我调研", profile, thinkingEffort: "xhigh" })
+    );
+    expect(events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "subagent-thinking",
+          model: "glm-5.2",
+          requested: "xhigh",
+          effective: "auto",
+        }),
+      ])
+    );
+  });
   it("独立 Profile 路径：子代理模型工厂收到触发消息的档位快照", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "codexlike-ws-"));
     const factoryCalls: FactoryCall[] = [];

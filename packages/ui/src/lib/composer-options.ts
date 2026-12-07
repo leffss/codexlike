@@ -42,8 +42,9 @@ export const THINKING_EFFORT_OPTIONS: {
 }[] = [
   {
     value: "auto",
-    label: "思考：自动",
-    title: "自动：不附加控制参数，由服务端决定思考行为（默认）",
+    label: "思考：默认",
+    title:
+      "默认：不附加控制参数，采用服务端默认；不等于关闭或显式启用自适应思考",
   },
   {
     value: "low",
@@ -65,4 +66,16 @@ export const THINKING_EFFORT_OPTIONS: {
     label: "思考：关",
     title: "关：显式请求关闭思考；服务端可能忽略，不保证强制停止",
   },
+  {
+    value: "on",
+    label: "思考：开",
+    title: "开：显式启用模型的思考模式，强度采用服务端默认",
+  },
+  {
+    value: "minimal",
+    label: "思考：极低",
+    title: "minimal：极低思考强度，不等于关闭",
+  },
+  { value: "xhigh", label: "思考：极高", title: "xhigh：极高思考强度" },
+  { value: "max", label: "思考：最高", title: "max：模型支持的最高思考强度" },
 ];

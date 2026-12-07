@@ -31,6 +31,10 @@ import type {
 } from "../interaction/types";
 import type { AgentResourceSnapshot } from "../context/resource-types";
 import { createLanguageModelFromProfile } from "../provider/language-model";
+import {
+  thinkingCapability,
+  effectiveThinkingEffort,
+} from "../provider/thinking";
 import type {
   CreateLanguageModelOptions,
   ThinkingEffort,
@@ -490,6 +494,18 @@ export function createSubagentOrchestrator(
         throw new Error("未解析到子代理模型（Provider Profile）");
       }
       const { profile, model } = resolved;
+      const effective = effectiveThinkingEffort(
+        thinkingCapability(profile, model),
+        entry.thinkingEffort
+      );
+      if (effective !== entry.thinkingEffort)
+        emit({
+          type: "subagent-thinking",
+          subagentId: entry.subagentId,
+          model,
+          requested: entry.thinkingEffort,
+          effective,
+        });
       const messages: ModelMessage[] = [{ role: "user", content: entry.task }];
       // 快照点（执行设置 ADR 0017「回合开始快照」）：子代理开始运行时读取一次，
       // 运行中不受设置页中途调小影响；未注入用默认 200

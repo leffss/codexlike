@@ -23,6 +23,14 @@ export type {
   CreateLanguageModelOptions,
   ThinkingEffort,
 } from "./provider/language-model";
+
+export type { ThinkingProvider, ThinkingCapability } from "./provider/thinking";
+export {
+  THINKING_PROVIDERS,
+  parseThinkingProvider,
+  thinkingCapability,
+  effectiveThinkingEffort,
+} from "./provider/thinking";
 export {
   createLanguageModelFromProfile,
   parseThinkingEffort,

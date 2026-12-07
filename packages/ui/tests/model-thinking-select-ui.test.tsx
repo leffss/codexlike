@@ -85,6 +85,47 @@ afterEach(() => {
 });
 
 describe("模型与思考统一选择器", () => {
+  it("官方模型只显示有效选项，切到不支持已存档位的模型时提示默认", () => {
+    const props = baseProps({
+      profiles: [
+        {
+          ...profiles[0]!,
+          baseURL: "https://api.openai.com/v1",
+          models: ["gpt-5.2", "gpt-5"],
+        },
+      ],
+      selectedModel: "gpt-5.2",
+      thinkingEffort: "xhigh",
+    });
+    render(createElement(Harness, props));
+    fireEvent.click(screen.getByTestId("model-thinking-select"));
+    expect(
+      screen
+        .getByTestId("model-thinking-effort-xhigh")
+        .getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(screen.queryByTestId("model-thinking-effort-minimal")).toBeNull();
+    fireEvent.click(
+      screen.getByTestId("model-thinking-model-option-p1::gpt-5")
+    );
+    expect(screen.queryByTestId("model-thinking-effort-xhigh")).toBeNull();
+    expect(screen.getByTestId("model-thinking-effort-minimal")).toBeTruthy();
+    expect(
+      screen
+        .getByTestId("model-thinking-effort-auto")
+        .getAttribute("aria-pressed")
+    ).toBe("true");
+    expect(
+      screen.getByTestId("model-thinking-description").textContent
+    ).toContain("原档位不适用");
+    fireEvent.keyDown(
+      screen.getByTestId("model-thinking-model-option-p1::gpt-5"),
+      { key: "Tab" }
+    );
+    expect(document.activeElement).toBe(
+      screen.getByTestId("model-thinking-effort-auto")
+    );
+  });
   it("弹层经 use-stablePopover 定位：fixed + 锁定尺寸，中部模型区独立滚动、头尾固定", () => {
     const props = baseProps();
     render(createElement(Harness, props));

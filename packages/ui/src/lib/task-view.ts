@@ -127,6 +127,8 @@ export interface ToolCallSegment extends SegmentBase {
  * 卡内嵌套的子代理工具进度与思考是卡片内部状态，不是主序列成员。
  */
 export interface SubagentSegment extends SegmentBase {
+  /** 运行期的模型档位回退提示；不混入模型报告或思考正文。 */
+  thinkingNotice?: string;
   taskId?: string;
   snapshot?: ToolResultSnapshotInfo;
   resultSaveStatus?: "saved" | "failed";
@@ -1023,6 +1025,16 @@ export function applyTaskEvent(
           : item
       );
     }
+
+    case "subagent-thinking":
+      return replaceSegment(items, event.subagentId, (item) =>
+        item.kind === "subagent"
+          ? {
+              ...item,
+              thinkingNotice: `原思考档位 ${event.requested} 不适用于 ${event.model}，子代理采用服务端默认`,
+            }
+          : item
+      );
 
     case "subagent-tool":
       return replaceSegment(items, event.subagentId, (item) =>
