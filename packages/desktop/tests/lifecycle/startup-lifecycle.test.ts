@@ -10,15 +10,21 @@ import {
 
 class FakeWindow extends EventEmitter implements StartupLifecycleWindow {
   destroyed = false;
+  visible = true;
   destroyCalls = 0;
 
   isDestroyed(): boolean {
     return this.destroyed;
   }
 
+  isVisible(): boolean {
+    return this.visible;
+  }
+
   destroy(): void {
     this.destroyCalls += 1;
     this.destroyed = true;
+    this.visible = false;
     this.emit("closed");
   }
 }
@@ -308,5 +314,83 @@ describe("启动生命周期控制器（ADR 0046 / ADR 0025）", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("静默隐藏启动发生致命错误时主动显窗展示错误页，正常启动或提前中止时不显窗", async () => {
+    // 1. --hidden 静默启动 + 致命失败 → 显窗展示错误页，避免无托盘僵尸进程
+    const hiddenFailWin = new FakeWindow();
+    hiddenFailWin.visible = false;
+    const hiddenFailApp = new FakeApp();
+    const hiddenFailCoordinator = createStartupCoordinator();
+    const revealOnFail = vi.fn(() => {
+      hiddenFailWin.visible = true;
+    });
+    const hiddenFailLifecycle = createStartupLifecycle({
+      window: hiddenFailWin,
+      app: hiddenFailApp,
+      coordinator: hiddenFailCoordinator,
+      onFatalError: vi.fn(),
+      revealWindow: revealOnFail,
+    });
+
+    await hiddenFailLifecycle.run(async () => {
+      throw new Error("SQLITE_CANTOPEN: 数据库打开失败");
+    });
+
+    expect(hiddenFailCoordinator.state()).toEqual({
+      phase: "failed",
+      error: "SQLITE_CANTOPEN: 数据库打开失败",
+    });
+    expect(revealOnFail).toHaveBeenCalledOnce();
+    expect(hiddenFailWin.isVisible()).toBe(true);
+
+    // 2. --hidden 静默启动 + 正常移交 → 保持隐藏，不显窗
+    const hiddenOkWin = new FakeWindow();
+    hiddenOkWin.visible = false;
+    const hiddenOkApp = new FakeApp();
+    const hiddenOkCoordinator = createStartupCoordinator();
+    const revealOnOk = vi.fn();
+    const hiddenOkLifecycle = createStartupLifecycle({
+      window: hiddenOkWin,
+      app: hiddenOkApp,
+      coordinator: hiddenOkCoordinator,
+      revealWindow: revealOnOk,
+    });
+
+    await hiddenOkLifecycle.run(async (ctx) => {
+      ctx.handoff(() => {});
+    });
+
+    expect(hiddenOkCoordinator.state()).toEqual({ phase: "ready" });
+    expect(revealOnOk).not.toHaveBeenCalled();
+    expect(hiddenOkWin.isVisible()).toBe(false);
+
+    // 3. --hidden 静默启动 + 移交前外部中止 → 不显窗
+    const hiddenAbortWin = new FakeWindow();
+    hiddenAbortWin.visible = false;
+    const hiddenAbortApp = new FakeApp();
+    const hiddenAbortCoordinator = createStartupCoordinator();
+    const revealOnAbort = vi.fn();
+    const hiddenAbortLifecycle = createStartupLifecycle({
+      window: hiddenAbortWin,
+      app: hiddenAbortApp,
+      coordinator: hiddenAbortCoordinator,
+      revealWindow: revealOnAbort,
+    });
+
+    const gate = deferred<void>();
+    const abortRun = hiddenAbortLifecycle.run(async (ctx) => {
+      await gate.promise;
+      ctx.throwIfAborted();
+    });
+
+    hiddenAbortApp.emit("before-quit", { preventDefault: vi.fn() });
+    gate.resolve();
+    await abortRun;
+    await vi.waitFor(() => {
+      expect(hiddenAbortApp.quit).toHaveBeenCalledOnce();
+    });
+
+    expect(revealOnAbort).not.toHaveBeenCalled();
   });
 });

@@ -23,7 +23,8 @@ export interface StartupScreenProps {
  * - 正常启动：极简无文案呈现（应用 >_ 图标 + CodexLike 字标 + 极细不确定加载条），
  *   整页可拖动且不渲染任何窗口控制按钮；
  * - 致命失败：原地切换为简洁错误态，展示可读错误原因与不可拖动的「关闭应用」按钮；
- * 样式由 index.html 内联 CSS 统一定义，保证与脚本执行前的首帧静态占位节点像素一致。
+ * 加载壳样式由 index.html 内联 CSS 定义以保证首帧静态占位像素一致；
+ * 仅在 React 挂载后出现的致命错误态使用 styles.css 语义色 token（ADR 0006）。
  */
 export function StartupScreen(props: StartupScreenProps) {
   const {
@@ -95,18 +96,20 @@ export function StartupScreen(props: StartupScreenProps) {
         </svg>
         <div className="startup-screen__wordmark">CodexLike</div>
         {isFailed ? (
-          <div className="startup-screen__error startup-screen-no-drag">
-            <div className="startup-screen__error-title">启动失败</div>
+          <div className="startup-screen__error startup-screen-no-drag mt-5 flex max-w-[420px] flex-col items-center px-6 text-center">
+            <div className="text-sm leading-[1.4] font-semibold text-danger-fg">
+              启动失败
+            </div>
             <p
               data-testid="startup-error-message"
-              className="startup-screen__error-message"
+              className="mt-2 text-[13px] leading-[1.6] break-words text-fg-muted select-text"
             >
               {state.error}
             </p>
             <button
               type="button"
               data-testid="startup-quit-button"
-              className="startup-screen__quit-button"
+              className="mt-5 cursor-pointer rounded-lg border-0 bg-accent px-[18px] py-2 text-[13px] leading-[1.2] font-medium text-on-accent transition-colors enabled:hover:bg-accent-hover disabled:cursor-default disabled:opacity-60"
               disabled={quitting}
               onClick={onQuit}
             >

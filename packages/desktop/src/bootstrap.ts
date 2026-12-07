@@ -185,10 +185,6 @@ app.on("second-instance", (_event, argv) => {
   if (isUnsupportedComActivation(process.platform, app.isPackaged, argv))
     return;
   if (startupLifecycle?.isAborted()) return;
-  if (trayResidency) {
-    trayResidency.showMainWindow();
-    return;
-  }
   if (mainWindowRevealer) {
     mainWindowRevealer.show();
     return;
@@ -434,10 +430,16 @@ void app.whenReady().then(async () => {
   // 其余耗时服务装配、MCP 启动、任务与队列恢复及业务 IPC 注册全部在阶段二后台完成。
   const startup = createStartupCoordinator();
   const themeSettingsStore = createThemeSettingsStore({ dir: dataDir() });
-  const themePreference = await themeSettingsStore.get();
+  const themePreference = await themeSettingsStore.get().catch((error) => {
+    console.warn("[main] 阶段一读取主题偏好失败，已回退浅色主题：", error);
+    return null;
+  });
   applyNativeTheme(themePreference);
   const launchStateStore = createLaunchStateStore({ dir: dataDir() });
-  const launchState = await launchStateStore.get();
+  const launchState = await launchStateStore.get().catch((error) => {
+    console.warn("[main] 阶段一读取启动现场失败，已回退默认窗口：", error);
+    return null;
+  });
   const win = createMainWindow(themePreference, launchState, startup, () =>
     startupLifecycle?.quitFromFailure()
   );
@@ -455,17 +457,32 @@ void app.whenReady().then(async () => {
     window: win,
     app,
     coordinator: startup,
+    revealWindow: () => revealer.show(),
   });
   startupLifecycle = lifecycle;
 
   await lifecycle.run(async (ctx) => {
+    // 阶段二单一资源收尾登记（移交前中止/致命失败与移交后退出屏障共享同一清单，
+    // 避免双处维护漂移）：移交后服务资源在 app.quit 前释放、存储句柄在 will-quit 关库；
+    // 移交前中止或失败由 ctx.onCleanup 按 LIFO 逆序全部收尾。
+    const storageClosers: Array<() => void> = [];
+    const serviceReleasers: Array<() => void | Promise<void>> = [];
+    const registerStorage = (close: () => void): void => {
+      storageClosers.push(close);
+      ctx.onCleanup(close);
+    };
+    const registerService = (release: () => void | Promise<void>): void => {
+      serviceReleasers.push(release);
+      ctx.onCleanup(release);
+    };
+
     // 启动现场（票02）：建窗后立即挂接窗口事件追踪——加载期拖动/缩放同样防抖落盘；
     // maximize/unmaximize 及时记录（bounds 始终正常态）；退出屏障请求时 flush。
     const launchStateTracking = trackWindowLaunchState({
       win,
       store: launchStateStore,
     });
-    ctx.onCleanup(() => launchStateTracking.dispose());
+    registerService(() => launchStateTracking.dispose());
 
     // 三种凭据共享格式分派、在途去重与有限缓存（ADR 0027）；只在需要时调用系统加密。
     const credentialStorage = createCredentialStorage({
@@ -476,7 +493,7 @@ void app.whenReady().then(async () => {
     const persistence = createSqliteTaskStore(
       join(dataDir(), WORKBENCH_DB_FILENAME)
     );
-    ctx.onCleanup(() => persistence.close());
+    registerStorage(() => persistence.close());
 
     // 搜索源（工单 10）：key 存设置页（safeStorage 加密），内存缓存供 web_search 逐次解析；
     // 未配置时 searchSource 为 null → 工具返回「未配置搜索源」中文指引，任务不崩。
@@ -545,7 +562,7 @@ void app.whenReady().then(async () => {
     const browserManager = createBrowserTaskManager({
       progress: (line) => console.log(`[browser] ${line}`),
     });
-    ctx.onCleanup(() => browserManager.close());
+    registerService(() => browserManager.close());
     const browserTools = createBrowserTools({
       manager: browserManager,
       // 截图保存到任务数据目录（约定路径，重启后 UI 仍可读回）
@@ -566,7 +583,7 @@ void app.whenReady().then(async () => {
           .msysPath,
       }),
     });
-    ctx.onCleanup(() => terminalSessions.killAll());
+    registerService(() => terminalSessions.killAll());
     // 剪贴板读桥（终端粘贴用）：navigator.clipboard.readText 在文档无 OS 焦点
     // 时静默返回空串，主进程 clipboard.readText 无此约束（shared/ipc ClipboardApi）
     ipcMain.handle(IPC.clipboard.read, () => clipboard.readText());
@@ -640,7 +657,7 @@ void app.whenReady().then(async () => {
       callTimeoutMs: () => agentSettings.mcpCallTimeoutSeconds * 1000,
       connectTimeoutMs: () => agentSettings.mcpConnectTimeoutSeconds * 1000,
     });
-    ctx.onCleanup(() => mcpService.shutdown());
+    registerService(() => mcpService.shutdown());
     await mcpService.startup().catch(() => {
       // overview 保持读取错误，旧配置不清空；service 已关闭失效配置的工具入口。
       console.warn("[mcp] 配置读取失败，MCP 已停用；请在设置页检查");
@@ -805,13 +822,13 @@ void app.whenReady().then(async () => {
     const queueStore = createSqliteInputQueueStore(
       join(dataDir(), WORKBENCH_DB_FILENAME)
     );
-    ctx.onCleanup(() => queueStore.close());
+    registerStorage(() => queueStore.close());
     // 任务排队持久化（任务并发上限票 05 / ADR 0022）：同一库文件的独立连接，
     // 排队跨重启不丢；存量库无 task_queue 表时建空表（读取侧天然兼容）。
     const taskQueueStore = createSqliteTaskQueueStore(
       join(dataDir(), WORKBENCH_DB_FILENAME)
     );
-    ctx.onCleanup(() => taskQueueStore.close());
+    registerStorage(() => taskQueueStore.close());
     const admission = createWorktreeAdmission();
     if (process.platform === "win32")
       app.setAppUserModelId("com.codexlike.app");
@@ -820,7 +837,7 @@ void app.whenReady().then(async () => {
       getWindow: () => mainWindow,
       showWindow: () => revealer.show(),
     });
-    ctx.onCleanup(() => notificationHost.close());
+    registerService(() => notificationHost.close());
     ctx.throwIfAborted();
     const notificationAdapter =
       process.env.CODEXLIKE_TEST_USER_DATA && process.env.CODEXLIKE_HOME
@@ -830,7 +847,7 @@ void app.whenReady().then(async () => {
       ...notificationHost,
       adapter: notificationAdapter,
     });
-    ctx.onCleanup(() => notifications.close());
+    registerService(() => notifications.close());
     const taskRuntime = registerTaskHandlers({
       notifications,
       admission,
@@ -879,13 +896,6 @@ void app.whenReady().then(async () => {
     const traySettings = await traySettingsStore.get();
     ctx.throwIfAborted();
 
-    // 输入队列恢复（票 04 / ADR 0013）：主进程服务与凭据装配完成后启用，
-    // 不依赖窗口、view 或渲染层加载；暂停态队列由持久标志保持不消费。
-    taskRuntime.startInputQueues();
-    // 任务排队恢复（任务并发上限票 05 / ADR 0022）：启动时泵一次——重启前
-    // 排队的任务按原顺序自动开跑（上限内，执行中判定此时为空）；中断出队的
-    // 条目已在持久层清除，不会复活。此后由名额释放/上限调大触发推进。
-    taskRuntime.pumpTaskQueue();
     // 启动现场（票03）：目标/视图上报与冷启动查询通道在就绪握手前注册完毕。
     registerLaunchStateHandlers(launchStateStore);
 
@@ -900,8 +910,8 @@ void app.whenReady().then(async () => {
       }
     };
 
-    // 全部服务装配、业务 IPC 注册与队列恢复均已完成：原子摘除启动期关闭拦截、
-    // 移交托盘驻留与退出屏障，并推进启动协调器至 ready。
+    // 全部服务装配与业务 IPC 注册均已完成：原子摘除启动期关闭拦截、
+    // 移交托盘驻留与退出屏障、启动输入队列与任务排队，并推进启动协调器至 ready。
     const handedOff = ctx.handoff(() => {
       trayResidency = createTrayResidency({
         window: win,
@@ -948,23 +958,22 @@ void app.whenReady().then(async () => {
         minimizeToTray: () => {
           void trayResidency?.minimizeToTray();
         },
-        showMainWindow: () => trayResidency?.showMainWindow(),
+        showMainWindow: () => revealer.show(),
         closeStorage: () => {
-          persistence.close();
-          queueStore.close();
-          taskQueueStore.close();
+          for (const close of [...storageClosers].reverse()) {
+            try {
+              close();
+            } catch (error) {
+              console.warn("[main] 关闭存储失败：", error);
+            }
+          }
         },
         releaseResources: async () => {
-          notificationHost.close();
-          notifications.close();
-          await Promise.allSettled([
-            mcpService.shutdown(),
-            browserManager.close(),
-            // 终端会话退出 flush（ADR 0033「应用退出前 flush」路径）：kill 全部
-            // 存活会话并等各自 exit 定格终态快照；exit 事件经落库桥推进终态
-            //（上方 terminalSessions.onEvent 装配）
-            terminalSessions.killAll(),
-          ]);
+          await Promise.allSettled(
+            [...serviceReleasers].reverse().map(async (release) => {
+              await release();
+            })
+          );
           // 【08 票衔接挂点·已接通】屏障 flush 快照写入：killAll 返回即 exit
           // 齐全（各会话快照已定格），逐条把现存任务的 exited 记录（含 64KB
           // 快照文本）落 terminal_sessions 表——事件桥漏写的行由此兜底，须在
@@ -976,6 +985,14 @@ void app.whenReady().then(async () => {
           );
         },
       });
+
+      // 输入队列恢复（票 04 / ADR 0013）：须在托盘与退出屏障移交成功后启用，
+      // 避免移交失败回滚关闭 SQLite 时撞上已启动队列；暂停态队列由持久标志保持不消费。
+      taskRuntime.startInputQueues();
+      // 任务排队恢复（任务并发上限票 05 / ADR 0022）：启动时泵一次——重启前
+      // 排队的任务按原顺序自动开跑（上限内，执行中判定此时为空）；中断出队的
+      // 条目已在持久层清除，不会复活。此后由名额释放/上限调大触发推进。
+      void taskRuntime.pumpTaskQueue();
     });
 
     if (!handedOff) return;

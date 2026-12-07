@@ -62,25 +62,15 @@
       [data-theme="light"] {
         --startup-bg: #ffffff;
         --startup-fg: #37352f;
-        --startup-fg-muted: #787774;
         --startup-track: rgba(55, 53, 47, 0.1);
         --startup-bar: rgba(55, 53, 47, 0.55);
-        --startup-danger: #c4554d;
-        --startup-btn-bg: #2f3437;
-        --startup-btn-hover: #1e2224;
-        --startup-btn-fg: #ffffff;
       }
 
       [data-theme="dark"] {
         --startup-bg: #1f1e1c;
         --startup-fg: #e6e4df;
-        --startup-fg-muted: #a09e99;
         --startup-track: rgba(230, 228, 223, 0.12);
         --startup-bar: rgba(230, 228, 223, 0.65);
-        --startup-danger: #e58e85;
-        --startup-btn-bg: #e8e6e1;
-        --startup-btn-hover: #ffffff;
-        --startup-btn-fg: #1f1e1c;
       }
 
       html,
@@ -176,56 +166,6 @@
         100% {
           transform: translateX(300%);
         }
-      }
-
-      .startup-screen__error {
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        margin-top: 20px;
-        padding: 0 24px;
-        max-width: 420px;
-        text-align: center;
-      }
-
-      .startup-screen__error-title {
-        font-size: 14px;
-        font-weight: 600;
-        color: var(--startup-danger, #c4554d);
-        line-height: 1.4;
-      }
-
-      .startup-screen__error-message {
-        margin: 8px 0 0;
-        font-size: 13px;
-        line-height: 1.6;
-        color: var(--startup-fg-muted, #787774);
-        word-break: break-word;
-        user-select: text;
-      }
-
-      .startup-screen__quit-button {
-        margin-top: 20px;
-        padding: 8px 18px;
-        border: none;
-        border-radius: 8px;
-        background-color: var(--startup-btn-bg, #2f3437);
-        color: var(--startup-btn-fg, #ffffff);
-        font-family: inherit;
-        font-size: 13px;
-        font-weight: 500;
-        line-height: 1.2;
-        cursor: pointer;
-        transition: background-color 120ms ease;
-      }
-
-      .startup-screen__quit-button:hover:not(:disabled) {
-        background-color: var(--startup-btn-hover, #1e2224);
-      }
-
-      .startup-screen__quit-button:disabled {
-        opacity: 0.6;
-        cursor: default;
       }
 
       @media (prefers-reduced-motion: reduce) {
