@@ -170,6 +170,8 @@ const api: CodexLikeApi = {
         ipcRenderer.removeListener(IPC.application.startupChanged, handle);
       };
     },
+    quitOnStartupFailure: () =>
+      ipcRenderer.invoke(IPC.application.quitOnStartupFailure),
     exitState: () => ipcRenderer.invoke(IPC.application.exitState),
     answerExit: (id, confirmed) =>
       ipcRenderer.invoke(IPC.application.answerExit, id, confirmed),

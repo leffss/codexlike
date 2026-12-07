@@ -2,7 +2,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createElement } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   CodexLikeApi,
@@ -28,6 +35,7 @@ function createStartupHarness(options?: {
       listeners.delete(listener);
     };
   });
+  const quitOnStartupFailure = vi.fn(async () => {});
   const launchStateGet = vi.fn(async () => options?.launchState ?? null);
   const tasksList = vi.fn(async () => []);
   const themeGet = vi.fn(async () => null);
@@ -37,6 +45,7 @@ function createStartupHarness(options?: {
     application: {
       startupState,
       onStartupState,
+      quitOnStartupFailure,
       exitState: vi.fn(async () => ({ id: "", phase: "idle" })),
       answerExit: vi.fn(async () => {}),
       flushed: vi.fn(async () => {}),
@@ -59,6 +68,7 @@ function createStartupHarness(options?: {
   return {
     startupState,
     onStartupState,
+    quitOnStartupFailure,
     launchStateGet,
     tasksList,
     themeGet,
@@ -229,6 +239,67 @@ describe("前端启动门控与启动加载页（ADR 0046）", () => {
 
     expect(document.getElementById("startup-screen-boot")).toBeNull();
     expect(screen.getAllByTestId("startup-screen")).toHaveLength(1);
+  });
+
+  it("收到 failed 推送时原地切换为简洁错误态：展示可读原因与不可拖动的「关闭应用」按钮并调用退出通道", async () => {
+    const harness = createStartupHarness({
+      initialState: { phase: "booting" },
+    });
+    const renderApp = vi.fn(() =>
+      createElement("div", { "data-testid": "app-mounted" })
+    );
+
+    render(createElement(StartupGate, { renderApp }));
+    await waitFor(() => expect(harness.startupState).toHaveBeenCalledOnce());
+
+    act(() => {
+      harness.emit({
+        phase: "failed",
+        error: "SQLite 数据库无法打开：权限不足",
+      });
+    });
+
+    const overlay = screen.getByTestId("startup-screen");
+    expect(overlay.getAttribute("data-phase")).toBe("failed");
+    expect(overlay.getAttribute("data-overlay-state")).toBe("visible");
+    expect(overlay.getAttribute("role")).toBe("alert");
+
+    // 仍不挂载主界面、不触发启动现场或业务 IPC、不显示窗口控制按钮
+    expect(harness.launchStateGet).not.toHaveBeenCalled();
+    expect(harness.tasksList).not.toHaveBeenCalled();
+    expect(renderApp).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("window-close")).toBeNull();
+
+    // 展示可读错误原因与不可拖动的「关闭应用」按钮
+    const message = screen.getByTestId("startup-error-message");
+    expect(message.textContent).toContain("SQLite 数据库无法打开：权限不足");
+    expect(message.closest(".startup-screen-no-drag")).not.toBeNull();
+
+    const quitButton = screen.getByTestId("startup-quit-button");
+    expect(quitButton.textContent).toBe("关闭应用");
+    expect(quitButton.closest(".startup-screen-no-drag")).not.toBeNull();
+
+    fireEvent.click(quitButton);
+    await waitFor(() =>
+      expect(harness.quitOnStartupFailure).toHaveBeenCalledOnce()
+    );
+  });
+
+  it("初始查询直接返回 failed 时同样进入错误态并可点击「关闭应用」退出", async () => {
+    const harness = createStartupHarness({
+      initialState: { phase: "failed", error: "无法初始化工作台存储" },
+    });
+
+    render(createElement(StartupGate));
+
+    const message = await screen.findByTestId("startup-error-message");
+    expect(message.textContent).toBe("无法初始化工作台存储");
+    expect(harness.launchStateGet).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId("startup-quit-button"));
+    await waitFor(() =>
+      expect(harness.quitOnStartupFailure).toHaveBeenCalledOnce()
+    );
   });
 });
 

@@ -10,18 +10,30 @@ export interface StartupScreenProps {
   state: StartupState;
   overlayPhase: StartupOverlayPhase;
   onFadeComplete: () => void;
+  /** 致命失败态点击「关闭应用」的回调 */
+  onQuit?: () => void;
+  /** 退出请求在途时禁用按钮避免重复点击 */
+  quitting?: boolean;
   /** 淡出兜底超时（ms），避免隐藏窗口 / 减少动态效果 / jsdom 未触发 transitionend 时滞留 */
   fadeFallbackMs?: number;
 }
 
 /**
  * 窗口内全屏启动加载覆盖层（ADR 0046，GLOSSARY「启动加载页」）：
- * 极简无文案呈现（应用 >_ 图标 + CodexLike 字标 + 极细不确定加载条），
- * 整页可拖动且不渲染任何窗口控制按钮；样式由 index.html 内联 CSS 统一定义，
- * 保证与脚本执行前的首帧静态占位节点像素一致。
+ * - 正常启动：极简无文案呈现（应用 >_ 图标 + CodexLike 字标 + 极细不确定加载条），
+ *   整页可拖动且不渲染任何窗口控制按钮；
+ * - 致命失败：原地切换为简洁错误态，展示可读错误原因与不可拖动的「关闭应用」按钮；
+ * 样式由 index.html 内联 CSS 统一定义，保证与脚本执行前的首帧静态占位节点像素一致。
  */
 export function StartupScreen(props: StartupScreenProps) {
-  const { state, overlayPhase, onFadeComplete, fadeFallbackMs } = props;
+  const {
+    state,
+    overlayPhase,
+    onFadeComplete,
+    onQuit,
+    quitting = false,
+    fadeFallbackMs,
+  } = props;
 
   useEffect(() => {
     if (overlayPhase !== "fading") return;
@@ -34,13 +46,15 @@ export function StartupScreen(props: StartupScreenProps) {
 
   if (overlayPhase === "hidden") return null;
 
+  const isFailed = state.phase === "failed";
+
   return (
     <div
       data-testid="startup-screen"
       data-phase={state.phase}
       data-overlay-state={overlayPhase}
-      role="status"
-      aria-label="CodexLike 正在启动"
+      role={isFailed ? "alert" : "status"}
+      aria-label={isFailed ? "CodexLike 启动失败" : "CodexLike 正在启动"}
       className={`startup-screen${overlayPhase === "fading" ? " startup-screen--fading" : ""}`}
       onTransitionEnd={(event) => {
         if (
@@ -80,9 +94,30 @@ export function StartupScreen(props: StartupScreenProps) {
           />
         </svg>
         <div className="startup-screen__wordmark">CodexLike</div>
-        <div className="startup-screen__progress" aria-hidden="true">
-          <div className="startup-screen__progress-bar" />
-        </div>
+        {isFailed ? (
+          <div className="startup-screen__error startup-screen-no-drag">
+            <div className="startup-screen__error-title">启动失败</div>
+            <p
+              data-testid="startup-error-message"
+              className="startup-screen__error-message"
+            >
+              {state.error}
+            </p>
+            <button
+              type="button"
+              data-testid="startup-quit-button"
+              className="startup-screen__quit-button"
+              disabled={quitting}
+              onClick={onQuit}
+            >
+              关闭应用
+            </button>
+          </div>
+        ) : (
+          <div className="startup-screen__progress" aria-hidden="true">
+            <div className="startup-screen__progress-bar" />
+          </div>
+        )}
       </div>
     </div>
   );

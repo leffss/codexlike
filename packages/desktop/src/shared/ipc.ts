@@ -146,6 +146,7 @@ export const IPC = {
   application: {
     startupState: "application:startup-state",
     startupChanged: "application:startup-changed",
+    quitOnStartupFailure: "application:quit-on-startup-failure",
     exitState: "application:exit-state",
     exitChanged: "application:exit-changed",
     answerExit: "application:answer-exit",
@@ -690,6 +691,7 @@ export interface CodexLikeApi {
   application: {
     startupState(): Promise<StartupState>;
     onStartupState(listener: (state: StartupState) => void): () => void;
+    quitOnStartupFailure(): Promise<void>;
     exitState(): Promise<ExitState>;
     answerExit(id: string, confirmed: boolean): Promise<void>;
     flushed(id: string, error?: string): Promise<void>;

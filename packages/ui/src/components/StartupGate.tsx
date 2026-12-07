@@ -47,6 +47,7 @@ export function StartupGate(props: StartupGateProps) {
   const [launchLoaded, setLaunchLoaded] = useState(false);
   const [overlayPhase, setOverlayPhase] =
     useState<StartupOverlayPhase>("visible");
+  const [quitting, setQuitting] = useState(false);
   const initialReadyHandledRef = useRef(false);
 
   // React 提交首帧后、浏览器绘制前移除 index.html 的静态占位节点，
@@ -113,6 +114,14 @@ export function StartupGate(props: StartupGateProps) {
     setOverlayPhase("hidden");
   }, []);
 
+  const handleQuitOnFailure = useCallback(() => {
+    if (quitting) return;
+    setQuitting(true);
+    void window.codexlike.application.quitOnStartupFailure().catch(() => {
+      setQuitting(false);
+    });
+  }, [quitting]);
+
   const initialView: LaunchView =
     launchState?.view === "settings" ? "settings" : "workspace";
   const initialTarget: WorkbenchTarget | null =
@@ -143,6 +152,8 @@ export function StartupGate(props: StartupGateProps) {
         state={bootState}
         overlayPhase={overlayPhase}
         onFadeComplete={handleFadeComplete}
+        onQuit={handleQuitOnFailure}
+        quitting={quitting}
         fadeFallbackMs={fadeFallbackMs}
       />
     </>

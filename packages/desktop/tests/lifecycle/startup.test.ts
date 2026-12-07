@@ -182,9 +182,65 @@ describe("启动握手 IPC（先订阅后就绪 / 先就绪后查询 / 来源校
 
     win.emit("closed");
     expect(bus.removedChannels).toContain(IPC.application.startupState);
+    expect(bus.removedChannels).toContain(IPC.application.quitOnStartupFailure);
 
     coordinator.markReady();
     expect(win.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("quitOnStartupFailure 校验来源 frame 且仅在 failed 态允许触发退出", async () => {
+    const win = new FakeMainWindow();
+    const coordinator = createStartupCoordinator();
+    const onQuitOnFailure = vi.fn(async () => {});
+    registerStartupIpc({
+      window: win as unknown as BrowserWindow,
+      coordinator,
+      onQuitOnFailure,
+    });
+
+    const quit = bus.ipcHandlers.get(IPC.application.quitOnStartupFailure);
+    expect(quit).toBeTypeOf("function");
+
+    const ownerEvent = {
+      sender: win.webContents,
+      senderFrame: win.mainFrame,
+    };
+
+    // booting 态拒绝直接退出
+    expect(() => quit!(ownerEvent)).toThrow(/启动失败/);
+    expect(onQuitOnFailure).not.toHaveBeenCalled();
+
+    // 来源窗口或子 frame 校验失败均拒绝
+    coordinator.markFailed(new Error("数据库不可写"));
+    expect(() =>
+      quit!({ sender: { other: true }, senderFrame: win.mainFrame })
+    ).toThrow(/来源无效/);
+    expect(() =>
+      quit!({ sender: win.webContents, senderFrame: { id: "sub-frame" } })
+    ).toThrow(/来源无效/);
+    expect(onQuitOnFailure).not.toHaveBeenCalled();
+
+    // failed 态 + 合法主 frame → 调用退出回调
+    await quit!(ownerEvent);
+    expect(onQuitOnFailure).toHaveBeenCalledOnce();
+  });
+
+  it("ready 态调用 quitOnStartupFailure 被拒绝，不绕过托盘与退出屏障", () => {
+    const win = new FakeMainWindow();
+    const coordinator = createStartupCoordinator();
+    const onQuitOnFailure = vi.fn();
+    coordinator.markReady();
+    registerStartupIpc({
+      window: win as unknown as BrowserWindow,
+      coordinator,
+      onQuitOnFailure,
+    });
+
+    const quit = bus.ipcHandlers.get(IPC.application.quitOnStartupFailure)!;
+    expect(() =>
+      quit({ sender: win.webContents, senderFrame: win.mainFrame })
+    ).toThrow(/启动失败/);
+    expect(onQuitOnFailure).not.toHaveBeenCalled();
   });
 });
 

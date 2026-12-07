@@ -1,5 +1,9 @@
 import { Menu, Tray, type BrowserWindow } from "electron";
 
+import {
+  createWindowRevealer,
+  type WindowRevealer,
+} from "../window/window-revealer";
 import type { TraySettingsStore } from "./tray-settings-store";
 
 /**
@@ -17,14 +21,25 @@ export function createTrayResidency(options: {
   /**
    * 静默驻留启动携带的最大化现场（ADR 0025）：Electron 的 maximize() 会
    * 强制显示窗口，驻留期间不能恢复；首次从托盘显示时补最大化（只补一次，
-   * 防止最大化现场被静默启动覆盖丢失）。
+   * 防止最大化现场被静默启动覆盖丢失）。未传 revealer 时由本控制器内部创建。
    */
   pendingMaximize?: boolean;
+  /**
+   * 与启动期第二实例唤出共享的显窗恢复器（ADR 0046）：传入后复用其
+   * pendingMaximize 状态，避免托盘装配前已唤出并最大化后再次重复最大化。
+   */
+  revealer?: WindowRevealer;
   settings: TraySettingsStore;
   onToggleLaunchAtLogin(enabled: boolean): void;
   quit(): void;
 }) {
   const win = options.window;
+  const revealer =
+    options.revealer ??
+    createWindowRevealer({
+      window: win,
+      pendingMaximize: options.pendingMaximize,
+    });
   const tray = new Tray(options.iconPath);
   tray.setToolTip("CodexLike");
   // 单击与双击同行为（显示聚焦；Windows 双击只派发 double-click 不再派发 click）
@@ -48,21 +63,8 @@ export function createTrayResidency(options: {
   }
   applyMenu(options.initialLaunchAtLogin);
 
-  let pendingMaximize = options.pendingMaximize === true;
-
   function showMainWindow(): void {
-    if (win.isDestroyed()) return;
-    if (win.isMinimized()) win.restore();
-    if (pendingMaximize && !win.isVisible()) {
-      // maximize() 自带显示（不聚焦），一步完成补恢复后聚焦
-      pendingMaximize = false;
-      win.maximize();
-      win.focus();
-      return;
-    }
-    pendingMaximize = false;
-    win.show();
-    win.focus();
+    revealer.show();
   }
 
   async function minimizeToTray(): Promise<void> {
