@@ -21,6 +21,7 @@ export interface StartupLifecycleWindow {
     listener: (event: { preventDefault(): void }) => void
   ): unknown;
   isDestroyed(): boolean;
+  isVisible(): boolean;
   destroy(): void;
 }
 
@@ -84,6 +85,8 @@ export function createStartupLifecycle(options: {
   forceExitTimeoutMs?: number;
   onCleanupError?: (error: unknown) => void;
   onFatalError?: (error: unknown) => void;
+  /** 致命失败且窗口仍隐藏（如 --hidden 静默启动）时显窗展示错误页，避免无托盘僵尸进程 */
+  revealWindow?: () => void;
 }): StartupLifecycle {
   const { window: win, app, coordinator } = options;
   const forceExitTimeoutMs =
@@ -131,14 +134,20 @@ export function createStartupLifecycle(options: {
     return run;
   }
 
+  function onPreHandoffExit(event: { preventDefault(): void }): void {
+    if (exiting || handedOff) return;
+    event.preventDefault();
+    void abortAndExit();
+  }
+
   function attachPreHandoffListeners(): void {
-    win.on("close", onPreHandoffClose);
-    app.on("before-quit", onPreHandoffBeforeQuit);
+    win.on("close", onPreHandoffExit);
+    app.on("before-quit", onPreHandoffExit);
   }
 
   function detachPreHandoffListeners(): void {
-    win.removeListener("close", onPreHandoffClose);
-    app.removeListener("before-quit", onPreHandoffBeforeQuit);
+    win.removeListener("close", onPreHandoffExit);
+    app.removeListener("before-quit", onPreHandoffExit);
   }
 
   function abortAndExit(): Promise<void> {
@@ -161,18 +170,6 @@ export function createStartupLifecycle(options: {
       app.quit();
     })();
     return exitPromise;
-  }
-
-  function onPreHandoffClose(event: { preventDefault(): void }): void {
-    if (exiting || handedOff) return;
-    event.preventDefault();
-    void abortAndExit();
-  }
-
-  function onPreHandoffBeforeQuit(event: { preventDefault(): void }): void {
-    if (exiting || handedOff) return;
-    event.preventDefault();
-    void abortAndExit();
   }
 
   attachPreHandoffListeners();
@@ -223,6 +220,9 @@ export function createStartupLifecycle(options: {
         await runCleanups();
         if (!aborted && !handedOff) {
           coordinator.markFailed(error);
+          if (!win.isDestroyed() && !win.isVisible()) {
+            options.revealWindow?.();
+          }
         }
         return;
       }

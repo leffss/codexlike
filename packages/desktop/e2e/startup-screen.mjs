@@ -20,10 +20,14 @@ import process from "node:process";
 
 import { DESKTOP_DIR } from "./launch-target.mjs";
 import {
+  WIN32_HTCAPTION,
+  WIN32_HTCLIENT,
   assert,
+  clientPointToScreen,
   closeApp,
   createProfileInSettings,
   launchApp,
+  nativeHitTestPoints,
   prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
@@ -65,7 +69,10 @@ async function until(predicate, message, timeoutMs = 15_000) {
   for (;;) {
     const result = await predicate();
     if (result) return result;
-    assert(Date.now() < deadline, message);
+    assert(
+      Date.now() < deadline,
+      typeof message === "function" ? message() : message
+    );
     await delay(30);
   }
 }
@@ -140,8 +147,8 @@ async function mainWindowSnapshot(app) {
   });
 }
 
-/** 校验加载态启动加载页的极简纯净契约（无窗口按钮、无阶段文案、整页可拖动） */
-async function assertMinimalBootingOverlay(window, label) {
+/** 校验加载态启动加载页的极简纯净契约（无窗口按钮、无阶段文案、真实 Win32 整页可拖动） */
+async function assertMinimalBootingOverlay(app, window, label) {
   const overlay = window.getByTestId("startup-screen");
   await overlay.waitFor({ state: "visible", timeout: 10_000 });
   assert(
@@ -174,6 +181,33 @@ async function assertMinimalBootingOverlay(window, label) {
   assert(
     structure.appRegion === "drag",
     `${label}：启动加载页整页应为窗口拖动区，实际 ${structure.appRegion}`
+  );
+  // 真实 Win32 WM_NCHITTEST 命中校验（CODING_STANDARDS.md「行为断言」）：
+  // 不仅检查 CSS -webkit-app-region，而是通过原生非客户区命中测试确认整个画布返回 HTCAPTION(2)。
+  const overlayBox = await overlay.boundingBox();
+  assert(overlayBox, `${label}：启动加载页不可见`);
+  const canvasPoint = await clientPointToScreen(
+    app,
+    overlayBox.x + 80,
+    overlayBox.y + 80
+  );
+  const centerPoint = await clientPointToScreen(
+    app,
+    overlayBox.x + overlayBox.width / 2,
+    overlayBox.y + overlayBox.height / 2
+  );
+  let lastBootHits = [];
+  await until(
+    async () => {
+      lastBootHits = await nativeHitTestPoints(app, [canvasPoint, centerPoint]);
+      return (
+        lastBootHits[0] === WIN32_HTCAPTION &&
+        lastBootHits[1] === WIN32_HTCAPTION
+      );
+    },
+    () =>
+      `${label}：启动加载页画布 Win32 WM_NCHITTEST 应返回 HTCAPTION(${WIN32_HTCAPTION})，实际 ${JSON.stringify(lastBootHits)}`,
+    5_000
   );
   assert(
     structure.buttonCount === 0,
@@ -342,7 +376,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     const snapDuringBoot = await mainWindowSnapshot(app);
     assert(snapDuringBoot.visible, "慢启动期间主窗口应已提前可见");
     assertBoundsNear(snapDuringBoot.bounds, savedBounds, "慢启动提前显窗尺寸");
-    await assertMinimalBootingOverlay(window, "慢启动装配期");
+    await assertMinimalBootingOverlay(app, window, "慢启动装配期");
 
     // 确认阻塞期间保持在启动加载页，不会提前退场
     await delay(250);
@@ -399,7 +433,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     window = earlyClose.window;
 
     const earlyMcpPid = await waitForMcpListingPid(lifecycleDir);
-    await assertMinimalBootingOverlay(window, "加载期中途关闭前");
+    await assertMinimalBootingOverlay(app, window, "加载期中途关闭前");
 
     const exited = waitForProcessExit(app, 10_000);
     // 模拟任务栏关闭 / Alt+F4（触发主窗口原生 close 事件，不调用 app.quit）
@@ -439,7 +473,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     window = dark.window;
 
     await waitForMcpListingPid(lifecycleDir);
-    await assertMinimalBootingOverlay(window, "深色首帧");
+    await assertMinimalBootingOverlay(app, window, "深色首帧");
 
     const darkSnap = await mainWindowSnapshot(app);
     assert(
@@ -595,6 +629,60 @@ async function testFatalStartupError() {
         getComputedStyle(el).getPropertyValue("-webkit-app-region")
       )) === "no-drag",
       "「关闭应用」按钮必须为 no-drag，避免被整页拖动区拦截"
+    );
+    // 真实 Win32 WM_NCHITTEST 命中校验：错误区与「关闭应用」按钮必须返回 HTCLIENT(1)，
+    // 错误区外空白画布仍返回 HTCAPTION(2)（保持整页可拖动）。
+    const overlayBox = await failedOverlay.boundingBox();
+    const errorBox = await failedOverlay
+      .locator(".startup-screen__error")
+      .boundingBox();
+    const messageBox = await messageNode.boundingBox();
+    const quitBox = await quitButton.boundingBox();
+    assert(
+      overlayBox && errorBox && messageBox && quitBox,
+      "致命错误态关键区域不可见"
+    );
+    const openCanvasX = overlayBox.x + 80;
+    const openCanvasY = overlayBox.y + 80;
+    assert(
+      openCanvasX < errorBox.x ||
+        openCanvasX > errorBox.x + errorBox.width ||
+        openCanvasY < errorBox.y ||
+        openCanvasY > errorBox.y + errorBox.height,
+      "空白画布探测点必须位于 .startup-screen__error 之外"
+    );
+    const quitPoint = await clientPointToScreen(
+      app,
+      quitBox.x + quitBox.width / 2,
+      quitBox.y + quitBox.height / 2
+    );
+    const errorMessagePoint = await clientPointToScreen(
+      app,
+      messageBox.x + messageBox.width / 2,
+      messageBox.y + messageBox.height / 2
+    );
+    const openCanvasPoint = await clientPointToScreen(
+      app,
+      openCanvasX,
+      openCanvasY
+    );
+    let lastFatalHits = [];
+    await until(
+      async () => {
+        lastFatalHits = await nativeHitTestPoints(app, [
+          quitPoint,
+          errorMessagePoint,
+          openCanvasPoint,
+        ]);
+        return (
+          lastFatalHits[0] === WIN32_HTCLIENT &&
+          lastFatalHits[1] === WIN32_HTCLIENT &&
+          lastFatalHits[2] === WIN32_HTCAPTION
+        );
+      },
+      () =>
+        `致命错误态 Win32 WM_NCHITTEST 期望 [按钮=HTCLIENT(${WIN32_HTCLIENT}), 错误区=HTCLIENT(${WIN32_HTCLIENT}), 空白画布=HTCAPTION(${WIN32_HTCAPTION})]，实际 ${JSON.stringify(lastFatalHits)}`,
+      5_000
     );
     for (const id of ["window-minimize", "window-maximize", "window-close"]) {
       assert(
