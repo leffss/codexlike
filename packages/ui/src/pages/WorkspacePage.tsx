@@ -160,6 +160,8 @@ export function WorkspacePage(props: {
   state?: WorkspaceState;
   /** 启动现场的工作台目标（票03）：冷启动恢复的第一优先级；缺省走现有回退链 */
   initialTarget?: WorkbenchTarget | null;
+  /** 首屏数据就绪回调（启动加载页退场信号，ADR 0046 票02） */
+  onInitialReady?: () => void;
   notificationNavigation?:
     import("@codexlike/desktop/ipc").NotificationNavigation | null;
   onNotificationOpened?(id: string): void;
@@ -402,6 +404,8 @@ export function WorkspacePage(props: {
   const initialTargetRef = useRef<WorkbenchTarget | null>(
     props.initialTarget ?? null
   );
+  const onInitialReadyRef = useRef(props.onInitialReady);
+  onInitialReadyRef.current = props.onInitialReady;
 
   currentIdRef.current = currentId;
   /** 当前任务记录（审批模式选择器 / 改动面板 / 顶栏共用；tasks 列表随事件刷新） */
@@ -915,55 +919,68 @@ export function WorkspacePage(props: {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [list, profileList, projectList] = await Promise.all([
-        window.codexlike.tasks.list(),
-        window.codexlike.providerProfiles.list(),
-        window.codexlike.projects.list(),
-      ]);
-      if (active) setProjects(projectList);
-      if (!active) return;
-      setTasks(list);
-      setProfiles(profileList);
-      setNotificationReady(true);
-      // 冷启动恢复（票03）：第一优先级取启动现场的工作台目标——记住的任务
-      // （归档照常恢复）或新建草稿入口（连同项目关联，草稿文本由 workbench_state
-      // 既有机制恢复）。项目已删除的草稿目标视为失效，走回退链。
-      // 真冷启动守卫（对照下方回退链守卫的语义）：只在无已打开任务、无草稿时
-      // 恢复并上报。currentIdRef 在重挂后恒为 null（组件级），故「无已打开任务」
-      // 由 App 级 workspaceState.activeTaskId 承载——切设置页卸载本页后重挂
-      // 时它仍是用户最后查看的任务，不得以挂载时刻固化的启动目标抢占，否则
-      // 拉回旧任务并把它重新写回启动现场。
-      if (notificationNavigationRef.current) return;
-      const target = initialTargetRef.current;
-      const coldStart =
-        workspaceState.activeTaskId === null &&
-        workspaceState.activeDraftProjectId === undefined;
-      if (coldStart && target?.kind === "task") {
-        const remembered = list.find((task) => task.id === target.taskId);
-        if (remembered !== undefined) {
-          await openTask(remembered.id, { countAsViewed: false });
-          return;
+      try {
+        const [list, profileList, projectList] = await Promise.all([
+          window.codexlike.tasks.list(),
+          window.codexlike.providerProfiles.list(),
+          window.codexlike.projects.list(),
+        ]);
+        if (active) setProjects(projectList);
+        if (!active) return;
+        setTasks(list);
+        setProfiles(profileList);
+        setNotificationReady(true);
+        // 冷启动恢复（票03）：第一优先级取启动现场的工作台目标——记住的任务
+        // （归档照常恢复）或新建草稿入口（连同项目关联，草稿文本由 workbench_state
+        // 既有机制恢复）。项目已删除的草稿目标视为失效，走回退链。
+        // 真冷启动守卫（对照下方回退链守卫的语义）：只在无已打开任务、无草稿时
+        // 恢复并上报。currentIdRef 在重挂后恒为 null（组件级），故「无已打开任务」
+        // 由 App 级 workspaceState.activeTaskId 承载——切设置页卸载本页后重挂
+        // 时它仍是用户最后查看的任务，不得以挂载时刻固化的启动目标抢占，否则
+        // 拉回旧任务并把它重新写回启动现场。
+        if (notificationNavigationRef.current) return;
+        const target = initialTargetRef.current;
+        const coldStart =
+          workspaceState.activeTaskId === null &&
+          workspaceState.activeDraftProjectId === undefined;
+        if (coldStart && target?.kind === "task") {
+          const remembered = list.find((task) => task.id === target.taskId);
+          if (remembered !== undefined) {
+            await openTask(remembered.id, { countAsViewed: false });
+            return;
+          }
+        } else if (coldStart && target?.kind === "new") {
+          const projectId = target.projectId;
+          if (
+            projectId === null ||
+            projectList.some((project) => project.id === projectId)
+          ) {
+            await startCreateTask(projectId);
+            return;
+          }
         }
-      } else if (coldStart && target?.kind === "new") {
-        const projectId = target.projectId;
+        // 回退链（现状不变）：内存活动任务 → 排序最前的未归档任务；都没有则停在新建草稿入口
+        const latest =
+          list.find((task) => task.id === workspaceState.activeTaskId) ??
+          list.find((task) => task.archivedAt === null);
         if (
-          projectId === null ||
-          projectList.some((project) => project.id === projectId)
+          latest !== undefined &&
+          currentIdRef.current === null &&
+          workspaceState.activeDraftProjectId === undefined
         ) {
-          await startCreateTask(projectId);
-          return;
+          await openTask(latest.id, { countAsViewed: false });
         }
-      }
-      // 回退链（现状不变）：内存活动任务 → 排序最前的未归档任务；都没有则停在新建草稿入口
-      const latest =
-        list.find((task) => task.id === workspaceState.activeTaskId) ??
-        list.find((task) => task.archivedAt === null);
-      if (
-        latest !== undefined &&
-        currentIdRef.current === null &&
-        workspaceState.activeDraftProjectId === undefined
-      ) {
-        await openTask(latest.id, { countAsViewed: false });
+      } catch (error) {
+        if (active) {
+          pushCommandFeedback(
+            "error",
+            `加载工作台数据失败：${error instanceof Error ? error.message : String(error)}`
+          );
+        }
+      } finally {
+        if (active) {
+          onInitialReadyRef.current?.();
+        }
       }
     })();
     return () => {
