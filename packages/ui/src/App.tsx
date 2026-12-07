@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   NotificationNavigation,
   WindowState,
@@ -171,12 +171,13 @@ function AppShell(props: {
 }) {
   const [view, setView] = useState<View>(props.initialView ?? "workspace");
   const initialReadySentRef = useRef(false);
-  const onInitialReady = props.onInitialReady;
-  useEffect(() => {
+  const onInitialReadyRef = useRef(props.onInitialReady);
+  onInitialReadyRef.current = props.onInitialReady;
+  const signalInitialReady = useCallback(() => {
     if (initialReadySentRef.current) return;
     initialReadySentRef.current = true;
-    onInitialReady?.();
-  }, [onInitialReady]);
+    onInitialReadyRef.current?.();
+  }, []);
   const [notificationNavigation, setNotificationNavigation] =
     useState<NotificationNavigation | null>(null);
   useEffect(() => {
@@ -231,6 +232,7 @@ function AppShell(props: {
       state={workspaceState}
       onOpenSettings={() => switchViewWithReport("settings", setView)}
       initialTarget={props.initialTarget}
+      onInitialReady={signalInitialReady}
       notificationNavigation={notificationNavigation}
       onNotificationOpened={(id) => {
         setNotificationNavigation((current) =>
@@ -241,7 +243,7 @@ function AppShell(props: {
       chrome={chrome}
     />
   );
-  const settingsPage = <SettingsPage />;
+  const settingsPage = <SettingsPage onInitialReady={signalInitialReady} />;
 
   return (
     // 页根即窗口桌面：p-2（8px）为卡片壳与窗口边缘的留白（2026-11-26

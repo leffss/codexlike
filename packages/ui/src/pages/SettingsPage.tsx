@@ -1,5 +1,5 @@
 import { NotificationSettingsSection } from "../components/NotificationSettingsSection";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS,
@@ -31,8 +31,13 @@ import { useTheme } from "../lib/theme";
 import { useFinalTextOnly } from "../lib/final-text-only";
 import { SettingsLayout } from "./SettingsLayout";
 
-export function SettingsPage() {
+export function SettingsPage(props: { onInitialReady?: () => void } = {}) {
   const [profilesVersion, setProfilesVersion] = useState(0);
+  const onInitialReadyRef = useRef(props.onInitialReady);
+  onInitialReadyRef.current = props.onInitialReady;
+  useEffect(() => {
+    onInitialReadyRef.current?.();
+  }, []);
   return (
     <SettingsLayout
       sections={{
