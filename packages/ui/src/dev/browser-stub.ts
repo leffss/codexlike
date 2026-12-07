@@ -52,6 +52,7 @@ function installBrowserStub(): void {
   });
 
   const api = {
+    initialTheme: null,
     windowControls: {
       getState: async () => ({ maximized: false }),
       minimize: async () => {},
@@ -60,6 +61,9 @@ function installBrowserStub(): void {
       onStateChanged: () => () => {},
     },
     application: {
+      startupState: async () => ({ phase: "ready" }),
+      onStartupState: () => () => {},
+      quitOnStartupFailure: async () => {},
       exitState: async () => ({ id: "", phase: "idle" }),
       answerExit: async () => {},
       flushed: async () => {},

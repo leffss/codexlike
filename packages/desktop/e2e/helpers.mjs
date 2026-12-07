@@ -6,8 +6,73 @@ import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { promisify } from "node:util";
 
 import { electron, launchTarget } from "./launch-target.mjs";
+
+const execFileAsync = promisify(execFile);
+
+export const WIN32_HTCLIENT = 1;
+export const WIN32_HTCAPTION = 2;
+
+/** 将主窗口内容区内的 CSS/DIP 坐标换算为物理屏幕像素坐标（供 Win32 WM_NCHITTEST 使用）。 */
+export async function clientPointToScreen(app, x, y) {
+  return app.evaluate(
+    ({ BrowserWindow, screen }, point) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      const bounds = win.getContentBounds();
+      const display = screen.getDisplayMatching(bounds);
+      const physical = screen.dipToScreenPoint({
+        x: Math.round(bounds.x + point.x),
+        y: Math.round(bounds.y + point.y),
+      });
+      return {
+        x: physical.x,
+        y: physical.y,
+        scale: display.scaleFactor,
+      };
+    },
+    { x, y }
+  );
+}
+
+/**
+ * 批量查询原生 Win32 WM_NCHITTEST（0x0084）命中码（先置 per-monitor DPI aware）：
+ * Electron/Chromium 无边框窗口的 `-webkit-app-region` 最终正是通过该消息向 Windows
+ * 返回 HTCAPTION(2) / HTCLIENT(1)；不依赖物理光标注入权，锁屏或非交互桌面同样真实生效。
+ */
+export async function nativeHitTestPoints(app, points) {
+  const hwnd = await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0]
+      .getNativeWindowHandle()
+      .readBigUInt64LE(0)
+      .toString()
+  );
+  const queryLines = points.map(
+    ({ x, y }) =>
+      `Write-Output ([WinHit]::SendMessage([System.IntPtr]${hwnd}, 0x0084, [System.IntPtr]::Zero, [System.IntPtr](((${y} -band 0xFFFF) -shl 16) -bor (${x} -band 0xFFFF))).ToInt64())`
+  );
+  const script = [
+    `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WinHit { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, System.IntPtr lParam); }'`,
+    `if (-not [WinHit]::SetProcessDpiAwarenessContext([System.IntPtr](-4))) { [void][WinHit]::SetProcessDPIAware() }`,
+    ...queryLines,
+  ].join("\n");
+  const { stdout } = await execFileAsync(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { timeout: 30_000, windowsHide: true }
+  );
+  return stdout
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => Number.parseInt(line.trim(), 10));
+}
+
+/** 查询单点原生 Win32 WM_NCHITTEST（0x0084）命中码。 */
+export async function nativeHitTest(app, x, y) {
+  const [code] = await nativeHitTestPoints(app, [{ x, y }]);
+  return code;
+}
 
 /** 极简断言 */
 export function assert(condition, message) {
@@ -688,7 +753,7 @@ export async function startMockProvider(onChat, onOther, options) {
  * workspaceDir 缺省为 <homeDir>/workspace；extra env 合并覆盖（如 CODEXLIKE_TAVILY_URL）。
  * 主进程 stdout/stderr 与渲染进程 console.error 转打到测试日志（排障用）。
  */
-export async function launchApp({ homeDir, workspaceDir, env }) {
+export async function launchApp({ homeDir, workspaceDir, env, args = [] }) {
   const fullEnv = {
     ...process.env,
     CODEXLIKE_HOME: homeDir,
@@ -709,7 +774,7 @@ export async function launchApp({ homeDir, workspaceDir, env }) {
     LC_COLLATE: "",
     ...(env ?? {}),
   };
-  const app = await electron.launch(launchTarget(fullEnv));
+  const app = await electron.launch(launchTarget(fullEnv, args));
   app
     .process()
     .stdout?.on("data", (chunk) =>

@@ -1,8 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { App } from "./App";
-import type { LaunchState } from "@codexlike/desktop/ipc";
+import { StartupGate } from "./components/StartupGate";
 import { installScrollbarVisibility } from "./lib/scrollbar-visibility";
 import "./styles.css";
 // highlight.js token 色不再全局导入 github-dark.css：
@@ -59,20 +58,10 @@ if (!container) {
 installScrollbarVisibility();
 const root = createRoot(container);
 
-function render(launchState: LaunchState | null) {
-  root.render(
-    <StrictMode>
-      <App
-        initialView={
-          launchState?.view === "settings" ? "settings" : "workspace"
-        }
-        initialTarget={launchState?.workbenchTarget ?? null}
-      />
-    </StrictMode>
-  );
-}
-
-// 启动现场（票03）：首帧渲染前读现场——顶层视图初始值取启动现场，避免先闪
-// 工作区再跳设置页（不走 localStorage 镜像，现场文件随数据目录隔离）。
-// 读取失败按无现场渲染，不挡启动。
-window.codexlike.launchState.get().then(render, () => render(null));
+// 启动门控（ADR 0046）：主进程 ready 前维持启动加载页且不发起任何业务 IPC，
+// 收到 ready 后再查询启动现场并挂载主界面、淡出卸载加载层。
+root.render(
+  <StrictMode>
+    <StartupGate />
+  </StrictMode>
+);

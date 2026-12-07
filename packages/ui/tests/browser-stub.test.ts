@@ -26,6 +26,7 @@ const NON_API_NAMESPACES = new Set(["taskEvents"]);
  * 事件订阅两组（表用事件名、API 用 on* 前缀）与 git 提交消息生成器 */
 const METHOD_ALIASES: Record<string, string> = {
   "windowControls.stateChanged": "onStateChanged",
+  "application.startupChanged": "onStartupState",
   "application.exitChanged": "onExitState",
   "git.commitMessage": "generateCommitMessage",
   "traySettings.changed": "onLaunchAtLoginChanged",
@@ -53,4 +54,10 @@ test.each(
       "function"
     );
   }
+});
+
+test("browser-stub 默认返回 startupState ready，不阻塞纯浏览器开发预览", async () => {
+  await expect(window.codexlike.application.startupState()).resolves.toEqual({
+    phase: "ready",
+  });
 });

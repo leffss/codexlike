@@ -10,6 +10,7 @@ import {
   assert,
   closeApp,
   launchApp,
+  nativeHitTest,
   NARROW_WIDTH,
   untilDraft,
 } from "./helpers.mjs";
@@ -55,32 +56,6 @@ async function elementScreenPoint(app, locator) {
     },
     { x: box.x, y: box.y, width: box.width, height: box.height }
   );
-}
-
-/**
- * 查询原生 Win32 WM_NCHITTEST（0x0084）命中码（先置 per-monitor DPI aware）：
- * Electron/Chromium 无边框窗口的 `-webkit-app-region` 最终正是通过该消息向 Windows
- * 返回 HTCAPTION(2) / HTCLIENT(1)；不依赖物理光标注入权，锁屏或非交互桌面同样真实生效。
- */
-async function nativeHitTest(app, x, y) {
-  const hwnd = await app.evaluate(({ BrowserWindow }) =>
-    BrowserWindow.getAllWindows()[0]
-      .getNativeWindowHandle()
-      .readBigUInt64LE(0)
-      .toString()
-  );
-  const script = [
-    `Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class WinHit { [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(System.IntPtr value); [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr hWnd, uint msg, System.IntPtr wParam, System.IntPtr lParam); }'`,
-    `if (-not [WinHit]::SetProcessDpiAwarenessContext([System.IntPtr](-4))) { [void][WinHit]::SetProcessDPIAware() }`,
-    `$lp = [System.IntPtr](((${y} -band 0xFFFF) -shl 16) -bor (${x} -band 0xFFFF))`,
-    `Write-Output ([WinHit]::SendMessage([System.IntPtr]${hwnd}, 0x0084, [System.IntPtr]::Zero, $lp).ToInt64())`,
-  ].join("\n");
-  const { stdout } = await execFileAsync(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { timeout: 30_000, windowsHide: true }
-  );
-  return Number.parseInt(stdout.trim(), 10);
 }
 
 /**

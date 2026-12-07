@@ -8,6 +8,7 @@ import type { BrowserWindow } from "electron";
 
 import { createTrayResidency } from "../../src/tray/tray-residency";
 import { createTraySettingsStore } from "../../src/tray/tray-settings-store";
+import { createWindowRevealer } from "../../src/window/window-revealer";
 
 /**
  * 托盘驻留控制器（ADR 0025，GLOSSARY「托盘驻留」）：只管托盘 UI 面——
@@ -205,4 +206,48 @@ it("pendingMaximize：静默启动携最大化现场，首次从托盘显示时�
   tray.showMainWindow();
   expect(win.maximize).toHaveBeenCalledOnce();
   expect(win.show).toHaveBeenCalledOnce();
+});
+
+it("共享 revealer：托盘装配前经第二实例补全 pendingMaximize 后，移交托盘不再重复最大化", () => {
+  const dir = mkdtempSync(join(tmpdir(), "tray-residency-revealer-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const settings = createTraySettingsStore({ dir });
+  const win = makeWindow();
+  let visible = false;
+  win.isVisible = vi.fn(() => visible);
+  win.maximize = vi.fn(() => {
+    visible = true;
+  });
+  win.show = vi.fn(() => {
+    visible = true;
+  });
+  win.hide = vi.fn(() => {
+    visible = false;
+  });
+
+  // 托盘未装配前：--hidden 静默启动携 pendingMaximize=true，收到 second-instance 唤出
+  const revealer = createWindowRevealer({
+    window: win,
+    pendingMaximize: true,
+  });
+  revealer.show();
+  expect(win.maximize).toHaveBeenCalledOnce();
+  expect(win.focus).toHaveBeenCalledTimes(1);
+  expect(win.show).not.toHaveBeenCalled();
+
+  // 装配托盘并共享同一 revealer；之后隐藏到托盘再点击打开，不应再次触发 maximize
+  const tray = createTrayResidency({
+    window: win as unknown as BrowserWindow,
+    iconPath: join(dir, "icon.ico"),
+    initialLaunchAtLogin: false,
+    revealer,
+    settings,
+    onToggleLaunchAtLogin: () => {},
+    quit: () => {},
+  });
+  win.hide();
+  tray.showMainWindow();
+  expect(win.maximize).toHaveBeenCalledOnce();
+  expect(win.show).toHaveBeenCalledOnce();
+  expect(win.focus).toHaveBeenCalledTimes(2);
 });

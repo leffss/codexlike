@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 
 import { IPC, type CodexLikeApi, type TaskApi } from "./shared/ipc";
+import { parseInitialThemeArg } from "./theme/initial-theme-arg";
 
 // contextBridge 暴露类型化 API；渲染进程经 `window.codexlike` 访问，
 // 无 nodeIntegration、无裸 ipcRenderer（安全基线）。
@@ -127,6 +128,7 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
 
 const api: CodexLikeApi = {
   computerUseAvailable: process.platform === "win32",
+  initialTheme: parseInitialThemeArg(process.argv),
   voice: {
     transcribe: (requestId, wav, language) =>
       ipcRenderer.invoke(IPC.voice.transcribe, requestId, wav, language),
@@ -157,6 +159,19 @@ const api: CodexLikeApi = {
     },
   },
   application: {
+    startupState: () => ipcRenderer.invoke(IPC.application.startupState),
+    onStartupState: (listener) => {
+      const handle = (
+        _event: Electron.IpcRendererEvent,
+        state: import("./shared/ipc").StartupState
+      ) => listener(state);
+      ipcRenderer.on(IPC.application.startupChanged, handle);
+      return () => {
+        ipcRenderer.removeListener(IPC.application.startupChanged, handle);
+      };
+    },
+    quitOnStartupFailure: () =>
+      ipcRenderer.invoke(IPC.application.quitOnStartupFailure),
     exitState: () => ipcRenderer.invoke(IPC.application.exitState),
     answerExit: (id, confirmed) =>
       ipcRenderer.invoke(IPC.application.answerExit, id, confirmed),

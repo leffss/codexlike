@@ -75,11 +75,12 @@ import type { McpServerInput } from "../mcp/mcp-store";
 import type { ThemeName } from "../theme/theme-settings-store";
 import type { TraySettings } from "../tray/tray-settings-store";
 import type { ExitState } from "../lifecycle/application-exit";
+import type { StartupState } from "../lifecycle/startup";
 import type {
   LaunchState,
   LaunchView,
 } from "../launch-state/launch-state-store";
-export type { ExitState };
+export type { ExitState, StartupState };
 export type WindowState = { maximized: boolean };
 export type VoiceLanguage = "zh" | "auto";
 export type VoiceProgress = {
@@ -143,6 +144,9 @@ export const IPC = {
     stateChanged: "window-controls:state-changed",
   },
   application: {
+    startupState: "application:startup-state",
+    startupChanged: "application:startup-changed",
+    quitOnStartupFailure: "application:quit-on-startup-failure",
     exitState: "application:exit-state",
     exitChanged: "application:exit-changed",
     answerExit: "application:answer-exit",
@@ -666,6 +670,8 @@ export interface ClipboardApi {
 /** `window.codexlike` 的完整 API 形状 */
 export interface CodexLikeApi {
   computerUseAvailable: boolean;
+  /** 主进程建窗前已读的主题偏好（同步透传给入口 HTML 首帧；未配置为 null） */
+  initialTheme: ThemeName | null;
   voice: {
     transcribe(
       requestId: string,
@@ -683,6 +689,9 @@ export interface CodexLikeApi {
     onStateChanged(listener: (state: WindowState) => void): () => void;
   };
   application: {
+    startupState(): Promise<StartupState>;
+    onStartupState(listener: (state: StartupState) => void): () => void;
+    quitOnStartupFailure(): Promise<void>;
     exitState(): Promise<ExitState>;
     answerExit(id: string, confirmed: boolean): Promise<void>;
     flushed(id: string, error?: string): Promise<void>;
