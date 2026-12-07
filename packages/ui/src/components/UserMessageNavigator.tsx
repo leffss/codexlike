@@ -14,7 +14,7 @@ export function UserMessageNavigator({
     (message) => message.id === (hoveredId ?? focusedId)
   );
   const preview = messages[activeIndex];
-  if (messages.length === 0) return null;
+  if (messages.length < 2) return null;
 
   return (
     <>

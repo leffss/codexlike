@@ -2529,27 +2529,30 @@ export function WorkspacePage(props: {
                         </button>
                       ) : undefined
                     }
-                  />
-                  {/* 过程卡片条（ADR 0034）放在消息正文与消息队列之间，
-                  与正文列同宽。全部为空时不占布局行。 */}
-                  <div className="shrink-0 pb-1 pl-4" style={contentPadding}>
-                    <div className={contentWidthClass}>
-                      {/* 草稿态（currentId === null）无消息段，条本就渲染
+                    footer={
+                      <div
+                        className="shrink-0 pb-1 pl-4"
+                        style={contentPadding}
+                      >
+                        <div className={contentWidthClass}>
+                          {/* 草稿态（currentId === null）无消息段，条本就渲染
                       null；条件短路使 taskId 收紧为非空（终端 hook 按
                       任务装配） */}
-                      {currentId !== null && (
-                        <ProcessPillsBar
-                          taskId={currentId}
-                          messages={displayMessages}
-                          restoredTerminals={restoredTerminals}
-                          changedFiles={changedFiles}
-                          onOpenChange={openChangeFile}
-                          onOpenSubagent={openSubagentFromStream}
-                          onOpenTerminal={openTerminalFromStream}
-                        />
-                      )}
-                    </div>
-                  </div>
+                          {currentId !== null && (
+                            <ProcessPillsBar
+                              taskId={currentId}
+                              messages={displayMessages}
+                              restoredTerminals={restoredTerminals}
+                              changedFiles={changedFiles}
+                              onOpenChange={openChangeFile}
+                              onOpenSubagent={openSubagentFromStream}
+                              onOpenTerminal={openTerminalFromStream}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    }
+                  />
                   {/* 「已开启自动批准」提示卡：位于消息正文与消息队列/输入框（或
                    *  交互面板）之间，靠近取消操作的发生点。宽度对齐正文列：左右
                    *  padding 对齐消息流滚动容器的 px-4（右缘再补滚动槽宽），

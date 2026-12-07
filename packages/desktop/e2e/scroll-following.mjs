@@ -50,7 +50,7 @@ async function until(window, predicate, message, timeout = 10_000) {
 async function untilValue(getValue, message, timeout = 10_000) {
   const end = Date.now() + timeout;
   for (;;) {
-    const value = getValue();
+    const value = await getValue();
     if (value) return value;
     if (Date.now() >= end) assert(false, message);
     await delay(50);
@@ -68,6 +68,26 @@ async function main() {
   const model = await startMockProvider((ctx, { body }) => {
     const data = JSON.parse(body);
     const text = data.messages.filter((m) => m.role === "user").at(-1)?.content;
+    if (
+      data.messages.some(
+        (m) =>
+          m.role === "system" &&
+          String(m.content).includes("CodexLike 的子代理")
+      )
+    ) {
+      ctx.textRound("子代理完成");
+      return;
+    }
+    if (text === "显示子代理行") {
+      if (data.messages.some((m) => m.tool_call_id === "preview-subagent")) {
+        ctx.textRound("子代理已完成");
+      } else {
+        ctx.toolCallRound("preview-subagent", "spawn_subagent", {
+          task: "检查预览位置",
+        });
+      }
+      return;
+    }
     if (text === "流式长文") {
       // 12 个 chunk 缓慢流出（期间断言自动跟随），随后 hold 由测试控制
       let i = 0;
@@ -187,6 +207,10 @@ async function main() {
     );
     streamCtx.finishWith("stop");
     await window.getByTestId("composer-send").waitFor({ timeout: 20_000 });
+    assert(
+      (await window.getByTestId("user-message-navigator").count()) === 0,
+      "只有一条输入时不显示左侧消息导航"
+    );
     console.log("[e2e] 回到最新恢复跟随");
 
     // ---- 场景 4：发送新消息强制回底并进入跟随 ----
@@ -246,6 +270,40 @@ async function main() {
     console.log("[e2e] 用户消息预览支持悬停和键盘跳转");
     await window.getByTestId("back-to-latest").click();
     await until(window, (s) => s.distance <= 48, "预览跳转后仍可回到最新");
+
+    // 子代理卡片出现会压缩消息流，但不应移动左侧导航和同一条输入的预览。
+    await firstPrompt.hover();
+    await preview.waitFor();
+    const beforePreview = await preview.boundingBox();
+    const beforeNavigator = await navigator.boundingBox();
+    await window.getByTestId("composer-input").fill("显示子代理行");
+    await window.getByTestId("composer-send").click();
+    await window.getByTestId("process-pill-subagents").waitFor();
+    await window.getByTestId("composer-send").waitFor({ timeout: 20_000 });
+    await firstPrompt.hover();
+    await preview.getByText("流式长文", { exact: true }).waitFor();
+    const afterPreview = await preview.boundingBox();
+    const afterNavigator = await navigator.boundingBox();
+    assert(
+      beforePreview &&
+        afterPreview &&
+        Math.abs(beforePreview.y - afterPreview.y) < 1 &&
+        Math.abs(beforePreview.height - afterPreview.height) < 1,
+      `有无子代理行时预览位置和高度一致：${JSON.stringify({ beforePreview, afterPreview })}`
+    );
+    assert(
+      beforeNavigator &&
+        afterNavigator &&
+        Math.abs(
+          beforeNavigator.y +
+            beforeNavigator.height / 2 -
+            afterNavigator.y -
+            afterNavigator.height / 2
+        ) < 1,
+      "有无子代理行时导航垂直中心一致"
+    );
+    await stream.hover();
+    console.log("[e2e] 有无子代理行时预览位置和高度一致");
 
     // ---- 场景 5：阅读位置记忆含「离开时是否贴底」 ----
     // 5a. 贴底跟随状态下切走再切回：恢复到当前最新并继续跟随

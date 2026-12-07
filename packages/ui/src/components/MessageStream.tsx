@@ -230,6 +230,8 @@ export function MessageStream(props: {
    */
   finalTextOnly?: boolean;
   emptyHint?: ReactNode;
+  /** 底部过程卡片条参与导航定位区域，使卡片显隐不改变导航的垂直中心。 */
+  footer?: ReactNode;
   taskId?: string | null;
   loading?: boolean;
   readingPosition?: ReadingPosition | null;
@@ -516,174 +518,177 @@ export function MessageStream(props: {
   );
 
   return (
-    <div className="relative min-h-0 flex-1">
-      <div
-        ref={container}
-        onWheelCapture={(event) =>
-          registerIntent(wheelVerticalIntent(event.deltaY))
-        }
-        onTouchStart={(event) => {
-          lastTouchY.current = event.touches[0]?.clientY ?? null;
-        }}
-        onTouchMove={(event) => {
-          const y = event.touches[0]?.clientY;
-          if (y === undefined || lastTouchY.current === null) {
-            lastTouchY.current = y ?? null;
-            return;
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={container}
+          onWheelCapture={(event) =>
+            registerIntent(wheelVerticalIntent(event.deltaY))
           }
-          registerIntent(touchVerticalIntent(lastTouchY.current, y));
-          lastTouchY.current = y;
-        }}
-        onKeyDownCapture={(event) => {
-          const target = event.target as HTMLElement | null;
-          const editable =
-            target !== null &&
-            (target.tagName === "TEXTAREA" ||
-              target.tagName === "INPUT" ||
-              target.isContentEditable);
-          registerIntent(
-            keyVerticalIntent({
-              key: event.key,
-              shiftKey: event.shiftKey,
-              editable,
-            })
-          );
-        }}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          const geometry = geometryOf(element);
-          // 程序化贴底的回执（值匹配 + 短有效期）：只记账，不动状态机，
-          // 程序化贴底与布局测高产生的滚动不改变跟随态（spec 用户故事 7）。
-          const scripted = scriptedScroll.current;
-          const isScripted =
-            scripted !== null &&
-            performance.now() - scripted.at <= SCRIPTED_SCROLL_TTL_MS &&
-            Math.abs(element.scrollTop - scripted.top) <= 1;
-          if (isScripted) {
-            scriptedScroll.current = null;
-          } else {
-            const next = followModeAfterScroll({
-              mode: followRef.current,
-              cause: "user-input",
-              intent: recentIntent(),
-              geometry,
-            });
-            pendingIntent.current = null; // 意图已被本次 scroll 消费
-            commitMode(next);
-          }
-          // 阅读位置记忆（含「离开时是否贴底」）与跟随互不影响
-          saveReadingPosition(geometry);
-        }}
-        // overflow-x-hidden：宽内容（表格 / 代码块）由各自容器内聚横向滚动，
-        // 滚动容器自身不出现横向溢出（spec 用户故事 34）。
-        // 稳定预留纵向滚动槽；同列头部和输入区消费实测槽宽保持左右缘一致。
-        // 左缘同步补一份槽宽（2026-11-26 用户反馈「正文左右离卡片边框不一样」）：
-        // 滚动槽恒占右缘 8px，右侧留白 = px-4 + 槽、左侧只有 px-4，正文块会
-        // 左偏——左缘按「1rem + 槽」留白，两侧可视留白相等、正文在卡内居中。
-        className="h-full overflow-x-hidden overflow-y-auto bg-canvas px-4 py-5"
-        // 禁用原生 scroll anchoring：跟随/恢复由状态机自管，
-        // 原生锚点会覆盖恢复值（票 03）
-        style={{
-          overflowAnchor: "none",
-          scrollbarGutter: "stable",
-          paddingLeft: "calc(1rem + var(--task-scrollbar-gutter, 0px))",
-        }}
-        data-testid="message-stream"
-      >
-        {/* min-h-full 弹性列：空流态（新任务发送瞬间尚无用户段）也能把
+          onTouchStart={(event) => {
+            lastTouchY.current = event.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(event) => {
+            const y = event.touches[0]?.clientY;
+            if (y === undefined || lastTouchY.current === null) {
+              lastTouchY.current = y ?? null;
+              return;
+            }
+            registerIntent(touchVerticalIntent(lastTouchY.current, y));
+            lastTouchY.current = y;
+          }}
+          onKeyDownCapture={(event) => {
+            const target = event.target as HTMLElement | null;
+            const editable =
+              target !== null &&
+              (target.tagName === "TEXTAREA" ||
+                target.tagName === "INPUT" ||
+                target.isContentEditable);
+            registerIntent(
+              keyVerticalIntent({
+                key: event.key,
+                shiftKey: event.shiftKey,
+                editable,
+              })
+            );
+          }}
+          onScroll={(event) => {
+            const element = event.currentTarget;
+            const geometry = geometryOf(element);
+            // 程序化贴底的回执（值匹配 + 短有效期）：只记账，不动状态机，
+            // 程序化贴底与布局测高产生的滚动不改变跟随态（spec 用户故事 7）。
+            const scripted = scriptedScroll.current;
+            const isScripted =
+              scripted !== null &&
+              performance.now() - scripted.at <= SCRIPTED_SCROLL_TTL_MS &&
+              Math.abs(element.scrollTop - scripted.top) <= 1;
+            if (isScripted) {
+              scriptedScroll.current = null;
+            } else {
+              const next = followModeAfterScroll({
+                mode: followRef.current,
+                cause: "user-input",
+                intent: recentIntent(),
+                geometry,
+              });
+              pendingIntent.current = null; // 意图已被本次 scroll 消费
+              commitMode(next);
+            }
+            // 阅读位置记忆（含「离开时是否贴底」）与跟随互不影响
+            saveReadingPosition(geometry);
+          }}
+          // overflow-x-hidden：宽内容（表格 / 代码块）由各自容器内聚横向滚动，
+          // 滚动容器自身不出现横向溢出（spec 用户故事 34）。
+          // 稳定预留纵向滚动槽；同列头部和输入区消费实测槽宽保持左右缘一致。
+          // 左缘同步补一份槽宽（2026-11-26 用户反馈「正文左右离卡片边框不一样」）：
+          // 滚动槽恒占右缘 8px，右侧留白 = px-4 + 槽、左侧只有 px-4，正文块会
+          // 左偏——左缘按「1rem + 槽」留白，两侧可视留白相等、正文在卡内居中。
+          className="h-full overflow-x-hidden overflow-y-auto bg-canvas px-4 py-5"
+          // 禁用原生 scroll anchoring：跟随/恢复由状态机自管，
+          // 原生锚点会覆盖恢复值（票 03）
+          style={{
+            overflowAnchor: "none",
+            scrollbarGutter: "stable",
+            paddingLeft: "calc(1rem + var(--task-scrollbar-gutter, 0px))",
+          }}
+          data-testid="message-stream"
+        >
+          {/* min-h-full 弹性列：空流态（新任务发送瞬间尚无用户段）也能把
             运行指示压到可视区左下角；有消息时紧跟在消息列表之后 */}
-        <div className="flex min-h-full flex-col">
-          {/* 工作计划进度折叠卡已迁往 WorkspacePage 中列（ADR 0019）：
+          <div className="flex min-h-full flex-col">
+            {/* 工作计划进度折叠卡已迁往 WorkspacePage 中列（ADR 0019）：
               挂消息流与输入区之间，本组件只留流内极简标记行 */}
-          {props.items.length === 0 && props.compacting !== true ? (
-            <div
-              data-testid="message-empty"
-              className={`${contentWidthClass} flex flex-1 flex-col items-center justify-center gap-3 text-fg-subtle`}
-            >
-              <p className="text-sm">消息流为空</p>
-              {props.emptyHint}
-            </div>
-          ) : (
-            <ol
-              data-testid="message-list"
-              className={`${contentWidthClass} flex flex-col gap-6`}
-            >
-              <ProposedPlanContext.Provider
-                value={{
-                  parts: proposalParts,
-                  segmentId: proposalSegmentId,
-                  planIndex: proposalIndex,
-                  onImplement: props.onImplementPlan,
-                }}
+            {props.items.length === 0 && props.compacting !== true ? (
+              <div
+                data-testid="message-empty"
+                className={`${contentWidthClass} flex flex-1 flex-col items-center justify-center gap-3 text-fg-subtle`}
               >
-                <ContentCommitContext.Provider
-                  key={props.taskId}
-                  value={followContentCommit}
+                <p className="text-sm">消息流为空</p>
+                {props.emptyHint}
+              </div>
+            ) : (
+              <ol
+                data-testid="message-list"
+                className={`${contentWidthClass} flex flex-col gap-6`}
+              >
+                <ProposedPlanContext.Provider
+                  value={{
+                    parts: proposalParts,
+                    segmentId: proposalSegmentId,
+                    planIndex: proposalIndex,
+                    onImplement: props.onImplementPlan,
+                  }}
                 >
-                  {turns.map((turn) => (
-                    <TurnGroupItem
-                      key={turn.turnId}
-                      turn={turn}
-                      now={now}
-                      finalTextOnly={props.finalTextOnly === true}
-                      questionDraft={props.questionDraft}
-                      taskTitle={props.taskTitle}
-                      planIndexById={planIndexById}
-                      terminalNames={terminalNames}
-                      onOpenSubagent={props.onOpenSubagent}
-                      onOpenTerminal={props.onOpenTerminal}
-                      onDismissStatus={props.onDismissStatus}
-                    />
-                  ))}
-                </ContentCommitContext.Provider>
-              </ProposedPlanContext.Provider>
-              {props.compacting === true && (
-                <li
-                  data-testid="compacting-indicator"
-                  className="flex items-center gap-2 rounded-lg bg-info-bg px-3 py-2 text-xs text-info-fg"
-                >
-                  <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-info-fg" />
-                  正在压缩历史为摘要…（压缩期间输入已暂停）
-                </li>
-              )}
-            </ol>
-          )}
-          {/* 运行指示（消息流最底部左下角）：输入已发出即显示，模型尚无输出
+                  <ContentCommitContext.Provider
+                    key={props.taskId}
+                    value={followContentCommit}
+                  >
+                    {turns.map((turn) => (
+                      <TurnGroupItem
+                        key={turn.turnId}
+                        turn={turn}
+                        now={now}
+                        finalTextOnly={props.finalTextOnly === true}
+                        questionDraft={props.questionDraft}
+                        taskTitle={props.taskTitle}
+                        planIndexById={planIndexById}
+                        terminalNames={terminalNames}
+                        onOpenSubagent={props.onOpenSubagent}
+                        onOpenTerminal={props.onOpenTerminal}
+                        onDismissStatus={props.onDismissStatus}
+                      />
+                    ))}
+                  </ContentCommitContext.Provider>
+                </ProposedPlanContext.Provider>
+                {props.compacting === true && (
+                  <li
+                    data-testid="compacting-indicator"
+                    className="flex items-center gap-2 rounded-lg bg-info-bg px-3 py-2 text-xs text-info-fg"
+                  >
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-info-fg" />
+                    正在压缩历史为摘要…（压缩期间输入已暂停）
+                  </li>
+                )}
+              </ol>
+            )}
+            {/* 运行指示（消息流最底部左下角）：输入已发出即显示，模型尚无输出
               的间隙也持续可见；与正文列同宽对齐，工时实时跳动；与上一条
               消息的间距对齐正文与复制按钮行（AssistantActions mt-2）。
               /compact 压缩期间由 compacting-indicator 表达进行中，不重复显示 */}
-          {props.streaming === true && props.compacting !== true && (
-            <div
-              data-testid="running-indicator"
-              className={`${contentWidthClass} mt-2 flex items-center gap-2 text-xs text-fg-muted`}
-            >
-              <span
-                className="generating-spinner shrink-0"
-                aria-hidden="true"
-              />
-              <span data-testid="running-label">运行中</span>
-              <RunningElapsed startedAt={props.runStartedAt} />
-            </div>
-          )}
+            {props.streaming === true && props.compacting !== true && (
+              <div
+                data-testid="running-indicator"
+                className={`${contentWidthClass} mt-2 flex items-center gap-2 text-xs text-fg-muted`}
+              >
+                <span
+                  className="generating-spinner shrink-0"
+                  aria-hidden="true"
+                />
+                <span data-testid="running-label">运行中</span>
+                <RunningElapsed startedAt={props.runStartedAt} />
+              </div>
+            )}
+          </div>
         </div>
+        {/* 「回到最新」入口：脱离跟随且有消息时可见；点击回底并恢复跟随 */}
+        {backToLatestVisible(mode, props.items.length) && (
+          <BackToLatestButton
+            testId="back-to-latest"
+            running={props.streaming === true}
+            onClick={() => {
+              const element = container.current;
+              if (!element) return;
+              commitMode("following");
+              snapToBottom(element);
+            }}
+          />
+        )}
       </div>
+      {props.footer}
       {!props.loading && (
         <UserMessageNavigator
           messages={turns.flatMap(({ user }) => (user ? [user] : []))}
           onJump={jumpToUserMessage}
-        />
-      )}
-      {/* 「回到最新」入口：脱离跟随且有消息时可见；点击回底并恢复跟随 */}
-      {backToLatestVisible(mode, props.items.length) && (
-        <BackToLatestButton
-          testId="back-to-latest"
-          running={props.streaming === true}
-          onClick={() => {
-            const element = container.current;
-            if (!element) return;
-            commitMode("following");
-            snapToBottom(element);
-          }}
         />
       )}
     </div>
