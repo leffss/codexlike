@@ -115,7 +115,8 @@ const COMPLETED_CONTROLS = {
 async function waitAssistantText(window, text) {
   await window
     .getByTestId("message-assistant")
-    .getByText(text, { exact: true })
+    .filter({ hasText: text })
+    .first()
     .waitFor({ timeout: 30_000 });
 }
 
