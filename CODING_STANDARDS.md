@@ -16,7 +16,7 @@ E2E（`packages/desktop/e2e/*.mjs`）中的元素定位按用途收口（`pnpm c
 
 ## 行为断言（真实输入路径）
 
-交互能力的 e2e 验收断言**真实输入路径**，DOM 属性/类名断言只作辅助：窗口拖动这类走系统命中测试（Windows 返回 HTCAPTION）的能力，Playwright 合成鼠标事件只进渲染器输入管线、不经该路径，须以真实输入注入验证（user32 `SetCursorPos` + `mouse_event`，PowerShell P/Invoke，先例：`window-controls.mjs` 的 `nativeDrag`；注意 DPI 虚拟化与前景遮挡，见该文件注释）。审查者按「断言了机制还是行为」检查——2026-11-14 布局重构中拖动区断言只查类名，整左区 no-drag 的实现骗过全链 33 场景，由 Spec 轴人工审查才暴露。
+交互能力的 e2e 验收断言**真实输入路径**，DOM 属性/类名断言只作辅助：窗口拖动与 `no-drag` 排除这类走系统命中测试（Windows `WM_NCHITTEST` 返回 `HTCAPTION` / `HTCLIENT`）的能力，Playwright 合成鼠标事件只进渲染器输入管线、不经该路径，须使用 [helpers.mjs](packages/desktop/e2e/helpers.mjs) 的 `nativeHitTest` / `nativeHitTestPoints`（真实 `WM_NCHITTEST` 校验）或 `window-controls.mjs` 的 `nativeDrag` 验证（`pnpm check:e2e-locators` 会拦截仅查 `app-region` 却未调用原生命中/拖动的场景）。审查者按「断言了机制还是行为」检查。
 
 ## 数据目录自建
 
@@ -44,6 +44,13 @@ E2E 场景默认从发送首条消息开始驱动（mock provider 便于造轮�
 
 - **detached 控制台程序靠弹自己的控制台窗口交互**：`windowsHide: true` 会把窗口藏掉；GUI 程序（wt/编辑器 exe）不受该 flag 影响——编辑器路径保持 hide 防闪窗，控制台程序显式 `windowsHide: false`（先例：`opener-launcher.ts` 终端分支）。
 - **PATH 探测 exe 用已知安装位，不扫 PATH**：PATH 上的同名 exe 可能是替身——`System32\bash.exe` 是 WSL 启动器不是 Git Bash（cwd 继承后翻成 `/mnt/c/...`）；`WindowsApps` 下的应用执行别名是 reparse 点，`accessSync` 照常通过。自定义安装位置经显式配置项（`CODEXLIKE_GIT_BASH_PATH` 类）进候选（先例：`opener-resolver.ts` `probeShellExe`、agent-core `findGitBash`）。
+
+## 主进程静默启动与资源回收
+
+涉及 Electron 主进程启动、托盘驻留或退出链路的改动，审查者核对两条架构边界：
+
+- **静默启动故障不留僵尸进程**：`--hidden` 静默启动在托盘注册前遭遇致命初始化异常时，必须显窗呈现错误态或直接退出，避免遗留无窗口、无托盘图标的后台进程。
+- **单一资源回收清单**：启动期异常中止与正常应用退出共用同一资源清理注册表，避免新增资源漏清理；输入队列与任务排队等后台消费仅在托盘与退出屏障接管成功后启动。
 
 ## 拆分提交（partial-staged）
 

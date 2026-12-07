@@ -48,6 +48,17 @@ for (const name of files) {
       `[check-e2e-locators] ${name}:${line} 根级 ${match[2]} 裸定位：${snippet}`
     );
   }
+
+  // 行为断言机械守门（CODING_STANDARDS.md「行为断言（真实输入路径）」）：
+  // 断言 -webkit-app-region 的场景文件必须同时调用真实 OS 命中测试或拖动（helpers.mjs 的 nativeHitTest / nativeDrag）。
+  if (
+    /app-region/.test(source) &&
+    !/\b(nativeHitTest|nativeHitTestPoints|nativeDrag)\b/.test(source)
+  ) {
+    violations.push(
+      `[check-e2e-locators] ${name} 仅检查 CSS app-region 未调用 nativeHitTest / nativeDrag（见 CODING_STANDARDS.md）`
+    );
+  }
 }
 
 if (violations.length > 0) {

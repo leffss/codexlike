@@ -5,8 +5,30 @@
 # 正常发现本 worktree 仓库。
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY
 
+staged_files=$(git diff --cached --name-only --diff-filter=ACMRD)
+docs_only=1
+if [ -z "$staged_files" ]; then
+  docs_only=0
+else
+  while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    case "$f" in
+      *.md) ;;
+      *) docs_only=0; break ;;
+    esac
+  done <<EOF
+$staged_files
+EOF
+fi
+
 pnpm check:adr
+if [ "$docs_only" -eq 1 ]; then
+  pnpm lint-staged --max-arg-length 6000
+  exit 0
+fi
+
 pnpm check:e2e-locators
+pnpm check:e2e-scripts
 pnpm lint
 # Windows 命令行长度有限，大批文件按参数长度分批，所有暂存文件仍执行检查。
 pnpm lint-staged --max-arg-length 6000
