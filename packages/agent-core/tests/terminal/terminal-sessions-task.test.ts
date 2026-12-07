@@ -32,7 +32,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 /** 一次 PTY 进程实例的 fake：测试用它向会话注入输出与退出事件 */

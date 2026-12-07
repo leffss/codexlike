@@ -15,14 +15,14 @@ const profiles: ProviderProfile[] = [
   {
     id: "p1",
     name: "GLM",
-    models: ["glm-4.7", "glm-4.6"],
+    models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
     baseURL: "https://a",
     apiKey: "k",
   },
   {
     id: "p2",
     name: "DeepSeek",
-    models: ["deepseek-chat"],
+    models: [{ id: "deepseek-chat" }],
     baseURL: "https://b",
     apiKey: "k",
   },
@@ -91,7 +91,7 @@ describe("模型与思考统一选择器", () => {
         {
           ...profiles[0]!,
           baseURL: "https://api.openai.com/v1",
-          models: ["gpt-5.2", "gpt-5"],
+          models: [{ id: "gpt-5.2" }, { id: "gpt-5" }],
         },
       ],
       selectedModel: "gpt-5.2",
@@ -333,7 +333,7 @@ describe("模型与思考统一选择器", () => {
     view.rerender(
       createElement(ModelThinkingSelect, {
         ...props,
-        profiles: [{ ...profiles[0]!, models: ["replacement"] }],
+        profiles: [{ ...profiles[0]!, models: [{ id: "replacement" }] }],
       })
     );
     expect(
@@ -538,5 +538,79 @@ describe("模型与思考统一选择器", () => {
         .getByTestId("model-thinking-model-option-p2::deepseek-chat")
         .getAttribute("aria-pressed")
     ).toBe("true");
+  });
+
+  it("自定义 displayName 优先展示且保留真实 ID，选中回调与外键绑定始终传真实 ID，改名不失效", () => {
+    const aliasedProfiles: ProviderProfile[] = [
+      {
+        id: "or",
+        name: "OpenRouter",
+        baseURL: "https://openrouter.ai/api/v1",
+        apiKey: "k",
+        models: [
+          {
+            id: "anthropic/claude-opus-4-6",
+            displayName: "Claude Opus",
+          },
+          { id: "openai/gpt-5.2" },
+        ],
+      },
+    ];
+    const onSelectModel = vi.fn();
+    const view = render(
+      createElement(ModelThinkingSelect, {
+        ...baseProps({
+          profiles: aliasedProfiles,
+          selectedProfileId: "or",
+          selectedModel: "anthropic/claude-opus-4-6",
+          onSelectModel,
+        }),
+      })
+    );
+
+    const trigger = screen.getByTestId("model-thinking-select");
+    expect(trigger.textContent).toContain("Claude Opus");
+    expect(trigger.getAttribute("data-model-value")).toBe(
+      "or::anthropic/claude-opus-4-6"
+    );
+    expect(trigger.title).toContain("Claude Opus (anthropic/claude-opus-4-6)");
+
+    fireEvent.click(trigger);
+    const option = screen.getByTestId(
+      "model-thinking-model-option-or::anthropic/claude-opus-4-6"
+    );
+    expect(option.textContent).toContain("Claude Opus");
+    expect(option.textContent).toContain("anthropic/claude-opus-4-6");
+    fireEvent.click(option);
+    expect(onSelectModel).toHaveBeenCalledWith(
+      "or",
+      "anthropic/claude-opus-4-6"
+    );
+
+    // 修改 displayName 后，已绑定真实 ID 的任务仍正常命中、不报「已保存的模型不可用」
+    const renamedProfiles: ProviderProfile[] = [
+      {
+        ...aliasedProfiles[0]!,
+        models: [
+          {
+            id: "anthropic/claude-opus-4-6",
+            displayName: "主力编码 Opus",
+          },
+          { id: "openai/gpt-5.2" },
+        ],
+      },
+    ];
+    view.rerender(
+      createElement(ModelThinkingSelect, {
+        ...baseProps({
+          profiles: renamedProfiles,
+          selectedProfileId: "or",
+          selectedModel: "anthropic/claude-opus-4-6",
+          onSelectModel,
+        }),
+      })
+    );
+    expect(trigger.textContent).toContain("主力编码 Opus");
+    expect(trigger.textContent).not.toContain("已保存的模型不可用");
   });
 });

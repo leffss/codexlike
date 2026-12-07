@@ -9,6 +9,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createProfileInSettings,
   assert,
   assertSemanticOverlay,
   closeApp,
@@ -48,14 +49,12 @@ async function main() {
     await window.getByTestId("add-project").click();
     await window.getByTestId("project-group").waitFor();
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Membership Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("test");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Membership Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Membership Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "test",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     const item = (title) =>
       window.getByTestId("task-item").filter({ hasText: title });

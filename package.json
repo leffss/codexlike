@@ -51,6 +51,7 @@
     "test:e2e:final-text-only": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:final-text-only",
     "test:e2e:packaged": "pnpm --filter @codexlike/desktop run test:e2e:packaged",
     "test:e2e:credentials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:credentials",
+    "test:e2e:model-management": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:model-management",
     "prepare": "husky",
     "test:e2e:projects": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:projects",
     "test:e2e:sidebar": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:sidebar",

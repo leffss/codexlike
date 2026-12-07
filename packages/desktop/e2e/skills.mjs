@@ -5,6 +5,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   closeApp,
@@ -130,14 +131,12 @@ async function main() {
     app = launched.app;
     let window = launched.window;
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Skills Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await form.getByLabel("API Key").fill("sk-e2e");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Skills Mock", { exact: true }).first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Skills Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     // 项目会话草稿形态：项目路径在项目记录上、发送前不落 draft，预览须按
     // 项目记录解析（项目目录即 fixture workspace，含全部技能 fixture）。

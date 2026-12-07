@@ -37,7 +37,10 @@ import {
   type ThinkingEffort,
 } from "../provider/language-model";
 import type { ProviderProfile } from "../provider/provider-profile";
-import { resolveModelOf } from "../provider/provider-profile";
+import {
+  resolveContextWindowOf,
+  resolveModelOf,
+} from "../provider/provider-profile";
 import { runTool, toModelTools } from "../tools/registry";
 import {
   captureToolResult,
@@ -1103,7 +1106,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           persistence,
           // 辅助调用使用任务选择的模型和服务端默认思考档位。
           model: () => modelFor(profile, { model }),
-          contextWindowTokens: profile.contextWindowTokens,
+          contextWindowTokens: resolveContextWindowOf(profile, model),
           maxRetries: modelMaxRetries,
           signal,
           now,

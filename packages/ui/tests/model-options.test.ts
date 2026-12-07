@@ -20,14 +20,14 @@ const profiles: ProviderProfile[] = [
     name: "GLM",
     baseURL: "https://open.bigmodel.cn/api/paas/v4",
     apiKey: "sk-1",
-    models: ["glm-4.7", "glm-4.6"],
+    models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
   },
   {
     id: "p2",
     name: "DeepSeek",
     baseURL: "https://api.deepseek.com/v1",
     apiKey: "sk-2",
-    models: ["deepseek-chat"],
+    models: [{ id: "deepseek-chat" }],
   },
 ];
 
@@ -125,6 +125,37 @@ describe("子代理分区占位与保存归一（review 修复 1，ADR 0024）",
     expect(subagentSettingsOfValue("")).toEqual({
       providerProfileId: null,
       model: null,
+    });
+  });
+
+  it("模型带 displayName 时优先展示 displayName，value 仍编码真实 model ID", () => {
+    const aliased: ProviderProfile[] = [
+      {
+        id: "or",
+        name: "OpenRouter",
+        baseURL: "https://openrouter.ai/api/v1",
+        apiKey: "k",
+        models: [
+          { id: "anthropic/claude-opus-4-6", displayName: "Claude Opus" },
+          { id: "openai/gpt-5.2" },
+        ],
+      },
+    ];
+    const options = composerModelOptions(
+      aliased,
+      "or",
+      "anthropic/claude-opus-4-6"
+    );
+    expect(options[0]).toEqual({
+      value: "or::anthropic/claude-opus-4-6",
+      label: "OpenRouter · Claude Opus",
+      title:
+        "OpenRouter · Claude Opus (anthropic/claude-opus-4-6)（对下一条消息生效）",
+    });
+    expect(options[1]).toEqual({
+      value: "or::openai/gpt-5.2",
+      label: "OpenRouter · openai/gpt-5.2",
+      title: "OpenRouter · openai/gpt-5.2（对下一条消息生效）",
     });
   });
 });

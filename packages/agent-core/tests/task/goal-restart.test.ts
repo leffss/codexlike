@@ -75,7 +75,7 @@ const profile: ProviderProfile = {
   name: "Mock",
   baseURL: "https://example.invalid/v1",
   apiKey: "sk-test",
-  models: ["mock"],
+  models: [{ id: "mock" }],
 };
 
 function usage() {

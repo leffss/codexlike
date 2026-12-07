@@ -8,6 +8,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   closeApp,
@@ -867,21 +868,13 @@ async function assertOfficialThinking(window, port, seenBodies) {
   ];
   await window.getByTestId("settings-open").click();
   for (const item of cases) {
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form
-      .getByLabel("名称", { exact: true })
-      .fill(`Official-${item.model}`);
-    await form
-      .getByLabel("baseURL", { exact: true })
-      .fill(`http://127.0.0.1:${port}/v1`);
-    await form.getByLabel("API Key", { exact: true }).fill("sk-e2e");
-    await form.getByLabel("模型 1", { exact: true }).fill(item.model);
-    await form
-      .getByTestId("profile-thinking-provider")
-      .selectOption(item.provider);
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText(`Official-${item.model}`, { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: `Official-${item.model}`,
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: [item.model],
+      thinkingProvider: item.provider,
+    });
   }
   const profiles = await window.evaluate(() =>
     window.codexlike.providerProfiles.list()
@@ -1009,7 +1002,6 @@ async function main() {
 
     // 所有 Profile / 长列表均走真实设置页，不能在 evaluate 中改业务偏好。
     await window.getByTestId("settings-open").click();
-    const form = window.locator("form");
     const longProfileName = `长名称模型-${"LongProfileName".repeat(12)}`;
     const longModelName = `mock-${"long-model-name-".repeat(12)}`;
     const longModels = [
@@ -1024,19 +1016,12 @@ async function main() {
       ["Mock", ["mock-model"]],
       [longProfileName, longModels],
     ]) {
-      await window.getByTestId("profile-create").click();
-      await form.getByLabel("名称").fill(name);
-      await form.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-      await form.getByLabel("API Key").fill("sk-e2e");
-      for (let i = 0; i < models.length; i++) {
-        if (i > 0)
-          await form
-            .getByRole("button", { name: "添加模型", exact: true })
-            .click();
-        await form.getByLabel(`模型 ${i + 1}`, { exact: true }).fill(models[i]);
-      }
-      await form.getByRole("button", { name: /保存|创建/ }).click();
-      await window.getByText(name, { exact: true }).waitFor();
+      await createProfileInSettings(window, {
+        name,
+        baseURL: `http://127.0.0.1:${port}/v1`,
+        apiKey: "sk-e2e",
+        models,
+      });
     }
     const profiles = await window.evaluate(() =>
       window.codexlike.providerProfiles.list()

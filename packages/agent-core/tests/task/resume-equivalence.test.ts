@@ -21,7 +21,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -326,7 +326,7 @@ describe("任务快照恢复等价性", () => {
       name: "GLM 子代理",
       baseURL: "https://open.bigmodel.cn/api/paas/v4",
       apiKey: "sk-sub",
-      models: ["glm-4.7-air"],
+      models: [{ id: "glm-4.7-air" }],
     };
     // 子模型两轮：① 思考+正文+读文件工具轮（过程内容）；② 报告轮
     let subCall = 0;
@@ -374,7 +374,7 @@ describe("任务快照恢复等价性", () => {
       settings: () => ({ maxConcurrent: 3 }),
       resolveModel: async () => ({
         profile: subProfile,
-        model: subProfile.models[0]!,
+        model: subProfile.models[0]!.id,
       }),
     };
     const task = createAgentTask({

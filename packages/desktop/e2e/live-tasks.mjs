@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -60,22 +61,12 @@ async function main() {
     app = launched.app;
     const window = launched.window;
     await window.getByTestId("settings-open").click();
-    const profiles = window.locator("section").filter({
-      has: window.getByRole("heading", {
-        name: "模型",
-        exact: true,
-      }),
+    await createProfileInSettings(window, {
+      name: "Live Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "test",
+      models: ["mock"],
     });
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称", { exact: true }).fill("Live Mock");
-    await form
-      .getByLabel("baseURL", { exact: true })
-      .fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key", { exact: true }).fill("test");
-    await form.getByLabel("模型 1", { exact: true }).fill("mock");
-    await form.getByRole("button", { name: "创建", exact: true }).click();
-    await profiles.getByText("Live Mock", { exact: true }).waitFor();
     await window.getByTestId("settings-back").click();
     await window.getByTestId("add-project").click();
     await projectAction(window);

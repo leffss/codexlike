@@ -116,7 +116,7 @@ describe("profile store（safeStorage 加密落盘）", () => {
     });
 
     expect(updated?.name).toBe("GLM 2");
-    expect(updated?.models).toEqual(["glm-5"]);
+    expect(updated?.models).toEqual([{ id: "glm-5" }]);
     expect((await store.list()).map((p) => p.name)).toEqual([
       "GLM 2",
       "DeepSeek",
@@ -174,7 +174,7 @@ describe("profile store（safeStorage 加密落盘）", () => {
 
     expect(profiles).toHaveLength(1);
     expect(profiles[0]?.id).toBe("legacy-1");
-    expect(profiles[0]?.models).toEqual(["glm-4.6"]);
+    expect(profiles[0]?.models).toEqual([{ id: "glm-4.6" }]);
     expect(profiles[0]?.apiKey).toBe("sk-legacy");
   });
 
@@ -207,11 +207,14 @@ describe("profile store（safeStorage 加密落盘）", () => {
       models: ["glm-4.7", "glm-4.6"],
     });
 
-    expect(updated?.models).toEqual(["glm-4.7", "glm-4.6"]);
+    expect(updated?.models).toEqual([{ id: "glm-4.7" }, { id: "glm-4.6" }]);
     const raw = JSON.parse(
       readFileSync(join(dir, "provider-profiles.json"), "utf8")
     );
-    expect(raw.profiles[0].models).toEqual(["glm-4.7", "glm-4.6"]);
+    expect(raw.profiles[0].models).toEqual([
+      { id: "glm-4.7" },
+      { id: "glm-4.6" },
+    ]);
     expect(raw.profiles[0]).not.toHaveProperty("model");
   });
 
@@ -495,5 +498,86 @@ describe("profile store（safeStorage 加密落盘）", () => {
     expect(
       readFileSync(join(dir, "provider-profiles.json"), "utf8")
     ).not.toContain("sk-plaintext-secret");
+  });
+
+  it("旧格式 models: string[] 与旧 Profile 级 contextWindowTokens 读时无损升级为 ModelEntry[]", async () => {
+    const dir = makeTempDir();
+    const encryptedApiKey = (
+      await fakeSafeStorage.encryptString("sk-legacy-array")
+    ).toString("base64");
+    writeFileSync(
+      join(dir, "provider-profiles.json"),
+      JSON.stringify({
+        profiles: [
+          {
+            id: "legacy-array-1",
+            name: "中转网关旧格式",
+            baseURL: "https://gateway.example/v1",
+            models: ["model-a", "model-b"],
+            contextWindowTokens: 64_000,
+            encryptedApiKey,
+          },
+        ],
+      }),
+      "utf8"
+    );
+
+    const store = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+    const profiles = await store.list();
+
+    expect(profiles).toHaveLength(1);
+    expect(profiles[0]?.models).toEqual([{ id: "model-a" }, { id: "model-b" }]);
+    expect(profiles[0]?.contextWindowTokens).toBe(64_000);
+    expect(profiles[0]?.apiKey).toBe("sk-legacy-array");
+  });
+
+  it("结构化 ModelEntry（displayName / 单模型 contextWindowTokens）与 presetId 持久化并剥离空可选字段", async () => {
+    const dir = makeTempDir();
+    const store = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+    const created = await store.create({
+      presetId: "openrouter",
+      name: "OpenRouter 团队",
+      baseURL: "https://openrouter.ai/api/v1",
+      apiKey: "sk-or-secret",
+      models: [
+        {
+          id: " anthropic/claude-opus-4-6 ",
+          displayName: " Claude Opus ",
+          contextWindowTokens: 200_000,
+        },
+        {
+          id: "google/gemini-4-neon",
+          displayName: "   ",
+        },
+      ],
+    });
+
+    expect(created.presetId).toBe("openrouter");
+    expect(created.models).toEqual([
+      {
+        id: "anthropic/claude-opus-4-6",
+        displayName: "Claude Opus",
+        contextWindowTokens: 200_000,
+      },
+      { id: "google/gemini-4-neon" },
+    ]);
+
+    const rawText = readFileSync(join(dir, "provider-profiles.json"), "utf8");
+    expect(rawText).not.toContain("sk-or-secret");
+    const raw = JSON.parse(rawText);
+    expect(raw.profiles[0].presetId).toBe("openrouter");
+    expect(raw.profiles[0].models).toEqual([
+      {
+        id: "anthropic/claude-opus-4-6",
+        displayName: "Claude Opus",
+        contextWindowTokens: 200_000,
+      },
+      { id: "google/gemini-4-neon" },
+    ]);
+    expect(raw.profiles[0].models[1]).not.toHaveProperty("displayName");
+    expect(raw.profiles[0].models[1]).not.toHaveProperty("contextWindowTokens");
+
+    const reopened = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+    expect(await reopened.list()).toEqual([created]);
   });
 });

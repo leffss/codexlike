@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -94,17 +95,12 @@ async function main() {
     app = first.app;
     let window = first.window;
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Mock");
-    await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("mock-model");
-    await window
-      .locator("form")
-      .getByRole("button", { name: /保存|创建/ })
-      .click();
-    await window.getByText("Mock").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
 
     // 任务 A：回复进行中入队两条（非暂停，留给重启自动继续）

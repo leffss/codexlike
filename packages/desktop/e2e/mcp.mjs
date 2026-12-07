@@ -11,6 +11,7 @@ import process from "node:process";
 
 import { DESKTOP_DIR } from "./launch-target.mjs";
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -47,17 +48,12 @@ async function setupSettings(window, port, logPath) {
   await window.getByTestId("settings-open").click();
 
   // Provider Profile（限定表单内点击，工单 10 踩坑：设置页多区多「保存」按钮）
-  await window.getByTestId("profile-create").click();
-  const profileForm = window.locator("form");
-  await profileForm.getByLabel("名称").fill("Mock");
-  await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-  await profileForm.getByLabel("API Key").fill("sk-e2e");
-  await profileForm.getByLabel("模型 1").fill("mock-model");
-  await window
-    .locator("form")
-    .getByRole("button", { name: /保存|创建/ })
-    .click();
-  await window.getByText("Mock").first().waitFor();
+  await createProfileInSettings(window, {
+    name: "Mock",
+    baseURL: `http://127.0.0.1:${port}/v1`,
+    apiKey: "sk-e2e",
+    models: ["mock-model"],
+  });
 
   // MCP servers 区：添加 fake server（node + fixture）
   await window.getByTestId("settings-category-integrations").click();

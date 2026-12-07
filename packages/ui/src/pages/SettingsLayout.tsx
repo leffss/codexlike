@@ -9,15 +9,15 @@ const categories = [
   },
   {
     id: "models",
-    title: "模型与代理",
-    description: "管理模型接入与子代理的模型选择和并发。",
-    sections: ["models", "subagents"],
+    title: "模型",
+    description: "管理提供商接入配置、远端模型发现与连通性测试。",
+    sections: ["models"],
   },
   {
     id: "execution",
     title: "执行环境",
-    description: "设置任务执行上限、终端 Shell 与命令超时。",
-    sections: ["execution", "terminal"],
+    description: "管理子代理模型与并发、任务执行上限、终端 Shell 与命令超时。",
+    sections: ["subagents", "execution", "terminal"],
   },
   {
     id: "integrations",
@@ -49,13 +49,13 @@ const settingsSearch: Record<SectionId, SearchEntry[]> = {
   ],
   models: [
     [
-      "模型接入",
-      "添加 新建 编辑 Provider OpenAI 兼容 Base URL BaseURL API Key 上下文窗口",
+      "模型与提供商",
+      "模型 提供商 预设 添加 新建 编辑 Provider OpenAI GLM DeepSeek Qwen Kimi Gemini Claude Ollama OpenRouter Base URL BaseURL API Key 上下文窗口 探针 测试连接",
     ],
   ],
   subagents: [
-    ["子代理模型", "跟随主模型 委派 子任务", "subagent-profile"],
-    ["子代理并发上限", "子任务 委派 同时执行", "subagent-concurrency"],
+    ["子代理模型", "子代理 跟随主模型 委派 子任务", "subagent-profile"],
+    ["子代理并发上限", "子代理 子任务 委派 同时执行", "subagent-concurrency"],
   ],
   execution: [
     ["主任务工具轮次上限", "工具调用 回合", "execution-tool-rounds"],
@@ -247,7 +247,11 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
         </nav>
       </aside>
       <div ref={pane} className="min-h-0 overflow-y-auto pb-8 scrollbar-live">
-        <div className="mx-auto max-w-4xl px-4 pt-6 sm:px-10 sm:pt-10">
+        <div
+          className={`mx-auto px-4 pt-6 sm:px-10 sm:pt-10 ${
+            !searching && selected.id === "models" ? "max-w-5xl" : "max-w-4xl"
+          }`}
+        >
           {searching ? (
             <>
               <h2 className="text-2xl font-semibold tracking-tight">

@@ -18,6 +18,8 @@ import {
   canTransitionGoal,
   isGoalToolActivity,
   parseThinkingEffort,
+  resolveContextWindowOf,
+  resolveModelOf,
   workbenchKey,
   type AgentResourceSnapshot,
   type ApprovalMode,
@@ -1651,6 +1653,9 @@ export function registerTaskHandlers(options: {
                 candidate.id === record.providerProfileId
             );
       const { active, last } = manager.resourceState(taskId);
+      const resolvedModel = profile
+        ? resolveModelOf(profile, record.model)
+        : null;
       return buildTaskStatus({
         record,
         messages: manager.messages(taskId),
@@ -1658,8 +1663,10 @@ export function registerTaskHandlers(options: {
         resourcePhase: active === null ? "preview" : "active",
         lastResources: last,
         providerProfileName: profile?.name ?? null,
-        // 上下文告警阈值 = Profile 可配的上下文窗口 × 80%（未配置走 agent-core 默认 128k）
-        contextWindowTokens: profile?.contextWindowTokens ?? null,
+        // 上下文告警阈值 = 当前所选模型的有效上下文窗口 × 告警比例（四级解析，ADR 0045）
+        contextWindowTokens: profile
+          ? resolveContextWindowOf(profile, resolvedModel)
+          : null,
         latestCompact: manager.latestCompact(taskId),
       });
     }

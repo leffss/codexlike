@@ -194,6 +194,10 @@ const api: CodexLikeApi = {
     update: (id, input) =>
       ipcRenderer.invoke(IPC.providerProfiles.update, id, input),
     remove: (id) => ipcRenderer.invoke(IPC.providerProfiles.remove, id),
+    fetchModels: (input) =>
+      ipcRenderer.invoke(IPC.providerProfiles.fetchModels, input),
+    testConnection: (input) =>
+      ipcRenderer.invoke(IPC.providerProfiles.testConnection, input),
   },
   tasks: taskApi(IPC.tasks),
   searchSettings: {

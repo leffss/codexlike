@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   closeApp,
@@ -67,22 +68,12 @@ try {
     "顶栏入口不再携带菜单语义"
   );
   await window.getByTestId("settings-open").click();
-  const profiles = window.locator("section").filter({
-    has: window.getByRole("heading", {
-      name: "模型",
-      exact: true,
-    }),
+  await createProfileInSettings(window, {
+    name: "Entry Mock",
+    baseURL: `http://127.0.0.1:${model.port}/v1`,
+    apiKey: "test",
+    models: ["mock-model"],
   });
-  await window.getByTestId("profile-create").click();
-  const form = window.locator("form");
-  await form.getByLabel("名称", { exact: true }).fill("Entry Mock");
-  await form
-    .getByLabel("baseURL", { exact: true })
-    .fill(`http://127.0.0.1:${model.port}/v1`);
-  await form.getByLabel("API Key", { exact: true }).fill("test");
-  await form.getByLabel("模型 1", { exact: true }).fill("mock-model");
-  await form.getByRole("button", { name: /保存|创建/ }).click();
-  await profiles.getByText("Entry Mock", { exact: true }).waitFor();
   await window.getByTestId("settings-back").click();
   // 票03/05 四入口收敛：顶栏单按钮与独立组头「+」直达独立语境新建页，
   // 项目组头「+」直达对应项目语境——同一 new-task-start 页面，语境由

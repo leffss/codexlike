@@ -101,7 +101,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7", "glm-4.6"],
+  models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
 };
 
 /** 子代理专用 Profile（设置页「子代理模型」引用；默认 null = 同主模型） */
@@ -110,7 +110,7 @@ const subProfile: ProviderProfile = {
   name: "GLM 子代理",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-sub",
-  models: ["glm-4.7-air", "glm-4.7-flash"],
+  models: [{ id: "glm-4.7-air" }, { id: "glm-4.7-flash" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -379,7 +379,10 @@ function makeSubagentTask(options: SubagentHarnessOptions) {
       settings: () => ({ maxConcurrent: options.maxConcurrent ?? 3 }),
       resolveModel:
         options.resolveModel ??
-        (async () => ({ profile: subProfile, model: subProfile.models[0]! })),
+        (async () => ({
+          profile: subProfile,
+          model: subProfile.models[0]!.id,
+        })),
       toolRoundsLimit: options.toolRoundsLimit,
     },
     now: fakeClock(),
@@ -1221,7 +1224,7 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
         tools: [],
         languageModelFor: () => sub,
         settings: () => ({ maxConcurrent: 1 }),
-        resolveModel: async () => ({ profile, model: profile.models[0]! }),
+        resolveModel: async () => ({ profile, model: profile.models[0]!.id }),
       },
     });
     const abort = new AbortController();
@@ -1306,7 +1309,7 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
         tools: [],
         languageModelFor: () => sub,
         settings: () => ({ maxConcurrent: 1 }),
-        resolveModel: async () => ({ profile, model: profile.models[0]! }),
+        resolveModel: async () => ({ profile, model: profile.models[0]!.id }),
       },
     });
     try {

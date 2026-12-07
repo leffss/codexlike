@@ -27,9 +27,8 @@ import {
   createTavilySearchSource,
   createTerminalSessionManager,
   createWorktreeService,
+  hasModelOf,
   resolveModelOf,
-  validateProviderProfile,
-  parseThinkingProvider,
   type SearchSource,
 } from "@codexlike/agent-core/node";
 
@@ -38,6 +37,7 @@ import {
   type ProfileStore,
   type SafeStorageLike,
 } from "./profiles/profile-store";
+import { registerProviderProfileHandlers } from "./profiles/profile-ipc";
 import { registerFileHandlers } from "./files/file-ipc";
 import { registerGitHandlers } from "./git/git-ipc";
 import { createWorktreeAdmission } from "./git/worktree-admission";
@@ -272,83 +272,6 @@ function createMainWindow(
   return win;
 }
 
-/** 注册 Provider Profile 的 IPC 指令（渲染 → 主） */
-function registerProviderProfileHandlers(store: ProfileStore): void {
-  ipcMain.handle(IPC.providerProfiles.list, () => store.list());
-
-  ipcMain.handle(
-    IPC.providerProfiles.create,
-    (_e: IpcMainInvokeEvent, input: unknown) => {
-      const parsed = assertValidInput(input);
-      return store.create(parsed);
-    }
-  );
-
-  ipcMain.handle(
-    IPC.providerProfiles.update,
-    (_e: IpcMainInvokeEvent, id: unknown, input: unknown) => {
-      if (typeof id !== "string") {
-        throw new Error("update：id 必须是字符串");
-      }
-      const parsed = assertValidInput(input);
-      return store.update(id, parsed);
-    }
-  );
-
-  ipcMain.handle(
-    IPC.providerProfiles.remove,
-    (_e: IpcMainInvokeEvent, id: unknown) => {
-      if (typeof id !== "string") {
-        throw new Error("remove：id 必须是字符串");
-      }
-      return store.remove(id);
-    }
-  );
-}
-
-/** IPC 边界不信任渲染进程：输入经 agent-core 校验后才进入存储层 */
-function assertValidInput(input: unknown) {
-  if (typeof input !== "object" || input === null) {
-    throw new Error("Provider Profile 输入不合法");
-  }
-  const {
-    name,
-    baseURL,
-    apiKey,
-    models,
-    contextWindowTokens,
-    thinkingProvider,
-  } = input as Record<string, unknown>;
-  // 上下文窗口为可选数字（表单空串/未填 → undefined，走默认 128k）
-  const windowTokens =
-    contextWindowTokens === undefined ||
-    contextWindowTokens === null ||
-    contextWindowTokens === ""
-      ? undefined
-      : Number(contextWindowTokens);
-  // 模型列表：非数组宽容为空列表，交给校验报「请至少添加一个模型」
-  const parsed = {
-    name: String(name ?? ""),
-    baseURL: String(baseURL ?? ""),
-    apiKey: String(apiKey ?? ""),
-    models: Array.isArray(models)
-      ? models.map((model) => String(model ?? ""))
-      : [],
-    ...(thinkingProvider !== undefined
-      ? { thinkingProvider: parseThinkingProvider(thinkingProvider) }
-      : {}),
-    ...(windowTokens !== undefined
-      ? { contextWindowTokens: windowTokens }
-      : {}),
-  };
-  const errors = validateProviderProfile(parsed);
-  const first = Object.values(errors).find((message) => message !== undefined);
-  if (first !== undefined) {
-    throw new Error(first);
-  }
-  return parsed;
-}
-
 /**
  * 注册子代理全局设置的 IPC 指令（工单 13；票 02 升级模型级）。
  * 设置经内存缓存注入 SubagentsConfig（逐次解析），保存后对下一次委派即时生效；
@@ -391,7 +314,7 @@ function assertValidInput(input: unknown) {
               "所选 Provider Profile 不存在，请重新选择子代理模型"
             );
           }
-          if (modelName !== null && !profile.models.includes(modelName)) {
+          if (modelName !== null && !hasModelOf(profile, modelName)) {
             throw new Error(
               "所选模型不在该 Provider Profile 的模型列表中，请重新选择"
             );

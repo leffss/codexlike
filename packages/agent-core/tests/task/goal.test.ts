@@ -41,7 +41,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 /** 固定时钟：每次调用递增一秒（时间推进可预期，累计时长断言可手算） */

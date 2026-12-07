@@ -16,6 +16,9 @@ import type {
   ApprovalRequest,
   CompactedMessagesPage,
   CompactResult,
+  ConnectionProbeResult,
+  FetchRemoteModelsInput,
+  FetchRemoteModelsResult,
   GoalRecord,
   GoalVerificationRecord,
   InteractionRecord,
@@ -23,11 +26,13 @@ import type {
   ProviderProfile,
   ProviderProfileInput,
   ProjectRecord,
+  RemoteModelCandidate,
   SubagentSnapshot,
   TaskEvent,
   TaskRecord,
   TaskSearchResult,
   TaskResourcesView,
+  TestModelConnectionInput,
   ThinkingEffort,
   TranscriptItem,
   ToolResultPage,
@@ -85,6 +90,13 @@ export type VoiceProgress = {
 // 启动现场（票03）：冷启动查询与目标/视图上报的类型契约
 export type { LaunchState, LaunchView };
 
+export type {
+  ConnectionProbeResult,
+  FetchRemoteModelsInput,
+  FetchRemoteModelsResult,
+  RemoteModelCandidate,
+  TestModelConnectionInput,
+};
 // ui 侧经 `@codexlike/desktop/ipc` 引用 /status 数据形状
 export type { TaskStatusInfo };
 export type { SearchSettings };
@@ -149,6 +161,8 @@ export const IPC = {
     create: "provider-profiles:create",
     update: "provider-profiles:update",
     remove: "provider-profiles:remove",
+    fetchModels: "provider-profiles:fetch-models",
+    testConnection: "provider-profiles:test-connection",
   },
   tasks: {
     /** 全部任务（含已归档；置顶优先、最近使用倒序，侧栏按归属分区）。 */
@@ -709,6 +723,14 @@ export interface CodexLikeApi {
     ): Promise<ProviderProfile | null>;
     /** 目标不存在时返回 false */
     remove(id: string): Promise<boolean>;
+    /** 草稿态远端模型发现（GET /models），不产生存储副作用 */
+    fetchModels(
+      input: FetchRemoteModelsInput
+    ): Promise<FetchRemoteModelsResult>;
+    /** 草稿态单模型极简探针测连（POST /chat/completions），不产生存储副作用 */
+    testConnection(
+      input: TestModelConnectionInput
+    ): Promise<ConnectionProbeResult>;
   };
   tasks: TaskApi;
   files: {

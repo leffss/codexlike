@@ -23,7 +23,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -249,7 +249,10 @@ async function runProtocolCalls(
             tools,
             languageModelFor: factory,
             settings: () => ({ maxConcurrent: 1 }),
-            resolveModel: async () => ({ profile, model: profile.models[0]! }),
+            resolveModel: async () => ({
+              profile,
+              model: profile.models[0]!.id,
+            }),
           },
         }
       : {}),

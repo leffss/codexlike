@@ -29,7 +29,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 const GOAL_TEXT = "让示例测试全部通过";

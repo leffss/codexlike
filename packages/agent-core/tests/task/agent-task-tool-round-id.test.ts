@@ -22,7 +22,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 const subProfile: ProviderProfile = {
@@ -30,7 +30,7 @@ const subProfile: ProviderProfile = {
   name: "GLM 子代理",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-sub",
-  models: ["glm-4.7-air"],
+  models: [{ id: "glm-4.7-air" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -187,7 +187,7 @@ function makeTask(
           settings: () => ({ maxConcurrent: 1 }),
           resolveModel: async () => ({
             profile: subProfile,
-            model: subProfile.models[0]!,
+            model: subProfile.models[0]!.id,
           }),
         }
       : undefined,

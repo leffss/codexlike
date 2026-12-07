@@ -29,7 +29,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 const GOAL_TEXT = "让示例测试全部通过";
@@ -852,7 +852,7 @@ describe("续跑轮：内部输入，不产生用户消息", () => {
         settings: () => ({ maxConcurrent: 1 }),
         resolveModel: async () => ({
           profile: subProfile,
-          model: subProfile.models[0]!,
+          model: subProfile.models[0]!.id,
         }),
       },
     });

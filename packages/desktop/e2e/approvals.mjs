@@ -7,6 +7,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   closeApp,
@@ -98,34 +99,19 @@ async function main() {
     app = first.app;
     let window = first.window;
     await window.getByTestId("settings-open").click();
-    const profiles = window.locator("section").filter({
-      has: window.getByRole("heading", {
-        name: "模型",
-        exact: true,
-      }),
-    });
-    await profiles
-      .getByText("尚未配置模型，点击「新建模型」配置第一个模型接入", {
-        exact: true,
-      })
-      .waitFor();
+    const profiles = window.getByTestId("model-settings-canvas");
+    await profiles.getByTestId("provider-empty-state").waitFor();
     assert(
       (await profiles.getByTestId("profile-create").textContent()).trim() ===
-        "+ 新建模型",
+        "+ 自定义端点",
       "模型配置入口使用中文文案"
     );
-    await profiles.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称", { exact: true }).fill("Mock");
-    await profileForm
-      .getByLabel("baseURL", { exact: true })
-      .fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key", { exact: true }).fill("sk-e2e");
-    await profileForm.getByLabel("模型 1", { exact: true }).fill("mock-model");
-    await profileForm
-      .getByRole("button", { name: "创建", exact: true })
-      .click();
-    await profiles.getByText("Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     await prepareDraft(window, { approvalMode: "assist" });
     const modeSelect = window.getByTestId("approval-mode-select");

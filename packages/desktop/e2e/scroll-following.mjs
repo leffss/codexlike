@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -120,17 +121,12 @@ async function main() {
 
     // 准备：设置页创建 Profile → 新建草稿
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Follow Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("sk-e2e");
-    await form.getByLabel("模型 1").fill("follow-model");
-    await window
-      .locator("form")
-      .getByRole("button", { name: /保存|创建/ })
-      .click();
-    await window.getByText("Follow Mock").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Follow Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["follow-model"],
+    });
     await window.getByTestId("settings-back").click();
     await prepareDraft(window);
 

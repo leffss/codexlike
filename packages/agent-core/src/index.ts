@@ -8,6 +8,8 @@
 //   含任务对象、任务管理器与 SQLite 持久化（依赖 node:sqlite 等 Node API）。
 //
 export type {
+  ModelEntry,
+  ModelEntryInput,
   ProviderProfile,
   ProviderProfileErrors,
   ProviderProfileInput,
@@ -17,7 +19,44 @@ export {
   validateProviderProfile,
   firstModelOf,
   resolveModelOf,
+  modelIdOf,
+  modelDisplayNameOf,
+  normalizeModelEntry,
+  normalizeModelEntries,
+  findModelEntryOf,
+  hasModelOf,
+  resolveModelDisplayNameOf,
+  resolveContextWindowOf,
 } from "./provider/provider-profile";
+export type {
+  ProviderPreset,
+  ProviderPresetCategory,
+  ProviderPresetEndpoint,
+  ProviderPresetId,
+  RecommendedModel,
+} from "./provider/presets";
+export {
+  PROVIDER_PRESETS,
+  findProviderPreset,
+  inferPresetIdFromBaseURL,
+  resolveProviderPreset,
+  findPresetModelWindow,
+} from "./provider/presets";
+export type {
+  ConnectionProbeErrorKind,
+  ConnectionProbeResult,
+  FetchRemoteModelsErrorKind,
+  FetchRemoteModelsInput,
+  FetchRemoteModelsResult,
+  ProviderProbeOptions,
+  RemoteModelCandidate,
+  TestModelConnectionInput,
+} from "./provider/discovery";
+export {
+  fetchRemoteModels,
+  isLikelyChatModel,
+  testModelConnection,
+} from "./provider/discovery";
 
 export type {
   CreateLanguageModelOptions,

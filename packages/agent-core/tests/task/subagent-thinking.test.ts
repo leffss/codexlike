@@ -22,7 +22,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-5.3"],
+  models: [{ id: "glm-5.3" }],
 };
 
 /** 子代理独立 Profile（设置页「子代理模型」引用） */
@@ -31,7 +31,7 @@ const subProfile: ProviderProfile = {
   name: "GLM 子代理",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-sub",
-  models: ["glm-5.2"],
+  models: [{ id: "glm-5.2" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {
@@ -272,7 +272,10 @@ function makeSubagentThinkingTask(
       settings: () => ({ maxConcurrent: options.maxConcurrent ?? 3 }),
       resolveModel:
         options.resolveModel ??
-        (async () => ({ profile: subProfile, model: subProfile.models[0]! })),
+        (async () => ({
+          profile: subProfile,
+          model: subProfile.models[0]!.id,
+        })),
     },
     now: fakeClock(),
   });
@@ -905,7 +908,7 @@ describe("子代理入口 → 真实 provider 工厂（fetch 替身全链路）"
         settings: () => ({ maxConcurrent: 3 }),
         resolveModel: async () => ({
           profile: subProfile,
-          model: subProfile.models[0]!,
+          model: subProfile.models[0]!.id,
         }),
       },
       now: fakeClock(),

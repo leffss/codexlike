@@ -2,6 +2,11 @@ import { useId, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ProviderProfile, ThinkingEffort } from "@codexlike/agent-core";
 import {
+  firstModelOf,
+  hasModelOf,
+  modelDisplayNameOf,
+  modelIdOf,
+  resolveModelDisplayNameOf,
   thinkingCapability,
   effectiveThinkingEffort,
 } from "@codexlike/agent-core";
@@ -53,7 +58,8 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
   );
   const capability = thinkingCapability(
     selectedProfile ?? { baseURL: "" },
-    props.selectedModel || selectedProfile?.models[0] || ""
+    props.selectedModel ||
+      (selectedProfile ? firstModelOf(selectedProfile) : "")
   );
   const effectiveEffort =
     props.thinkingEffort === null
@@ -72,11 +78,13 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
     props.profiles.find((profile) => profile.id === browsedProfileId) ??
     props.profiles[0];
   const browsedModels = browsedProfile?.models ?? [];
-  const defaultActiveModelValue = browsedModels.includes(
-    props.selectedModel ?? ""
+  const defaultActiveModelValue = browsedModels.some(
+    (entry) => modelIdOf(entry) === (props.selectedModel ?? "")
   )
     ? (props.selectedModel as string)
-    : (browsedModels[0] ?? "");
+    : browsedModels[0]
+      ? modelIdOf(browsedModels[0])
+      : "";
 
   // 弹层内 roving 目标查询（事件时刻 DOM 直查，避免 effect 随内容重跑）
   function activeModelButton(): HTMLButtonElement | null {
@@ -126,7 +134,8 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
   // 空串与 null/undefined 同为「未显式选模型」（持久草稿允许只存 Profile）：
   // 显示回退 Profile 首项，不落成「已保存的模型不可用」失效态。
   const selectedModel = props.selectedModel || null;
-  const model = selectedModel ?? selectedProfile?.models[0] ?? "";
+  const model =
+    selectedModel ?? (selectedProfile ? firstModelOf(selectedProfile) : "");
   const value = composerModelValue(
     props.profiles,
     props.selectedProfileId,
@@ -140,12 +149,11 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
   const unavailable =
     props.selectedProfileId !== "" &&
     (!selectedProfile ||
-      (selectedModel !== null &&
-        !selectedProfile.models.includes(selectedModel)));
+      (selectedModel !== null && !hasModelOf(selectedProfile, selectedModel)));
   const modelLabel = unavailable
     ? "已保存的模型不可用"
-    : selectedProfile?.models.includes(model)
-      ? model
+    : selectedProfile && hasModelOf(selectedProfile, model)
+      ? resolveModelDisplayNameOf(selectedProfile, model)
       : (selectedOption?.label ?? "请选择模型");
   const identity = `${selectedProfile?.name ?? props.selectedProfileId} · ${model}`;
   const effortLabel =
@@ -353,7 +361,10 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
                   {browsedProfile ? "此提供商暂无模型" : "未配置模型"}
                 </p>
               )}
-              {browsedModels.map((item) => {
+              {browsedModels.map((entry) => {
+                const item = modelIdOf(entry);
+                const displayName = modelDisplayNameOf(entry);
+                const hasAlias = displayName !== item;
                 const optionValue = modelOptionValue(
                   browsedProfile?.id ?? "",
                   item
@@ -371,6 +382,7 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
                     data-testid={`model-thinking-model-option-${optionValue}`}
                     data-value={optionValue}
                     aria-pressed={optionValue === value}
+                    title={hasAlias ? `${displayName} (${item})` : item}
                     className={`block w-full rounded px-2 py-1.5 text-left hover:bg-hover ${
                       optionValue === value ? "bg-hover text-fg" : ""
                     }`}
@@ -378,7 +390,12 @@ export function ModelThinkingSelect(props: ModelThinkingSelectProps) {
                       props.onSelectModel(browsedProfile!.id, item)
                     }
                   >
-                    {item}
+                    <span className="block truncate">{displayName}</span>
+                    {hasAlias && (
+                      <span className="block truncate font-mono text-[10px] text-fg-subtle">
+                        {item}
+                      </span>
+                    )}
                   </button>
                 );
               })}

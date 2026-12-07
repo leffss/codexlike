@@ -15,7 +15,8 @@ import type {
   TerminalSettings,
 } from "@codexlike/desktop/ipc";
 import { SettingsPage } from "../src/pages/SettingsPage";
-import { ProviderProfileForm } from "../src/components/ProviderProfileForm";
+import { ProviderProfileDrawer } from "../src/components/ProviderProfileDrawer";
+import { findProviderPreset } from "@codexlike/agent-core";
 import {
   McpSettingsSection,
   McpTimeoutSettingsBody,
@@ -26,7 +27,7 @@ const profile: ProviderProfile = {
   name: "测试接入",
   baseURL: "https://example.invalid/v1",
   apiKey: "test-key",
-  models: ["model-one"],
+  models: [{ id: "model-one" }],
   contextWindowTokens: 64000,
 };
 const agentSettings: AgentSettings = {
@@ -68,6 +69,14 @@ function setup(overrides?: {
       create: vi.fn(async (input: ProviderProfileInput) => ({
         ...input,
         id: "new",
+      })),
+      remove: vi.fn(async () => true),
+      fetchModels: vi.fn(async () => ({ ok: true, latencyMs: 50, models: [] })),
+      testConnection: vi.fn(async () => ({
+        ok: true,
+        model: "model-one",
+        latencyMs: 80,
+        message: "探针正常 · 80 ms",
       })),
     },
     agentSettings: {
@@ -208,7 +217,7 @@ describe("D 语言：SettingsPage 七分区", () => {
   it("空状态去虚线框换暖灰块", async () => {
     setup({ profiles: [] });
     render(<SettingsPage />);
-    const empty = await screen.findByText(/尚未配置模型/);
+    const empty = await screen.findByText(/尚未配置任何提供商/);
     expect(empty.className).not.toContain("border-dashed");
     expect(empty.className).toContain("bg-surface-muted");
   });
@@ -229,76 +238,49 @@ describe("D 语言：SettingsPage 七分区", () => {
   });
 });
 
-describe("D 语言：ProviderProfileForm", () => {
-  it("表单卡为暖灰块（无边框），输入为白卡 + 聚焦描边", () => {
+describe("D 语言：ProviderProfileDrawer（B 方案两步抽屉）", () => {
+  const openaiPreset = findProviderPreset("openai")!;
+
+  it("表单区为暖灰块（无边框），输入为白卡 + 聚焦描边，主按钮黑主张 6px 圆角", () => {
+    setup();
     render(
-      <ProviderProfileForm
-        submitLabel="创建"
-        onCancel={() => {}}
-        onSubmit={async () => {}}
+      <ProviderProfileDrawer
+        target={{ kind: "new", preset: openaiPreset, existingCount: 0 }}
+        onClose={() => {}}
+        onSaved={async () => {}}
       />
     );
-    const form = document.querySelector("form")!;
-    expect(form.className).toContain("bg-surface-muted");
-    expect(form.className).not.toContain("border-line");
-    expect(form.className).toContain("rounded-lg");
-    const nameInput = screen.getByLabelText("名称", { exact: true });
+    const nameInput = screen.getByTestId("provider-name-input");
     expect(nameInput.className).toContain("bg-surface");
     expect(nameInput.className).not.toContain("border-line");
-    expect(nameInput.className).not.toContain("bg-code-bg");
     expect(nameInput.className).toContain("focus:input-focus-ring");
-    const modelInput = screen.getByLabelText("模型 1");
-    expect(modelInput.className).toContain("bg-surface");
-    expect(modelInput.className).toContain("focus:input-focus-ring");
+    const nextBtn = screen.getByTestId("provider-drawer-next");
+    expect(nextBtn.className).toContain("bg-accent");
+    expect(nextBtn.className).toContain("rounded-md");
   });
 
-  it("默认模型徽章换白卡中性色（不再借 accent 淡底）", () => {
+  it("默认模型徽章用中性白卡底，校验错误态用 danger 细描边（ring，非 border）", () => {
+    setup();
     render(
-      <ProviderProfileForm
-        submitLabel="创建"
-        onCancel={() => {}}
-        onSubmit={async () => {}}
+      <ProviderProfileDrawer
+        target={{ kind: "new", preset: openaiPreset, existingCount: 0 }}
+        onClose={() => {}}
+        onSaved={async () => {}}
       />
     );
+    fireEvent.change(screen.getByTestId("provider-name-input"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByTestId("provider-drawer-next"));
     const badge = screen.getByTestId("default-model-badge");
     expect(badge.className).not.toContain("bg-accent");
     expect(badge.className).not.toContain("text-accent");
     expect(badge.className).toContain("bg-surface");
-  });
 
-  it("校验错误态用 danger 细描边（ring，非 border）", async () => {
-    const { fireEvent } = await import("@testing-library/react");
-    render(
-      <ProviderProfileForm
-        submitLabel="创建"
-        onCancel={() => {}}
-        onSubmit={async () => {}}
-      />
-    );
-    const nameInput = screen.getByLabelText("名称", { exact: true });
-    fireEvent.click(screen.getByRole("button", { name: "创建" }));
+    fireEvent.click(screen.getByTestId("provider-drawer-save"));
+    const nameInput = screen.getByTestId("provider-name-input");
     expect(nameInput.className).toContain("ring-danger-fg");
     expect(nameInput.className).not.toContain("border-danger-fg");
-  });
-
-  it("model-row 行操作小钮与主次按钮统一 6px 圆角、次级去边框", () => {
-    render(
-      <ProviderProfileForm
-        submitLabel="创建"
-        onCancel={() => {}}
-        onSubmit={async () => {}}
-      />
-    );
-    for (const name of ["添加模型", "上移", "下移", "删除"]) {
-      const button = screen.getAllByRole("button", { name })[0]!;
-      expect(button.className).toContain("rounded-md");
-      expect(button.className).not.toContain("border-line");
-    }
-    const cancel = screen.getByRole("button", { name: "取消" });
-    expect(cancel.className).not.toContain("border-line");
-    const submit = screen.getByRole("button", { name: "创建" });
-    expect(submit.className).toContain("bg-accent");
-    expect(submit.className).toContain("rounded-md");
   });
 });
 

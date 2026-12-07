@@ -33,7 +33,7 @@ describe("generateCommitMessage（一次不发工具的 LLM 请求）", () => {
         name: "local",
         baseURL: "https://provider.test/v1",
         apiKey: "key",
-        models: ["test-model"],
+        models: [{ id: "test-model" }],
       },
       {
         fetch: async (_input, init) => {
@@ -129,7 +129,7 @@ it("模型失败直接显示给用户，不自动重试生成", async () => {
       name: "local",
       baseURL: "https://provider.test/v1",
       apiKey: "local-only",
-      models: ["mock"],
+      models: [{ id: "mock" }],
     },
     {
       fetch: async () => {

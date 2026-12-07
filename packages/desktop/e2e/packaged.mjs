@@ -12,7 +12,12 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 
 import { DESKTOP_DIR, electron } from "./launch-target.mjs";
-import { assert, closeApp, launchApp } from "./helpers.mjs";
+import {
+  createProfileInSettings,
+  assert,
+  closeApp,
+  launchApp,
+} from "./helpers.mjs";
 
 // 打包产物优先取 CODEXLIKE_PACKAGED_EXE（launchTarget 同名机制），缺省指向
 // 本包 release 产物；写回 process.env 让 launchTarget 的打包分支生效。
@@ -167,14 +172,12 @@ try {
   // 可用）后再次进入新建页——工作区卡/决策行就位，完整路径只出现在工作区
   // 卡（票01：常驻 workspace-info 行取消，正式任务的路径收进标题栏徽章）。
   await window.getByTestId("settings-open").click();
-  await window.getByTestId("profile-create").click();
-  const form = window.locator("form");
-  await form.getByLabel("名称").fill("Packaged Mock");
-  await form.getByLabel("baseURL").fill("http://127.0.0.1:9/v1");
-  await form.getByLabel("API Key").fill("test");
-  await form.getByLabel("模型 1").fill("mock-model");
-  await form.getByRole("button", { name: /保存|创建/ }).click();
-  await window.getByText("Packaged Mock", { exact: true }).waitFor();
+  await createProfileInSettings(window, {
+    name: "Packaged Mock",
+    baseURL: "http://127.0.0.1:9/v1",
+    apiKey: "test",
+    models: ["mock-model"],
+  });
   await window.getByTestId("settings-back").click();
   await window.getByTestId("new-task").click();
   const draftInfo = window.getByTestId("draft-workspace-info");

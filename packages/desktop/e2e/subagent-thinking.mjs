@@ -13,6 +13,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   assertCollapseInsets,
@@ -89,28 +90,21 @@ async function main() {
 
     // 1) 设置页：建主 Profile（mock-main）与子代理独立 Profile（mock-sub）
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    let profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Mock");
-    await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("mock-main");
-    await profileForm.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Mock").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-main"],
+    });
+    await createProfileInSettings(window, {
+      name: "MockSub",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e-sub",
+      models: [SUB_MODEL],
+    });
 
-    await window.getByTestId("profile-create").click();
-    profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("MockSub");
-    await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e-sub");
-    await profileForm.getByLabel("模型 1").fill(SUB_MODEL);
-    await profileForm.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("MockSub").first().waitFor();
-
-    // 2) 子代理配置区：模型指向独立 Profile MockSub。
-    // 配置区在设置页挂载时拉取 Profile 列表——新建的 MockSub 需重进设置页才出现
-    await window.getByTestId("settings-back").click();
-    await window.getByTestId("settings-open").click();
+    // 2) 子代理配置区（已移入「执行环境」分类）：模型指向独立 Profile MockSub。
+    await window.getByTestId("settings-category-execution").click();
     await window.getByTestId("subagent-settings").waitFor({ timeout: 10_000 });
     await window
       .getByTestId("subagent-profile-select")
@@ -278,18 +272,16 @@ async function main() {
     const subRow = window
       .locator("li")
       .filter({ has: window.getByText("MockSub", { exact: true }) });
-    await subRow.getByRole("button", { name: "编辑", exact: true }).click();
-    await window
-      .locator("form")
-      .getByTestId("profile-thinking-provider")
-      .selectOption("glm");
-    await window
-      .locator("form")
-      .getByRole("button", { name: "保存修改", exact: true })
-      .click();
-    await window
-      .getByTestId("profile-thinking-provider")
-      .waitFor({ state: "hidden" });
+    await subRow.getByRole("button", { name: "配置", exact: true }).click();
+    const drawer = window.getByTestId("provider-drawer");
+    await drawer.waitFor();
+    const thinkingSelect = drawer.getByTestId("provider-thinking-select");
+    if (!(await thinkingSelect.isVisible())) {
+      await drawer.getByTestId("provider-thinking-toggle").click();
+    }
+    await thinkingSelect.selectOption("glm");
+    await drawer.getByTestId("provider-drawer-save").click();
+    await drawer.waitFor({ state: "hidden" });
     const storedFormat = await window.evaluate(
       async () =>
         (await window.codexlike.providerProfiles.list()).find(

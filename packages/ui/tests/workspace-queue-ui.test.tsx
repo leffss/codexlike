@@ -34,7 +34,7 @@ const profile: ProviderProfile = {
   name: "测试模型",
   baseURL: "https://example.invalid/v1",
   apiKey: "",
-  models: ["test-model"],
+  models: [{ id: "test-model" }],
 };
 const activity = {
   running: false,

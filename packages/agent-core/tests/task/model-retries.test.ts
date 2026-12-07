@@ -22,7 +22,7 @@ const profile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 function taskRecord(): TaskRecord {
@@ -347,7 +347,7 @@ describe("子代理 maxRetries（执行设置 resolver 注入）", () => {
         settings: () => ({ maxConcurrent: 3 }),
         resolveModel: async () => ({
           profile: subProfile,
-          model: subProfile.models[0]!,
+          model: subProfile.models[0]!.id,
         }),
         modelMaxRetries: options.modelMaxRetries,
       },

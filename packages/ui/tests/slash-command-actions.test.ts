@@ -5,6 +5,7 @@ import type { ProviderProfile } from "@codexlike/agent-core";
 import {
   busyCommandFeedback,
   clearsCommandInput,
+  formatModelSwitchCandidate,
   formatTaskStatus,
   matchModelsForModelSwitch,
   planSlashCommand,
@@ -17,21 +18,21 @@ const profiles: ProviderProfile[] = [
     name: "GLM",
     baseURL: "https://a",
     apiKey: "k",
-    models: ["glm-4.7", "glm-4.6"],
+    models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
   },
   {
     id: "p2",
     name: "DeepSeek",
     baseURL: "https://b",
     apiKey: "k",
-    models: ["deepseek-v4"],
+    models: [{ id: "deepseek-v4" }],
   },
   {
     id: "p3",
     name: "GLM 便宜档",
     baseURL: "https://c",
     apiKey: "k",
-    models: ["glm-4.7-flash"],
+    models: [{ id: "glm-4.7-flash" }],
   },
 ];
 
@@ -207,6 +208,38 @@ describe("matchModelsForModelSwitch（/model 关键词匹配，票 02 模型级�
     expect(none.kind).toBe("ambiguous");
     if (none.kind === "ambiguous") {
       expect(none.candidates).toHaveLength(4);
+    }
+  });
+
+  it("支持按 displayName 或真实 model ID 匹配，返回真实 model ID 且展示名同步", () => {
+    const aliased: ProviderProfile[] = [
+      {
+        id: "or",
+        name: "OpenRouter",
+        baseURL: "https://openrouter.ai/api/v1",
+        apiKey: "k",
+        models: [
+          { id: "anthropic/claude-opus-4-6", displayName: "主力编码" },
+          { id: "openai/gpt-5.2" },
+        ],
+      },
+    ];
+    const byAlias = matchModelsForModelSwitch("主力编码", aliased);
+    expect(byAlias).toEqual({
+      kind: "unique",
+      profile: aliased[0],
+      model: "anthropic/claude-opus-4-6",
+    });
+    const byRawId = matchModelsForModelSwitch("claude-opus-4-6", aliased);
+    expect(byRawId).toEqual({
+      kind: "unique",
+      profile: aliased[0],
+      model: "anthropic/claude-opus-4-6",
+    });
+    if (byAlias.kind === "unique") {
+      expect(formatModelSwitchCandidate(byAlias)).toBe(
+        "OpenRouter · 主力编码 (anthropic/claude-opus-4-6)"
+      );
     }
   });
 });

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   hoverClick,
@@ -181,14 +182,12 @@ async function main() {
     await window.getByTestId("add-project").click();
     await window.getByTestId("project-group").waitFor();
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Sidebar Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("test");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Sidebar Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Sidebar Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "test",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     async function create(title, project = false) {
       if (project) await projectAction(window);

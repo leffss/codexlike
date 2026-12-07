@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -104,14 +105,12 @@ async function main() {
     await window.getByTestId("add-project").click();
     await window.getByTestId("project-group").waitFor();
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Search Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("secret-never-searchable");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Search Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Search Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "secret-never-searchable",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     async function create(title, project = false) {
       if (project) await window.getByTestId("project-group").hover();

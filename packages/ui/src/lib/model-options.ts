@@ -1,4 +1,11 @@
-import type { ProviderProfile } from "@codexlike/agent-core";
+import {
+  firstModelOf,
+  hasModelOf,
+  modelDisplayNameOf,
+  modelIdOf,
+  type ModelEntryInput,
+  type ProviderProfile,
+} from "@codexlike/agent-core";
 
 /**
  * 模型选择器的选项与值编码（票 02，ADR 0024 二元组）：
@@ -15,6 +22,13 @@ export interface ModelOption {
   value: string;
   label: string;
   title: string;
+}
+
+/** 模型项在单行文本/下拉选项中的展示名：有别名时附真实 ID 供辨识 */
+export function formatModelEntryLabel(entry: ModelEntryInput): string {
+  const id = modelIdOf(entry);
+  const displayName = modelDisplayNameOf(entry);
+  return displayName !== id ? `${displayName} (${id})` : id;
 }
 
 /** (profileId, 模型名) → 选择器 value */
@@ -81,10 +95,12 @@ export function composerModelValue(
     return modelOptionValue(selectedProfileId, selectedModel);
   }
   if (selectedProfileId === "") return "";
+  const matchedProfile = profiles.find(
+    (profile) => profile.id === selectedProfileId
+  );
   return modelOptionValue(
     selectedProfileId,
-    profiles.find((profile) => profile.id === selectedProfileId)?.models[0] ??
-      ""
+    matchedProfile ? firstModelOf(matchedProfile) : ""
   );
 }
 
@@ -95,7 +111,7 @@ function hasModel(
   model: string
 ): boolean {
   return profiles.some(
-    (profile) => profile.id === profileId && profile.models.includes(model)
+    (profile) => profile.id === profileId && hasModelOf(profile, model)
   );
 }
 
@@ -131,11 +147,14 @@ export function composerModelOptions(
     });
   }
   for (const profile of profiles) {
-    for (const model of profile.models) {
+    for (const entry of profile.models) {
+      const model = modelIdOf(entry);
+      const displayName = modelDisplayNameOf(entry);
+      const annotated = formatModelEntryLabel(entry);
       options.push({
         value: modelOptionValue(profile.id, model),
-        label: `${profile.name} · ${model}`,
-        title: `${profile.name} · ${model}（对下一条消息生效）`,
+        label: `${profile.name} · ${displayName}`,
+        title: `${profile.name} · ${annotated}（对下一条消息生效）`,
       });
     }
   }

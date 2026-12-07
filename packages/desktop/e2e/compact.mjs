@@ -10,6 +10,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -79,18 +80,12 @@ async function main() {
 
     // 1) 设置页创建 Profile
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Mock");
-    await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("mock-model");
-    // 设置页现在有两个「保存」按钮（Profile 表单与搜索源区），限定在表单内点击
-    await window
-      .locator("form")
-      .getByRole("button", { name: /保存|创建/ })
-      .click();
-    await window.getByText("Mock").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
 
     // 2) 建任务 + 4 轮对话（压缩需超过 3 轮）
     await window.getByTestId("settings-back").click();

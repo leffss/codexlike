@@ -15,14 +15,14 @@ const profiles = [
   {
     id: "p1",
     name: "GLM",
-    models: ["glm-4.7", "glm-4.6"],
+    models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
     baseURL: "https://a",
     apiKey: "k",
   },
   {
     id: "p2",
     name: "DeepSeek",
-    models: ["deepseek-chat"],
+    models: [{ id: "deepseek-chat" }],
     baseURL: "https://b",
     apiKey: "k",
   },

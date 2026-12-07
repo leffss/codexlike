@@ -43,18 +43,28 @@ export const PROJECTS: ProjectRecord[] = [
 export const PROFILES: ProviderProfile[] = [
   {
     id: "prof-1",
+    presetId: "glm",
     name: "GLM",
     baseURL: "https://open.bigmodel.cn/api/paas/v4",
     apiKey: "sk-sample",
-    models: ["glm-4.7"],
+    models: [
+      { id: "glm-4.7", displayName: "GLM-4.7", contextWindowTokens: 200000 },
+    ],
     contextWindowTokens: 200000,
   },
   {
     id: "prof-2",
+    presetId: "deepseek",
     name: "DeepSeek",
     baseURL: "https://api.deepseek.com/v1",
     apiKey: "sk-sample",
-    models: ["deepseek-chat"],
+    models: [
+      {
+        id: "deepseek-chat",
+        displayName: "DeepSeek Chat",
+        contextWindowTokens: 128000,
+      },
+    ],
     contextWindowTokens: 128000,
   },
 ];

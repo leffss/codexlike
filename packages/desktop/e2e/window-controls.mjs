@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -153,14 +154,12 @@ async function main() {
     // 引导卡、无输入卡——本场景核心断言「草稿文本跨真退出保存」需要真实
     // 草稿，先经真实 UI 建一个 Profile（全程不发消息，baseURL 无需可用）。
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Window Controls Mock");
-    await form.getByLabel("baseURL").fill("http://127.0.0.1:9/v1");
-    await form.getByLabel("API Key").fill("test");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Window Controls Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Window Controls Mock",
+      baseURL: "http://127.0.0.1:9/v1",
+      apiKey: "test",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     await window.getByTestId("window-close").waitFor();
     const initial = await nativeState(app);

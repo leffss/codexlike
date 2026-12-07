@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   closeApp,
@@ -87,14 +88,12 @@ async function main() {
     let window;
     ({ app, window } = await launchApp({ homeDir, workspaceDir: repo }));
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Worktree Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("test");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Worktree Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Worktree Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "test",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     await window.getByTestId("add-project").click();
     await projectAction(window);

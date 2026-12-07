@@ -28,6 +28,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -132,14 +133,12 @@ async function taskIdByTitle(window, title) {
 /** 设置页创建指向本地 mock 的 Provider Profile（先例：input-queue-restart） */
 async function createProfile(window, port) {
   await window.getByTestId("settings-open").click();
-  await window.getByTestId("profile-create").click();
-  const form = window.locator("form");
-  await form.getByLabel("名称").fill("Launch Mock");
-  await form.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-  await form.getByLabel("API Key").fill("sk-e2e");
-  await form.getByLabel("模型 1").fill("mock-model");
-  await form.getByRole("button", { name: /保存|创建/ }).click();
-  await window.getByText("Launch Mock", { exact: true }).waitFor();
+  await createProfileInSettings(window, {
+    name: "Launch Mock",
+    baseURL: `http://127.0.0.1:${port}/v1`,
+    apiKey: "sk-e2e",
+    models: ["mock-model"],
+  });
   await window.getByTestId("settings-back").click();
 }
 

@@ -21,7 +21,7 @@ const profile: ProviderProfile = {
   name: "测试",
   baseURL: "https://example.com/v1",
   apiKey: "test",
-  models: ["test"],
+  models: [{ id: "test" }],
 };
 const questions = [
   {
@@ -568,7 +568,7 @@ describe("用户交互公开 seam", () => {
         tools: [],
         languageModelFor: () => sub,
         settings: () => ({ maxConcurrent: 1 }),
-        resolveModel: async () => ({ profile, model: profile.models[0]! }),
+        resolveModel: async () => ({ profile, model: profile.models[0]!.id }),
       },
     }).create({ workspacePath: "C:/work" });
     try {
@@ -896,7 +896,7 @@ describe("用户交互公开 seam", () => {
         settings: () => ({ maxConcurrent: 3 }),
         resolveModel: async () => ({
           profile,
-          model: profile.models[0]!,
+          model: profile.models[0]!.id,
         }),
       },
     });
@@ -1276,7 +1276,7 @@ describe("用户交互公开 seam", () => {
         settings: () => ({ maxConcurrent: 1 }),
         resolveModel: async () => ({
           profile,
-          model: profile.models[0]!,
+          model: profile.models[0]!.id,
         }),
       },
     });
@@ -1355,7 +1355,7 @@ describe("用户交互公开 seam", () => {
         settings: () => ({ maxConcurrent: 2 }),
         resolveModel: async () => ({
           profile,
-          model: profile.models[0]!,
+          model: profile.models[0]!.id,
         }),
       },
     });
@@ -2031,7 +2031,7 @@ describe("用户交互公开 seam", () => {
         settings: () => ({ maxConcurrent: 2 }),
         resolveModel: async () => ({
           profile,
-          model: profile.models[0]!,
+          model: profile.models[0]!.id,
         }),
       },
     });

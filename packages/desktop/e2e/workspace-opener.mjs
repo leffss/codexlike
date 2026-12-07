@@ -11,7 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, closeApp, launchApp, projectAction } from "./helpers.mjs";
+import {
+  createProfileInSettings,
+  assert,
+  closeApp,
+  launchApp,
+  projectAction,
+} from "./helpers.mjs";
 
 const OPENER_IDS = [
   "explorer",
@@ -67,17 +73,12 @@ async function main() {
     // 归属选择器不渲染——先建一个 Profile 再进入草稿（本场景不发模型请求，
     // baseURL 不需要可达）。
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Opener");
-    await profileForm.getByLabel("baseURL").fill("http://127.0.0.1:9/v1");
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("opener-model");
-    await window
-      .locator("form")
-      .getByRole("button", { name: /保存|创建/ })
-      .click();
-    await window.getByText("Opener").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Opener",
+      baseURL: "http://127.0.0.1:9/v1",
+      apiKey: "sk-e2e",
+      models: ["opener-model"],
+    });
     await window.getByTestId("settings-back").click();
 
     // 建项目并进入项目草稿：标题栏打开器随草稿工作区可用

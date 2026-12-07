@@ -89,6 +89,50 @@ function installBrowserStub(): void {
       create: async () => PROFILES[0],
       update: async () => PROFILES[0],
       remove: async () => true,
+      fetchModels: async (input: { baseURL: string; apiKey?: string }) => {
+        const trimmed = (input.baseURL ?? "").trim();
+        if (!trimmed) {
+          return {
+            ok: false as const,
+            kind: "invalid_url" as const,
+            latencyMs: 0,
+            message: "baseURL 不是合法的 http(s) 地址，无法拉取远端模型",
+          };
+        }
+        return {
+          ok: true as const,
+          latencyMs: 120,
+          models: [
+            {
+              id: "glm-5.4",
+              ownedBy: "zhipu",
+              contextWindowTokens: 200_000,
+              isChatModel: true,
+            },
+            {
+              id: "glm-4.7",
+              ownedBy: "zhipu",
+              contextWindowTokens: 200_000,
+              isChatModel: true,
+            },
+            {
+              id: "embedding-3",
+              ownedBy: "zhipu",
+              isChatModel: false,
+            },
+          ],
+        };
+      },
+      testConnection: async (input: {
+        baseURL: string;
+        apiKey?: string;
+        model: string;
+      }) => ({
+        ok: true as const,
+        model: input.model,
+        latencyMs: 180,
+        message: "探针正常 · 180 ms",
+      }),
     },
     voice: {
       transcribe: async () => {

@@ -29,7 +29,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7", "glm-4.6"],
+  models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
 };
 
 /** 记录请求并返回最小 chat.completion 成功响应的 fetch 替身 */
@@ -68,14 +68,14 @@ function streamResponse() {
     id: "chatcmpl-stream",
     object: "chat.completion.chunk",
     created: 0,
-    model: profile.models[0],
+    model: profile.models[0]!.id,
     choices: [{ index: 0, delta, finish_reason: null }],
   }));
   const end = {
     id: "chatcmpl-stream",
     object: "chat.completion.chunk",
     created: 0,
-    model: profile.models[0],
+    model: profile.models[0]!.id,
     choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
   };
   return new Response(
@@ -232,7 +232,11 @@ describe("createLanguageModelFromProfile（OpenAI 兼容 provider 构造）", ()
       const fetchSpy = createFetchSpy();
       await generateText({
         model: createLanguageModelFromProfile(
-          { ...profile, baseURL: `https://${host}/v1`, models: [model] },
+          {
+            ...profile,
+            baseURL: `https://${host}/v1`,
+            models: [{ id: model }],
+          },
           { fetch: fetchSpy, thinkingEffort: effort }
         ),
         prompt: "你好",
@@ -260,7 +264,7 @@ describe("createLanguageModelFromProfile（OpenAI 兼容 provider 构造）", ()
           {
             ...profile,
             baseURL: "https://gateway.example/v1",
-            models: ["gpt-5.2"],
+            models: [{ id: "gpt-5.2" }],
             thinkingProvider,
           },
           { fetch: fetchSpy, thinkingEffort: "high" }
@@ -284,7 +288,11 @@ describe("createLanguageModelFromProfile（OpenAI 兼容 provider 构造）", ()
         {
           ...profile,
           baseURL: `https://${host}/v1`,
-          models: [host === "api.deepseek.com" ? "deepseek-flash" : "kimi-k3"],
+          models: [
+            {
+              id: host === "api.deepseek.com" ? "deepseek-flash" : "kimi-k3",
+            },
+          ],
         },
         { fetch: fetchSpy }
       );
@@ -324,7 +332,11 @@ describe("createLanguageModelFromProfile（OpenAI 兼容 provider 构造）", ()
   it("OpenAI 的等级只发送 reasoning_effort，不夹带其他厂商的 thinking", async () => {
     const fetchSpy = createFetchSpy();
     const model = createLanguageModelFromProfile(
-      { ...profile, baseURL: "https://api.openai.com/v1", models: ["gpt-5.2"] },
+      {
+        ...profile,
+        baseURL: "https://api.openai.com/v1",
+        models: [{ id: "gpt-5.2" }],
+      },
       { fetch: fetchSpy, thinkingEffort: "high" }
     );
     await generateText({ model, prompt: "你好" });

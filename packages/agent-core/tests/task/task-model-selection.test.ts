@@ -25,7 +25,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7", "glm-4.6"],
+  models: [{ id: "glm-4.7" }, { id: "glm-4.6" }],
 };
 
 function taskRecord(): TaskRecord {

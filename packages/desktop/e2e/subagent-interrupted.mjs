@@ -15,6 +15,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -126,16 +127,12 @@ async function main() {
     const window = first.window;
 
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Interrupt Mock");
-    await profileForm
-      .getByLabel("baseURL")
-      .fill(`http://127.0.0.1:${model.port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("mock-model");
-    await profileForm.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Interrupt Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Interrupt Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
     // 首次保存后直接运行并强杀，不通过正常退出预热密钥（ADR 0027）。
     await prepareDraft(window, { approvalMode: "assist" });

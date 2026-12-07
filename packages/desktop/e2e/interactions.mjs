@@ -17,6 +17,7 @@ import process from "node:process";
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  createProfileInSettings,
   selectComposerOption,
   assert,
   assertCollapseInsets,
@@ -118,22 +119,13 @@ function ask(ctx, callId, questions = SIMPLE_QUESTIONS) {
 
 async function setupProfile(window, port) {
   await window.getByTestId("settings-open").click();
-  const profiles = window.locator("section").filter({
-    has: window.getByRole("heading", {
-      name: "模型",
-      exact: true,
-    }),
+  await createProfileInSettings(window, {
+    name: "Interaction Mock",
+    baseURL: `http://127.0.0.1:${port}/v1`,
+    apiKey: "sk-isolated-e2e",
+    models: ["mock-model"],
   });
-  await window.getByTestId("profile-create").click();
-  const form = window.locator("form");
-  await form.getByLabel("名称", { exact: true }).fill("Interaction Mock");
-  await form
-    .getByLabel("baseURL", { exact: true })
-    .fill(`http://127.0.0.1:${port}/v1`);
-  await form.getByLabel("API Key", { exact: true }).fill("sk-isolated-e2e");
-  await form.getByLabel("模型 1", { exact: true }).fill("mock-model");
-  await form.getByRole("button", { name: "创建", exact: true }).click();
-  await profiles.getByText("Interaction Mock", { exact: true }).waitFor();
+  await window.getByTestId("settings-category-execution").click();
   await window.getByTestId("subagent-concurrency-input").fill("2");
   await window.getByTestId("subagent-settings-save").click();
   await window

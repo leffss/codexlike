@@ -19,7 +19,7 @@ const profile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 function taskRecord(workspacePath: string): TaskRecord {

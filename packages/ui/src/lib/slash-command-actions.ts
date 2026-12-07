@@ -1,5 +1,8 @@
 import {
   fuzzyMatch,
+  modelDisplayNameOf,
+  modelIdOf,
+  resolveModelDisplayNameOf,
   type ProviderProfile,
   type ResolvedModel,
   type SlashCommandName,
@@ -135,8 +138,22 @@ function flattenModels(
   profiles: readonly ProviderProfile[]
 ): ModelSwitchCandidate[] {
   return profiles.flatMap((profile) =>
-    profile.models.map((model) => ({ profile, model }))
+    profile.models.map((entry) => ({ profile, model: modelIdOf(entry) }))
   );
+}
+
+export function formatModelSwitchCandidate(
+  candidate: ModelSwitchCandidate
+): string {
+  const displayName = resolveModelDisplayNameOf(
+    candidate.profile,
+    candidate.model
+  );
+  const modelText =
+    displayName !== candidate.model
+      ? `${displayName} (${candidate.model})`
+      : candidate.model;
+  return `${candidate.profile.name} · ${modelText}`;
 }
 
 export function matchModelsForModelSwitch(
@@ -144,9 +161,11 @@ export function matchModelsForModelSwitch(
   profiles: readonly ProviderProfile[]
 ): ModelSwitchMatch {
   const flat = flattenModels(profiles);
-  const matched = fuzzyMatch(query, flat, ({ profile, model }) =>
-    `${profile.name} ${model}`.toLowerCase()
-  );
+  const matched = fuzzyMatch(query, flat, ({ profile, model }) => {
+    const entry = profile.models.find((item) => modelIdOf(item) === model);
+    const displayName = entry ? modelDisplayNameOf(entry) : model;
+    return `${profile.name} ${displayName} ${model}`.toLowerCase();
+  });
   if (matched.length === 1) {
     const { profile, model } = matched[0]!;
     return { kind: "unique", profile, model };

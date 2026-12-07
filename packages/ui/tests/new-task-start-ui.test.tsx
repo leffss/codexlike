@@ -23,14 +23,14 @@ const PROFILES: ProviderProfile[] = [
     name: "GLM",
     baseURL: "https://a",
     apiKey: "k",
-    models: ["glm-4.7", "glm-4.7-flash"],
+    models: [{ id: "glm-4.7" }, { id: "glm-4.7-flash" }],
   },
   {
     id: "prof-2",
     name: "DeepSeek",
     baseURL: "https://b",
     apiKey: "k",
-    models: ["deepseek-chat"],
+    models: [{ id: "deepseek-chat" }],
   },
 ];
 

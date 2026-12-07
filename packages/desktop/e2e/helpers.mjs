@@ -388,17 +388,60 @@ export async function closeApp(app) {
   }
 }
 
-/** 首次配置经真实设置页完成，避免后台 IPC 写入与工作台初次读取竞态。 */
-export async function createMockProfile(window, { name, port }) {
-  await window.getByTestId("settings-open").click();
+/**
+ * 经设置页 B 方案两步抽屉创建一份 Provider Profile（ADR 0045，全仓 E2E 共用）。
+ * 调用前须已在设置页（默认进入「模型」分类）。
+ */
+export async function createProfileInSettings(
+  window,
+  {
+    name,
+    baseURL,
+    apiKey = "sk-e2e",
+    models = ["mock-model"],
+    thinkingProvider,
+    contextWindowTokens,
+  }
+) {
   await window.getByTestId("profile-create").click();
-  const form = window.locator("form");
-  await form.getByLabel("名称").fill(name);
-  await form.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-  await form.getByLabel("API Key").fill("sk-e2e");
-  await form.getByLabel("模型 1").fill("mock-model");
-  await form.getByRole("button", { name: /保存|创建/ }).click();
-  await window.getByText(name, { exact: true }).waitFor();
+  const drawer = window.getByTestId("provider-drawer");
+  await drawer.waitFor();
+  await drawer.getByTestId("provider-name-input").fill(name);
+  await drawer.getByTestId("provider-baseurl-input").fill(baseURL);
+  await drawer.getByTestId("provider-apikey-input").fill(apiKey);
+  if (thinkingProvider !== undefined) {
+    const select = drawer.getByTestId("provider-thinking-select");
+    if (!(await select.isVisible())) {
+      await drawer.getByTestId("provider-thinking-toggle").click();
+    }
+    await select.selectOption(thinkingProvider);
+  }
+  await drawer.getByTestId("provider-drawer-next").click();
+  const modelList = Array.isArray(models) ? models : [models];
+  await drawer.getByTestId("provider-manual-input").fill(modelList.join("\n"));
+  await drawer.getByTestId("provider-manual-add").click();
+  if (contextWindowTokens !== undefined && modelList.length > 0) {
+    await drawer
+      .getByTestId(`provider-model-window-${modelList[0]}`)
+      .fill(String(contextWindowTokens));
+  }
+  await drawer.getByTestId("provider-drawer-save").click();
+  await drawer.waitFor({ state: "hidden" });
+  await window.getByText(name, { exact: true }).first().waitFor();
+}
+
+/** 首次配置经真实设置页完成，避免后台 IPC 写入与工作台初次读取竞态。 */
+export async function createMockProfile(
+  window,
+  { name, port, model = "mock-model", apiKey = "sk-e2e" }
+) {
+  await window.getByTestId("settings-open").click();
+  await createProfileInSettings(window, {
+    name,
+    baseURL: `http://127.0.0.1:${port}/v1`,
+    apiKey,
+    models: [model],
+  });
   await window.getByTestId("settings-back").click();
 }
 

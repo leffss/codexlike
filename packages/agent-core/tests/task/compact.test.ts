@@ -21,7 +21,7 @@ const profile: ProviderProfile = {
   name: "GLM",
   baseURL: "https://open.bigmodel.cn/api/paas/v4",
   apiKey: "sk-test",
-  models: ["glm-4.7"],
+  models: [{ id: "glm-4.7" }],
 };
 
 function taskRecord(): TaskRecord {
@@ -186,7 +186,10 @@ describe("AgentTask.compact（手动压缩）", () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("保留关键决定");
-    const smallProfile = { ...profile, contextWindowTokens: 2048 };
+    const smallProfile = {
+      ...profile,
+      models: [{ id: "glm-4.7", contextWindowTokens: 2048 }],
+    };
     const task = createAgentTask({
       record: taskRecord(),
       persistence,
@@ -212,6 +215,59 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(
       persistence.compactedMessages("task-1", 0).messages[0]?.content
     ).toBe(longText);
+  });
+
+  it("同一 Profile 下不同模型配置不同上下文窗口时，compact 按所选模型窗口分批", async () => {
+    const persistence = memoryStore();
+    persistence.insertTask(taskRecord());
+    const mixedProfile: ProviderProfile = {
+      ...profile,
+      models: [
+        { id: "large-model", contextWindowTokens: 1_000_000 },
+        { id: "small-model", contextWindowTokens: 2048 },
+      ],
+    };
+    const longText = `START ${"旧说明".repeat(2300)} END`;
+
+    const modelLarge = compactableModel("大窗摘要");
+    const taskLarge = createAgentTask({
+      record: taskRecord(),
+      persistence,
+      languageModelFor: () => modelLarge,
+      compactKeepRounds: () => 1,
+    });
+    for (const text of [longText, "继续"]) {
+      for await (const _event of taskLarge.sendMessage({
+        text,
+        profile: mixedProfile,
+        model: "large-model",
+      })) {
+        // wait
+      }
+    }
+    await taskLarge.compact({ profile: mixedProfile, model: "large-model" });
+    expect(modelLarge.doGenerateCalls.length).toBe(1);
+
+    const persistence2 = memoryStore();
+    persistence2.insertTask(taskRecord());
+    const modelSmall = compactableModel("小窗摘要");
+    const taskSmall = createAgentTask({
+      record: taskRecord(),
+      persistence: persistence2,
+      languageModelFor: () => modelSmall,
+      compactKeepRounds: () => 1,
+    });
+    for (const text of [longText, "继续"]) {
+      for await (const _event of taskSmall.sendMessage({
+        text,
+        profile: mixedProfile,
+        model: "small-model",
+      })) {
+        // wait
+      }
+    }
+    await taskSmall.compact({ profile: mixedProfile, model: "small-model" });
+    expect(modelSmall.doGenerateCalls.length).toBeGreaterThan(1);
   });
 
   it("重复压缩后分页返回原文，每条消息只出现一次", async () => {
@@ -281,7 +337,7 @@ describe("AgentTask.compact（手动压缩）", () => {
         }),
     });
     await task.compact({ profile });
-    expect(body.model).toBe(profile.models[0]);
+    expect(body.model).toBe(profile.models[0]!.id);
     expect(body).not.toHaveProperty("thinking");
     expect(body).not.toHaveProperty("reasoning_effort");
     expect(body).not.toHaveProperty("tools");

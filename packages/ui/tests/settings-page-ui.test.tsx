@@ -10,9 +10,10 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type {
-  ProviderProfile,
-  ProviderProfileInput,
+import {
+  normalizeModelEntries,
+  type ProviderProfile,
+  type ProviderProfileInput,
 } from "@codexlike/agent-core";
 import type {
   AgentSettings,
@@ -28,7 +29,7 @@ const profile: ProviderProfile = {
   name: "测试接入",
   baseURL: "https://example.invalid/v1",
   apiKey: "test-key",
-  models: ["model-one"],
+  models: [{ id: "model-one" }],
   contextWindowTokens: 64000,
 };
 const agentSettings: AgentSettings = {
@@ -58,13 +59,26 @@ function setup() {
     providerProfiles: {
       list: vi.fn(async () => structuredClone(profiles)),
       update: vi.fn(async (id: string, input: ProviderProfileInput) => {
-        const saved = { ...input, id };
+        const saved: ProviderProfile = {
+          ...input,
+          id,
+          models: normalizeModelEntries(input.models),
+        };
         profiles = profiles.map((item) => (item.id === id ? saved : item));
         return saved;
       }),
       create: vi.fn(async (input: ProviderProfileInput) => ({
         ...input,
         id: "new",
+        models: normalizeModelEntries(input.models),
+      })),
+      remove: vi.fn(async () => true),
+      fetchModels: vi.fn(async () => ({ ok: true, latencyMs: 42, models: [] })),
+      testConnection: vi.fn(async () => ({
+        ok: true,
+        model: "model-one",
+        latencyMs: 95,
+        message: "探针正常 · 95 ms",
       })),
     },
     agentSettings: {
@@ -139,7 +153,7 @@ const categoryOfSection = {
   启动与托盘: "应用偏好",
   执行: "执行环境",
   终端执行: "执行环境",
-  子代理: "模型与代理",
+  子代理: "执行环境",
   搜索源: "工具与集成",
   "MCP servers": "工具与集成",
 } as const;
@@ -154,11 +168,17 @@ function openSection(name: keyof typeof categoryOfSection) {
   return section(name);
 }
 
-async function editProfile() {
+async function editProfile(initialStep: 1 | 2 = 1) {
   const api = setup();
   render(<SettingsPage />);
   await screen.findByText("测试接入", { exact: true });
-  fireEvent.click(section("模型").getByRole("button", { name: "编辑" }));
+  fireEvent.click(
+    screen.getByTestId(
+      initialStep === 1
+        ? "provider-card-config-profile"
+        : "provider-card-models-profile"
+    )
+  );
   return api;
 }
 
@@ -241,12 +261,12 @@ describe("SettingsPage 初始读取失败与重试", () => {
     const api = setup();
     api.providerProfiles.list.mockRejectedValue(new Error("模型列表读取失败"));
     render(<SettingsPage />);
-    const region = section("模型");
+    const region = within(screen.getByTestId("model-settings-canvas"));
     expect(await region.findByText(/模型列表读取失败/)).toBeTruthy();
     expect(
       (region.getByTestId("profile-create") as HTMLButtonElement).disabled
     ).toBe(true);
-    expect(region.queryByText(/尚未配置模型/)).toBeNull();
+    expect(region.queryByText(/尚未配置任何提供商/)).toBeNull();
     expect(api.providerProfiles.create).not.toHaveBeenCalled();
     api.providerProfiles.list.mockResolvedValue([profile]);
     fireEvent.click(region.getByTestId("profile-settings-retry"));
@@ -362,8 +382,11 @@ describe("设置分类与搜索", () => {
   it("跨分类搜索定位并聚焦实际控件，切换分类保留未保存的值", async () => {
     setup();
     render(<SettingsPage />);
-    expect(screen.getByRole("heading", { name: "模型与代理" })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { name: "模型", level: 2 })
+    ).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "终端执行" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "子代理" })).toBeNull();
 
     const timeout = await screen.findByTestId("mcp-connect-timeout-input");
     const search = screen.getByRole("searchbox", { name: "搜索设置" });
@@ -388,64 +411,59 @@ describe("设置分类与搜索", () => {
   });
 });
 
-describe("SettingsPage Profile 上下文窗口", () => {
-  it("F21 主动清空窗口从提交中剔除旧值，再次编辑仍为空", async () => {
-    const api = await editProfile();
-    fireEvent.change(screen.getByLabelText("上下文窗口（tokens，可选）"), {
-      target: { value: "" },
+describe("SettingsPage Profile 上下文窗口（单模型与存量回退）", () => {
+  it("F21 设置单模型上下文窗口并主动清空，再次打开仍为空", async () => {
+    const api = await editProfile(2);
+    fireEvent.change(screen.getByTestId("provider-model-window-model-one"), {
+      target: { value: "256000" },
     });
-    fireEvent.click(section("模型").getByRole("button", { name: "保存修改" }));
+    fireEvent.click(screen.getByTestId("provider-drawer-save"));
     await waitFor(() =>
-      expect(api.providerProfiles.update).toHaveBeenCalledTimes(1)
-    );
-    expect(api.providerProfiles.update.mock.calls[0]?.[1]).not.toHaveProperty(
-      "contextWindowTokens"
+      expect(api.providerProfiles.update).toHaveBeenCalledWith(
+        "profile",
+        expect.objectContaining({
+          models: [{ id: "model-one", contextWindowTokens: 256000 }],
+        })
+      )
     );
     await waitFor(() =>
-      expect(
-        section("模型").queryByRole("button", { name: "编辑" })
-      ).not.toBeNull()
+      expect(screen.queryByTestId("provider-drawer")).toBeNull()
     );
-    fireEvent.click(section("模型").getByRole("button", { name: "编辑" }));
+
+    fireEvent.click(screen.getByTestId("provider-card-models-profile"));
+    const windowInput = screen.getByTestId(
+      "provider-model-window-model-one"
+    ) as HTMLInputElement;
+    expect(windowInput.value).toBe("256000");
+    fireEvent.change(windowInput, { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("provider-drawer-save"));
+    await waitFor(() =>
+      expect(api.providerProfiles.update).toHaveBeenCalledTimes(2)
+    );
     expect(
-      (screen.getByLabelText("上下文窗口（tokens，可选）") as HTMLInputElement)
-        .value
-    ).toBe("");
+      api.providerProfiles.update.mock.calls[1]?.[1].models[0]
+    ).not.toHaveProperty("contextWindowTokens");
   });
 
   it.each([
     {
-      label: "名称",
+      testId: "provider-name-input",
       value: "改名后的接入",
       expected: { name: "改名后的接入" },
     },
     {
-      label: "API Key",
+      testId: "provider-apikey-input",
       value: "new-test-key",
       expected: { apiKey: "new-test-key" },
     },
-    {
-      label: "模型 1",
-      value: "model-two",
-      expected: { models: ["model-two"] },
-    },
   ])(
-    "F21 仅改 $label 保留自定义上下文窗口",
-    async ({ label, value, expected }) => {
-      const api = await editProfile();
-      expect(
-        (
-          screen.getByLabelText(
-            "上下文窗口（tokens，可选）"
-          ) as HTMLInputElement
-        ).value
-      ).toBe("64000");
-      fireEvent.change(screen.getByLabelText(label, { exact: true }), {
+    "F21 仅改 $testId 保留存量 Profile 级上下文窗口回退",
+    async ({ testId, value, expected }) => {
+      const api = await editProfile(1);
+      fireEvent.change(screen.getByTestId(testId), {
         target: { value },
       });
-      fireEvent.click(
-        section("模型").getByRole("button", { name: "保存修改" })
-      );
+      fireEvent.click(screen.getByTestId("provider-drawer-save"));
       await waitFor(() =>
         expect(api.providerProfiles.update).toHaveBeenCalledWith(
           "profile",

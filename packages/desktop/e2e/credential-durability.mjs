@@ -177,7 +177,7 @@ async function legacyCompatibility() {
       const mcp = await window.codexlike.mcp.overview();
       return (
         profiles[0]?.apiKey === value &&
-        profiles[0]?.models[0] === "legacy-model" &&
+        profiles[0]?.models[0]?.id === "legacy-model" &&
         search.apiKey === value &&
         mcp.servers[0]?.config.env.TEST_SYNTHETIC_CREDENTIAL === value
       );

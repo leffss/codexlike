@@ -12,6 +12,7 @@ import { join } from "node:path";
 import process from "node:process";
 
 import {
+  createProfileInSettings,
   assert,
   closeApp,
   launchApp,
@@ -108,16 +109,15 @@ async function main() {
 
     // 1) 设置页创建 Profile
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const profileForm = window.locator("form");
-    await profileForm.getByLabel("名称").fill("Mock");
-    await profileForm.getByLabel("baseURL").fill(`http://127.0.0.1:${port}/v1`);
-    await profileForm.getByLabel("API Key").fill("sk-e2e");
-    await profileForm.getByLabel("模型 1").fill("mock-model");
-    await profileForm.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Mock").first().waitFor();
+    await createProfileInSettings(window, {
+      name: "Mock",
+      baseURL: `http://127.0.0.1:${port}/v1`,
+      apiKey: "sk-e2e",
+      models: ["mock-model"],
+    });
 
-    // 2) 子代理配置区：并发上限改为 2 保存（对后续任务生效）
+    // 2) 子代理配置区（已移入「执行环境」分类）：并发上限改为 2 保存（对后续任务生效）
+    await window.getByTestId("settings-category-execution").click();
     const concurrencyInput = window.getByTestId("subagent-concurrency-input");
     await concurrencyInput.fill("2");
     await window.getByTestId("subagent-settings-save").click();

@@ -3,19 +3,21 @@ import { useEffect, useState } from "react";
 
 import {
   DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS,
+  modelIdOf,
   resolveModelOf,
   type ProviderProfile,
 } from "@codexlike/agent-core";
 import type { TerminalSettings } from "@codexlike/desktop/ipc";
 
 import {
+  formatModelEntryLabel,
   modelOptionValue,
   parseModelOptionValue,
   subagentFollowModelValue,
   subagentSettingsOfValue,
 } from "../lib/model-options";
 
-import { ProviderProfileForm } from "../components/ProviderProfileForm";
+import { ModelSettingsSection } from "../components/ModelSettingsSection";
 import { McpSettingsSection } from "../components/McpSettingsSection";
 import {
   parseCompactKeepRoundsInput,
@@ -29,184 +31,28 @@ import { useTheme } from "../lib/theme";
 import { useFinalTextOnly } from "../lib/final-text-only";
 import { SettingsLayout } from "./SettingsLayout";
 
-/** 编辑中态：'new' 新建；其余为正在编辑的 Profile id */
-type Editing = "new" | string | null;
-
 export function SettingsPage() {
+  const [profilesVersion, setProfilesVersion] = useState(0);
   return (
     <SettingsLayout
       sections={{
         appearance: <ThemeSettingsSection />,
         startup: <TraySettingsSection />,
         notifications: <NotificationSettingsSection />,
-        models: <ModelSettingsSection />,
-        subagents: <SubagentSettingsSection />,
+        models: (
+          <ModelSettingsSection
+            onProfilesChanged={() => setProfilesVersion((v) => v + 1)}
+          />
+        ),
+        subagents: (
+          <SubagentSettingsSection profilesVersion={profilesVersion} />
+        ),
         execution: <ExecutionSettingsSection />,
         terminal: <TerminalSettingsSection />,
         search: <SearchSettingsSection />,
         mcp: <McpSettingsSection />,
       }}
     />
-  );
-}
-
-function ModelSettingsSection() {
-  const [profiles, setProfiles] = useState<ProviderProfile[] | null>(null);
-  const [editing, setEditing] = useState<Editing>(null);
-  const [loadError, setLoadError] = useState("");
-
-  async function refresh() {
-    setLoadError("");
-    try {
-      setProfiles(await window.codexlike.providerProfiles.list());
-    } catch (error) {
-      setLoadError(error instanceof Error ? error.message : String(error));
-    }
-  }
-
-  useEffect(() => {
-    void refresh();
-  }, []);
-
-  const editingProfile =
-    editing !== null && editing !== "new"
-      ? (profiles?.find((p) => p.id === editing) ?? null)
-      : null;
-
-  return (
-    <section className="flex flex-col gap-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h2 className="text-base font-medium text-fg">模型</h2>
-          <p className="text-xs text-fg-muted">
-            OpenAI 兼容端点（baseURL + API Key + 模型）；API Key
-            经系统加密存储，磁盘上无明文
-          </p>
-        </div>
-        {editing === null && (
-          <button
-            type="button"
-            className="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-50"
-            data-testid="profile-create"
-            disabled={profiles === null}
-            onClick={() => setEditing("new")}
-          >
-            + 新建模型
-          </button>
-        )}
-      </div>
-
-      {loadError !== "" && (
-        <div
-          role="alert"
-          className="rounded-md bg-danger-bg px-3 py-2 text-sm text-danger-fg"
-        >
-          <p>加载失败：{loadError}</p>
-          <button
-            type="button"
-            data-testid="profile-settings-retry"
-            onClick={() => void refresh()}
-            className="mt-2 rounded-md px-3 py-1 text-sm text-fg-muted hover:bg-hover hover:text-fg"
-          >
-            重试
-          </button>
-        </div>
-      )}
-      {profiles === null && loadError === "" && (
-        <p role="status" className="text-sm text-fg-muted">
-          正在加载…
-        </p>
-      )}
-
-      <ul className="flex flex-col gap-2">
-        {(profiles ?? []).map((profile) => (
-          <li
-            key={profile.id}
-            className={
-              editing === profile.id
-                ? "flex items-center justify-between"
-                : "flex items-center justify-between rounded-lg bg-surface-muted px-4 py-3"
-            }
-          >
-            {editing === profile.id && editingProfile !== null ? (
-              <div className="flex-1">
-                <ProviderProfileForm
-                  initial={{
-                    name: editingProfile.name,
-                    baseURL: editingProfile.baseURL,
-                    apiKey: editingProfile.apiKey,
-                    models: editingProfile.models,
-                    contextWindowTokens: editingProfile.contextWindowTokens,
-                    thinkingProvider: editingProfile.thinkingProvider,
-                  }}
-                  submitLabel="保存修改"
-                  onCancel={() => setEditing(null)}
-                  onSubmit={async (input) => {
-                    await window.codexlike.providerProfiles.update(
-                      profile.id,
-                      input
-                    );
-                    setEditing(null);
-                    await refresh();
-                  }}
-                />
-              </div>
-            ) : (
-              <>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-fg">
-                    {profile.name}
-                  </p>
-                  <p className="truncate text-xs text-fg-muted">
-                    {profile.baseURL} · {profile.models.join("、")}
-                  </p>
-                </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg"
-                    onClick={() => setEditing(profile.id)}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
-                    onClick={() => {
-                      if (window.confirm(`确定删除「${profile.name}」吗？`)) {
-                        void window.codexlike.providerProfiles
-                          .remove(profile.id)
-                          .then(refresh);
-                      }
-                    }}
-                  >
-                    删除
-                  </button>
-                </div>
-              </>
-            )}
-          </li>
-        ))}
-      </ul>
-
-      {editing === "new" && (
-        <ProviderProfileForm
-          submitLabel="创建"
-          onCancel={() => setEditing(null)}
-          onSubmit={async (input) => {
-            await window.codexlike.providerProfiles.create(input);
-            setEditing(null);
-            await refresh();
-          }}
-        />
-      )}
-
-      {profiles !== null && profiles.length === 0 && editing === null && (
-        <p className="rounded-lg bg-surface-muted px-4 py-6 text-center text-sm text-fg-muted">
-          尚未配置模型，点击「新建模型」配置第一个模型接入
-        </p>
-      )}
-    </section>
   );
 }
 
@@ -882,7 +728,7 @@ function TerminalSettingsSection() {
  * 所用模型）+ 并发上限（默认 3，1-8）。保存后对后续任务/下一次委派即时
  * 生效（主进程逐次解析内存缓存）。
  */
-function SubagentSettingsSection() {
+function SubagentSettingsSection(props: { profilesVersion: number }) {
   const [profiles, setProfiles] = useState<ProviderProfile[]>([]);
   /** 复合值：`${profileId}::${model}`；空 model 位 = 跟随占位；空串 = 同主模型 */
   const [modelValue, setModelValue] = useState<string>("");
@@ -930,7 +776,7 @@ function SubagentSettingsSection() {
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [props.profilesVersion]);
 
   // 跟随占位项（review 修复 1）：当前选中值为空 model 位复合键时才渲染
   // 显式占位（已选 Profile、未选具体模型）；选了具体模型或「同主模型」后消失
@@ -1016,14 +862,17 @@ function SubagentSettingsSection() {
                 </option>
               )}
               {profiles.flatMap((profile) =>
-                profile.models.map((model) => (
-                  <option
-                    key={modelOptionValue(profile.id, model)}
-                    value={modelOptionValue(profile.id, model)}
-                  >
-                    {profile.name} · {model}
-                  </option>
-                ))
+                profile.models.map((entry) => {
+                  const model = modelIdOf(entry);
+                  return (
+                    <option
+                      key={modelOptionValue(profile.id, model)}
+                      value={modelOptionValue(profile.id, model)}
+                    >
+                      {profile.name} · {formatModelEntryLabel(entry)}
+                    </option>
+                  );
+                })
               )}
             </select>
           </label>

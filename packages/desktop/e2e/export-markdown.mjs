@@ -11,7 +11,13 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assert, closeApp, launchApp, startMockProvider } from "./helpers.mjs";
+import {
+  createProfileInSettings,
+  assert,
+  closeApp,
+  launchApp,
+  startMockProvider,
+} from "./helpers.mjs";
 
 const REPLY = "# 导出正文\n\n- 星河一行\n- **加粗**一段";
 
@@ -35,14 +41,12 @@ async function main() {
     window.setDefaultTimeout(8000);
     // 配置 mock 模型（先例：task-search.mjs 的 Profile 创建流程）
     await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称").fill("Export Mock");
-    await form.getByLabel("baseURL").fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key").fill("secret-never-exported");
-    await form.getByLabel("模型 1").fill("mock-model");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("Export Mock", { exact: true }).waitFor();
+    await createProfileInSettings(window, {
+      name: "Export Mock",
+      baseURL: `http://127.0.0.1:${model.port}/v1`,
+      apiKey: "secret-never-exported",
+      models: ["mock-model"],
+    });
     await window.getByTestId("settings-back").click();
 
     await window.getByTestId("new-task").click();

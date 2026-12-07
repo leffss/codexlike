@@ -42,6 +42,7 @@ import {
 } from "../lib/live-task";
 
 import {
+  firstModelOf,
   goalSpentTokens,
   resolveComposerSubmission,
   taskUsageTokens,
@@ -99,6 +100,7 @@ import {
   busyCommandFeedback,
   clearsCommandInput,
   formatTaskStatus,
+  formatModelSwitchCandidate,
   matchModelsForModelSwitch,
   planSlashCommand,
   type SlashCommandAction,
@@ -325,7 +327,7 @@ export function WorkspacePage(props: {
       : workspaceState.newDraft(
           draftProjectId,
           profiles[0]?.id ?? "",
-          profiles[0]?.models[0] ?? ""
+          profiles[0] ? firstModelOf(profiles[0]) : ""
         );
   // 归属解析（review 上提）：NewTaskStart 只消费解析结果（工作区路径
   // 回退与归属回显），归属 find 不散在子组件里
@@ -1110,7 +1112,7 @@ export function WorkspacePage(props: {
       await workspaceState.loadNewDraft(
         projectId,
         profiles[0]?.id ?? "",
-        profiles[0]?.models[0] ?? ""
+        profiles[0] ? firstModelOf(profiles[0]) : ""
       );
     } catch (error) {
       if (taskRequestRef.current === request) {
@@ -1915,7 +1917,7 @@ export function WorkspacePage(props: {
           setSelectedModel(match.profile.id, match.model);
           pushCommandFeedback(
             "info",
-            `模型已切换：${match.profile.name} · ${match.model}（对下一条消息生效）`
+            `模型已切换：${formatModelSwitchCandidate(match)}（对下一条消息生效）`
           );
         } else {
           pushCommandFeedback(
@@ -1925,8 +1927,7 @@ export function WorkspacePage(props: {
                 ? "当前可选模型（用 /model 关键词 切换）："
                 : `「${action.query}」匹配多个模型，请更精确地指定：`,
               ...match.candidates.map(
-                (candidate) =>
-                  `- ${candidate.profile.name} · ${candidate.model}`
+                (candidate) => `- ${formatModelSwitchCandidate(candidate)}`
               ),
             ].join("\n")
           );

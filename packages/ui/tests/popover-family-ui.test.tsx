@@ -50,7 +50,7 @@ describe("弹层家族：白卡 + 发丝线 + shadow-popover + 10px 圆角", () 
       {
         id: "p1",
         name: "GLM",
-        models: ["glm-4.7"],
+        models: [{ id: "glm-4.7" }],
         baseURL: "https://a",
         apiKey: "k",
       },
