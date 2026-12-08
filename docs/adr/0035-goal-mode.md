@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: partially amended by ADR-0047（目标运行期允许自动压缩，完成判定改从最新压缩检查点往后读取）
 ---
 
 # 目标模式：任务级持久目标，完成判定驱动的跨轮续跑
