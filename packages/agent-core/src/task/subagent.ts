@@ -17,19 +17,22 @@ import { PLAN_MODE_POLICY, type CollaborationMode } from "./collaboration-mode";
  * 任务工具循环在本轮工具全部派发后经 pump() 等待本轮全部子代理结束，
  * 再把真实报告作为延迟的 tool-result 落库与回填（见 agent-task 的轮末等待）。
  */
-import {
-  streamText,
-  type LanguageModel,
-  type ModelMessage,
-  type ToolModelMessage,
-} from "ai";
+import { streamText, type LanguageModel, type ToolModelMessage } from "ai";
 
+import {
+  buildOverheadSignature,
+  createContextUsageTracker,
+  estimateModelMessagesTokens,
+  estimateToolsSchemaTokens,
+  normalizeAutoCompactThresholdPercent,
+} from "../context/context-usage";
+import type { AgentResourceSnapshot } from "../context/resource-types";
+import { estimateTokens } from "../context/tokens";
 import { createQuestionsTool } from "../interaction/questions";
 import type {
   InteractionRecord,
   InteractionRequest,
 } from "../interaction/types";
-import type { AgentResourceSnapshot } from "../context/resource-types";
 import { createLanguageModelFromProfile } from "../provider/language-model";
 import {
   thinkingCapability,
@@ -39,14 +42,18 @@ import type {
   CreateLanguageModelOptions,
   ThinkingEffort,
 } from "../provider/language-model";
-import type {
-  ProviderProfile,
-  ResolvedModel,
+import {
+  resolveContextWindowOf,
+  type ProviderProfile,
+  type ResolvedModel,
 } from "../provider/provider-profile";
 import {
   createUpdatePlanTool,
+  parsePlanSteps,
   PLAN_USAGE_POLICY,
   TOOL_STYLE_POLICY,
+  UPDATE_PLAN,
+  type PlanStepInput,
 } from "../tools/update-plan";
 import {
   captureToolResult,
@@ -69,11 +76,20 @@ import type {
 
 import { decideApproval, type ApprovalMode } from "./approval";
 import {
+  DEFAULT_AUTO_COMPACT_ENABLED,
+  DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
   DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS,
   DEFAULT_MODEL_MAX_RETRIES,
 } from "./execution-settings";
 import { describeModelError, isAbortLike } from "./errors";
 import type { TaskPersistence } from "./persistence";
+import {
+  createTurnAutoCompactController,
+  flattenTurnMessages,
+  type TurnContextState,
+  type TurnToolRound,
+  type TurnToolRoundCallMeta,
+} from "./turn-auto-compact";
 import { settleTaskUsage } from "./usage";
 import type { TaskEvent } from "./types";
 
@@ -505,6 +521,14 @@ export function createSubagentOrchestrator(
         throw new Error("未解析到子代理模型（Provider Profile）");
       }
       const { profile, model } = resolved;
+      const contextWindowTokens = resolveContextWindowOf(profile, model);
+      const readAutoCompactEnabled = () =>
+        config.autoCompactEnabled?.() ?? DEFAULT_AUTO_COMPACT_ENABLED;
+      const readAutoCompactThresholdPercent = () =>
+        normalizeAutoCompactThresholdPercent(
+          config.autoCompactThresholdPercent?.() ??
+            DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT
+        );
       const effective = effectiveThinkingEffort(
         thinkingCapability(profile, model),
         entry.thinkingEffort
@@ -517,7 +541,6 @@ export function createSubagentOrchestrator(
           requested: entry.thinkingEffort,
           effective,
         });
-      const messages: ModelMessage[] = [{ role: "user", content: entry.task }];
       // 快照点（执行设置 ADR 0017「回合开始快照」）：子代理开始运行时读取一次，
       // 运行中不受设置页中途调小影响；未注入用默认 200
       maxToolRounds =
@@ -566,6 +589,43 @@ export function createSubagentOrchestrator(
       }
       const modelTools =
         subagentTools.length > 0 ? toModelTools(subagentTools) : undefined;
+      const systemTokens = estimateTokens(systemPrompt);
+      const toolsTokens = estimateToolsSchemaTokens(subagentTools);
+      const overheadTokens = systemTokens + toolsTokens;
+      const overheadSignature = buildOverheadSignature({
+        systemTokens,
+        tools: subagentTools,
+        toolsTokens,
+      });
+      const contextUsageTracker = createContextUsageTracker();
+      let compactionGeneration = 0;
+      let latestPlanSteps: PlanStepInput[] = [];
+      const formatSubagentLiveSnapshot = (): string => {
+        if (latestPlanSteps.length === 0) return "";
+        const lines = latestPlanSteps.map(
+          (step) => `- [${step.status}] ${step.content.trim()}`
+        );
+        return `### 当前工作计划\n${lines.join("\n")}`;
+      };
+      let turnState: TurnContextState = {
+        prefixMessages: [],
+        triggerMessage: { role: "user", content: entry.task },
+        toolRounds: [],
+      };
+      // 子代理静默两级自动减负（ADR 0047）：复用单回合控制器，
+      // 摘要调用计入子代理任务用量且不写主任务检查点、不推主任务事件。
+      const turnAutoCompact = createTurnAutoCompactController({
+        contextWindowTokens,
+        model: () => modelFor(profile, { model }),
+        maxRetries: modelMaxRetries,
+        signal,
+        onUsage: (usage) =>
+          settleTaskUsage(
+            usage,
+            (delta) => port.persistence.addTaskUsage(port.taskId, delta),
+            "subagent"
+          ),
+      });
       let round = 0;
 
       let settled = false;
@@ -577,6 +637,13 @@ export function createSubagentOrchestrator(
         // 本轮缓冲清零：轮边界 = 一次流式生成（与主任务「一次 sendMessage 一轮」对齐）
         roundText = "";
         roundReasoning = "";
+        const pendingMessages = flattenTurnMessages(turnState);
+        const callBaselineEstimatedTokens =
+          overheadTokens + estimateModelMessagesTokens(pendingMessages);
+        const callCheckpointId =
+          compactionGeneration === 0
+            ? null
+            : `subagent-compact-${compactionGeneration}`;
         const result = streamText({
           // 全部轮次复用入队时捕获的档位快照（运行中主任务切档不影响本任务）；
           // model 携带解析出的具体模型（票 02：设置指定或跟随主任务当前所用）
@@ -585,7 +652,7 @@ export function createSubagentOrchestrator(
             model,
           }),
           system: systemPrompt,
-          messages,
+          messages: pendingMessages,
           tools: modelTools,
           abortSignal: signal,
           // 重试次数（执行设置）：运行开始快照，本子代理全部轮次复用
@@ -648,14 +715,34 @@ export function createSubagentOrchestrator(
         }
         if (roundPersistenceFailure) throw roundPersistenceFailure.error;
 
-        // 任务用量（GLOSSARY「任务用量」，ADR 0029）：子代理本轮 usage 入任务的
-        // 子代理列（并入任务总量口径，与主任务列分账）；尽力而为语义统一在
-        // settleTaskUsage（未结算记 0，入账失败不影响生成）
-        await settleTaskUsage(
-          result.usage,
-          (delta) => port.persistence.addTaskUsage(port.taskId, delta),
-          "subagent"
+        // 任务用量（GLOSSARY「任务用量」，ADR 0029）与子代理上下文锚点校准（ADR 0047）：
+        // 本轮 streamText 的真实 usage 入子代理列，同时以子代理主生成模型返回的
+        // inputTokens 校准自身上下文锚点（内部摘要调用绝不校准此处）。
+        const settledUsage = await Promise.resolve(result.usage).catch(
+          () => undefined
         );
+        if (settledUsage !== undefined) {
+          await settleTaskUsage(
+            settledUsage,
+            (delta) => port.persistence.addTaskUsage(port.taskId, delta),
+            "subagent"
+          );
+          if (
+            !aborted &&
+            typeof settledUsage.inputTokens === "number" &&
+            Number.isFinite(settledUsage.inputTokens) &&
+            settledUsage.inputTokens > 0
+          ) {
+            contextUsageTracker.calibrate({
+              inputTokens: settledUsage.inputTokens,
+              baselineEstimatedTokens: callBaselineEstimatedTokens,
+              overheadTokens,
+              overheadSignature,
+              checkpointId: callCheckpointId,
+              recordedAt: port.now(),
+            });
+          }
+        }
 
         if (aborted || toolCalls.length === 0) {
           settled = true;
@@ -668,14 +755,14 @@ export function createSubagentOrchestrator(
         }
 
         // 与主任务一致：SDK 只提供 assistant 调用，结果由宿主唯一回填。
-        messages.push(
-          ...(await result.response).messages.filter(
-            (message) => message.role === "assistant"
-          )
+        const assistantRoundMessages = (await result.response).messages.filter(
+          (message) => message.role === "assistant"
         );
+        const toolRoundId = port.generateId();
 
         // 逐个执行工具：进度事件 → 审批门 → 执行 → 进度事件
         const resultParts: ToolModelMessage["content"] = [];
+        const roundCallsMeta: TurnToolRoundCallMeta[] = [];
         for (const call of toolCalls) {
           let base: ToolCallRecord = {
             id: call.hostCallId,
@@ -725,6 +812,14 @@ export function createSubagentOrchestrator(
             );
           }
 
+          if (call.toolName === UPDATE_PLAN && !executed.isError) {
+            try {
+              latestPlanSteps = parsePlanSteps(call.input);
+            } catch {
+              // 忽略意外参数结构（成功执行时已由 parsePlanSteps 校验）
+            }
+          }
+
           const completed = captureToolResult(
             port.persistence,
             base,
@@ -751,6 +846,18 @@ export function createSubagentOrchestrator(
             phase: "result",
             call: completed,
           });
+          roundCallsMeta.push({
+            providerCallId: call.providerCallId,
+            hostCallId: completed.id,
+            toolName: completed.toolName,
+            arguments: completed.arguments,
+            output: completed.output,
+            isError: completed.isError,
+            ...(completed.snapshot ? { snapshot: completed.snapshot } : {}),
+            ...(completed.resultSaveStatus
+              ? { resultSaveStatus: completed.resultSaveStatus }
+              : {}),
+          });
           resultParts.push({
             type: "tool-result",
             toolCallId: call.providerCallId,
@@ -759,8 +866,48 @@ export function createSubagentOrchestrator(
           });
         }
 
-        // 工具结果作为 tool 消息回填，进入下一轮生成（与主任务循环一致）
-        messages.push({ role: "tool", content: resultParts });
+        // 工具结果作为原子配对工具轮次并入子代理内存上下文，并静默评估两级自动减负（ADR 0047）
+        const completedRound: TurnToolRound = {
+          toolRoundId,
+          assistantMessages: assistantRoundMessages,
+          toolMessage: { role: "tool", content: resultParts },
+          calls: roundCallsMeta,
+        };
+        turnState = {
+          ...turnState,
+          toolRounds: [...turnState.toolRounds, completedRound],
+        };
+
+        if (!signal?.aborted) {
+          const reliefOutcome = await turnAutoCompact.relieveMidTurn({
+            state: turnState,
+            roundNumber: round,
+            enabled: readAutoCompactEnabled(),
+            thresholdPercent: readAutoCompactThresholdPercent(),
+            overheadTokens,
+            measureUsage: (candidate) =>
+              contextUsageTracker.measure({
+                overheadTokens,
+                overheadSignature,
+                messagesTokens: estimateModelMessagesTokens(
+                  flattenTurnMessages(candidate)
+                ),
+                checkpointId:
+                  compactionGeneration === 0
+                    ? null
+                    : `subagent-compact-${compactionGeneration}`,
+              }),
+            getLiveSnapshotText: formatSubagentLiveSnapshot,
+            onStateUpdated: (next) => {
+              turnState = next;
+            },
+            onResetAnchor: () => {
+              compactionGeneration += 1;
+              contextUsageTracker.reset();
+            },
+          });
+          turnState = reliefOutcome.state;
+        }
       }
     } catch (error) {
       if (roundPersistenceFailure) {

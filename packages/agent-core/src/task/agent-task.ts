@@ -517,7 +517,15 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   const planTool = createUpdatePlanTool();
   let orchestrator: SubagentOrchestrator | null = null;
   if (options.subagents !== undefined) {
-    orchestrator = createSubagentOrchestrator(options.subagents, {
+    const subagentsConfig: SubagentsConfig = {
+      ...options.subagents,
+      autoCompactEnabled:
+        options.subagents.autoCompactEnabled ?? options.autoCompactEnabled,
+      autoCompactThresholdPercent:
+        options.subagents.autoCompactThresholdPercent ??
+        options.autoCompactThresholdPercent,
+    };
+    orchestrator = createSubagentOrchestrator(subagentsConfig, {
       taskId: record.id,
       workspacePath: record.workspacePath,
       persistence,
