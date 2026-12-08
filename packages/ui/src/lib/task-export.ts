@@ -32,9 +32,33 @@ export function taskExportMarkdown(input: {
       case "status":
         // 本地临时状态报告不属任务历史记录
         break;
-      case "user":
-        blocks.push(`## 用户\n\n${segment.content}`);
+      case "user": {
+        const parts = [segment.content];
+        if (segment.mentions && segment.mentions.length > 0) {
+          const paths = segment.mentions
+            .map((mention) => `\`${mention.path}\``)
+            .join("、");
+          parts.push(`- 文件引用：${paths}`);
+        }
+        if (segment.questionAnswers && segment.questionAnswers.length > 0) {
+          const answerLines = segment.questionAnswers.flatMap((snapshot) =>
+            snapshot.answers.map((answer) => {
+              const selected = answer.selectedOptions.join("、");
+              const note = answer.text.trim();
+              const value =
+                answer.status === "skipped"
+                  ? "已跳过"
+                  : [selected, note].filter(Boolean).join(" — ") || "未填写";
+              return `- ${answer.question}：${value}`;
+            })
+          );
+          if (answerLines.length > 0) {
+            parts.push(`### 已提交问答\n\n${answerLines.join("\n")}`);
+          }
+        }
+        blocks.push(`## 用户\n\n${parts.join("\n\n")}`);
         break;
+      }
       case "thinking":
         if (segment.content.trim()) {
           blocks.push(`### 思考\n\n${segment.content}`);

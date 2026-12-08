@@ -6,7 +6,11 @@ import type {
   ToolResultPart,
 } from "ai";
 
-import { summarizeToolCallArguments } from "../context/checkpoint-context";
+import {
+  composeActiveContextSnapshotBlock,
+  composeCompactSummaryPayload,
+  summarizeToolCallArguments,
+} from "../context/checkpoint-context";
 import {
   estimateModelMessagesTokens,
   normalizeAutoCompactThresholdPercent,
@@ -521,19 +525,13 @@ export function composeAutoCompactSummaryPayload(
   summary: string,
   liveSnapshotText = ""
 ): string {
-  let content = `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${summary}\n</compact-summary>`;
-  if (liveSnapshotText.trim() !== "") {
-    content += `\n\n<active-context-snapshot>\n以下是宿主从当前任务权威状态提取的活跃现场快照：\n${liveSnapshotText}\n</active-context-snapshot>`;
-  }
-  return content;
+  return composeCompactSummaryPayload(summary, liveSnapshotText);
 }
 
 function composeEmergencyTrimPayload(liveSnapshotText = ""): string {
-  let content = `${EMERGENCY_TRIM_TAG}\n自动摘要模型暂不可用，宿主已按确定性规则折叠较早工具大输出并按整轮边界裁剪最早历史上下文，请基于以下活跃现场与近期上下文继续完成当前任务。\n</emergency-context-trim>`;
-  if (liveSnapshotText.trim() !== "") {
-    content += `\n\n<active-context-snapshot>\n以下是宿主从当前任务权威状态提取的活跃现场快照：\n${liveSnapshotText}\n</active-context-snapshot>`;
-  }
-  return content;
+  const header = `${EMERGENCY_TRIM_TAG}\n自动摘要模型暂不可用，宿主已按确定性规则折叠较早工具大输出并按整轮边界裁剪最早历史上下文，请基于以下活跃现场与近期上下文继续完成当前任务。\n</emergency-context-trim>`;
+  const snapshotBlock = composeActiveContextSnapshotBlock(liveSnapshotText);
+  return snapshotBlock ? `${header}\n\n${snapshotBlock}` : header;
 }
 
 /**
@@ -655,8 +653,6 @@ export function createTurnAutoCompactController(
     options.tier1MinOutputBytes ?? DEFAULT_TIER1_STUB_MIN_BYTES;
   const tier2KeepRecentRounds =
     options.tier2KeepRecentRounds ?? DEFAULT_TIER2_KEEP_RECENT_TOOL_ROUNDS;
-  const safeRecoveryMarginPercent =
-    options.safeRecoveryMarginPercent ?? DEFAULT_SAFE_RECOVERY_MARGIN_PERCENT;
   const cooldownRounds =
     options.cooldownRounds ?? DEFAULT_TIER2_COOLDOWN_ROUNDS;
   const cooldownDeltaRatio =
@@ -708,45 +704,32 @@ export function createTurnAutoCompactController(
         return { kind: "noop", state: input.state, usage: initialUsage };
       }
 
-      // 第一级：零模型调用的旧工具大输出/图片存根折叠。
-      // 优先保留最近 tier1KeepRecentRounds（默认 3）轮不动；若折叠后仍未回落至安全恢复线，
-      // 在升级到第二级模型调用前，先沿轮次边界逐轮放宽至至少保留最新 1 轮完整输出。
-      const safeRecoveryPercent = Math.max(
-        10,
-        thresholdPercent - safeRecoveryMarginPercent
-      );
-      const safeRecoveryTokens = Math.floor(
-        (windowTokens * safeRecoveryPercent) / 100
-      );
+      // 第一级：零模型调用的旧工具大输出/图片存根折叠（ADR 0047，spec §4）。
+      // 保留最近 tier1KeepRecentRounds（默认 3）个工具轮次不动，仅折叠更早轮次的大输出与内联图片；
+      // 若折叠后上下文用量已回落至触发水位以下（< thresholdTokens），立即继续下一轮生成，不升级第二级。
       let afterTier1State: TurnContextState = input.state;
       let totalFoldedCalls = 0;
       let totalStrippedImages = 0;
       let usageAfterTier1 = initialUsage;
-      const startKeep = Math.min(
-        tier1KeepRecentRounds,
-        Math.max(1, input.state.toolRounds.length)
-      );
-      for (let keep = startKeep; keep >= 1; keep -= 1) {
-        const folded = foldToolRoundOutputs(afterTier1State.toolRounds, {
-          keepRecentRounds: keep,
-          minOutputBytes: tier1MinOutputBytes,
-        });
-        if (folded.foldedCalls > 0) {
-          totalFoldedCalls += folded.foldedCalls;
-          totalStrippedImages += folded.strippedImages;
-          afterTier1State = { ...afterTier1State, toolRounds: folded.rounds };
-          input.onStateUpdated?.(afterTier1State);
-          usageAfterTier1 = input.measureUsage(afterTier1State);
-        }
-        if (usageAfterTier1.tokens < safeRecoveryTokens) {
-          return {
-            kind: "tier1",
-            state: afterTier1State,
-            usageAfter: usageAfterTier1,
-            foldedCalls: totalFoldedCalls,
-            strippedImages: totalStrippedImages,
-          };
-        }
+      const folded = foldToolRoundOutputs(afterTier1State.toolRounds, {
+        keepRecentRounds: tier1KeepRecentRounds,
+        minOutputBytes: tier1MinOutputBytes,
+      });
+      if (folded.foldedCalls > 0) {
+        totalFoldedCalls = folded.foldedCalls;
+        totalStrippedImages = folded.strippedImages;
+        afterTier1State = { ...afterTier1State, toolRounds: folded.rounds };
+        input.onStateUpdated?.(afterTier1State);
+        usageAfterTier1 = input.measureUsage(afterTier1State);
+      }
+      if (usageAfterTier1.tokens < thresholdTokens) {
+        return {
+          kind: "tier1",
+          state: afterTier1State,
+          usageAfter: usageAfterTier1,
+          foldedCalls: totalFoldedCalls,
+          strippedImages: totalStrippedImages,
+        };
       }
 
       // 冷却保护：防止高基线（如大系统提示）下连续原地空转调用摘要模型
@@ -781,13 +764,13 @@ export function createTurnAutoCompactController(
         };
       }
 
-      // 准备第二级回合内压缩范围与配对保留边界
+      // 准备第二级回合内压缩范围与配对保留边界：
+      // 仅将实际尚未被归纳的 priorTimelineItems 计作可压缩前序历史；
+      // 单独的 priorSummary 不构成新的可归纳内容，避免空 timelineItems 调摘要模型或落盘 0-compacted 检查点。
       const priorTimelineItems =
         input.buildPriorTimelineItems?.() ??
         formatPrefixModelMessagesForCompactor(afterTier1State.prefixMessages);
-      const hasPriorContext =
-        priorTimelineItems.length > 0 ||
-        Boolean(afterTier1State.priorSummary?.trim());
+      const hasPriorContext = priorTimelineItems.length > 0;
       const retainedBudgetTokens = Math.max(
         256,
         Math.floor(thresholdTokens * 0.45)

@@ -187,7 +187,7 @@ async function collect(
 describe("子代理长工具循环静默两级自动减负与用量记账（ADR 0047）", () => {
   it("按子代理独立模型窗口触发第一级零成本存根折叠并支持 read_tool_result 补读；关闭自动压缩时不触发", async () => {
     const mainProfile = profileWithWindow("main-p", "main-huge", 128_000);
-    const subProfile = profileWithWindow("sub-p", "sub-small", 4_200);
+    const subProfile = profileWithWindow("sub-p", "sub-small", 4_800);
     const persistence = memoryStore();
 
     const bigPayload1 = `SUB_SECRET_HEAD_1\n${"const subRow1 = 'abcdefghij1234567890';\n".repeat(120)}SUB_SECRET_TAIL_1`;
@@ -205,7 +205,16 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
         const tag = (args as { tag?: string }).tag;
         if (tag === "big1") return { output: bigPayload1, isError: false };
         if (tag === "big2") return { output: bigPayload2, isError: false };
-        return { output: `短输出-${tag}`, isError: false };
+        if (tag === "small3") {
+          return {
+            output: `中等输出-${tag} ${"sub_context_pad_item ".repeat(30)}`,
+            isError: false,
+          };
+        }
+        return {
+          output: `中等输出-${tag} ${"sub_context_pad_item ".repeat(90)}`,
+          isError: false,
+        };
       },
     };
 
@@ -258,39 +267,53 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
           };
         }
         if (subStep === 4) {
+          return {
+            stream: toolCallStream([
+              { id: "d1-c4", name: "fetch_blob", input: { tag: "small4" } },
+            ]),
+          };
+        }
+        if (subStep === 5) {
           return { stream: textStream("关闭开关时的报告") };
         }
 
-        // 第二次委派（autoCompactEnabled = true）：触发 Tier-1 存根折叠并补读
-        if (subStep === 5) {
+        // 第二次委派（autoCompactEnabled = true）：第 4 轮后触发 Tier-1 存根折叠（保最近 3 轮不动）并补读
+        if (subStep === 6) {
           return {
             stream: toolCallStream([
               { id: "d2-c1", name: "fetch_blob", input: { tag: "big1" } },
             ]),
           };
         }
-        if (subStep === 6) {
+        if (subStep === 7) {
           return {
             stream: toolCallStream([
               { id: "d2-c2", name: "fetch_blob", input: { tag: "big2" } },
             ]),
           };
         }
-        if (subStep === 7) {
+        if (subStep === 8) {
           return {
             stream: toolCallStream([
               { id: "d2-c3", name: "fetch_blob", input: { tag: "small3" } },
             ]),
           };
         }
-        if (subStep === 8) {
+        if (subStep === 9) {
+          return {
+            stream: toolCallStream([
+              { id: "d2-c4", name: "fetch_blob", input: { tag: "small4" } },
+            ]),
+          };
+        }
+        if (subStep === 10) {
           const promptText = JSON.stringify(options.prompt);
           const match = /ref=([0-9a-f-]+)/i.exec(promptText);
           capturedRef = match?.[1] ?? "";
           return {
             stream: toolCallStream([
               {
-                id: "d2-c4",
+                id: "d2-c5",
                 name: "read_tool_result",
                 input: { ref: capturedRef, offset: 0, limit: 2048 },
               },
@@ -320,15 +343,15 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
     });
     const task = manager.create({ workspacePath: "C:/work/sub-tier1" });
 
-    // 1) 自动压缩关闭：旧大输出原文完整保留在子代理第 4 次请求的 prompt 中
+    // 1) 自动压缩关闭：旧大输出原文完整保留在子代理第 5 次请求的 prompt 中
     await collect(
       task.sendMessage({ text: "先关闭自动压缩跑一次", profile: mainProfile })
     );
-    const disabledPrompt = JSON.stringify(subModel.doStreamCalls[3]?.prompt);
+    const disabledPrompt = JSON.stringify(subModel.doStreamCalls[4]?.prompt);
     expect(disabledPrompt).toContain("SUB_SECRET_HEAD_1");
     expect(disabledPrompt).not.toContain("[已折叠旧工具输出]");
 
-    // 2) 开启自动压缩：主模型窗口很大（128k），但子代理按独立模型窗口（4.2k）触发第一级折叠
+    // 2) 开启自动压缩：主模型窗口很大（128k），但子代理按独立模型窗口（5.4k）在第 4 轮后触发第一级折叠
     autoCompactEnabled = true;
     const events = await collect(
       task.sendMessage({ text: "开启自动压缩再跑一次", profile: mainProfile })
@@ -341,20 +364,21 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
     expect(events.some((e) => e.type === "auto-compact-end")).toBe(false);
     expect(persistence.listCompactCheckpoints(task.id)).toHaveLength(0);
 
-    // 第 8 次调用（第二轮委派的第 4 步）中，较早大输出已折叠为带 ref 的存根
-    const foldedPrompt = JSON.stringify(subModel.doStreamCalls[7]?.prompt);
+    // 第 10 次调用（第二轮委派的第 5 步）中，较早大输出 big1 已折叠为带 ref 的存根，最近 3 轮原样保留
+    const foldedPrompt = JSON.stringify(subModel.doStreamCalls[9]?.prompt);
     expect(foldedPrompt).toContain("[已折叠旧工具输出]");
     expect(foldedPrompt).toContain("read_tool_result");
     expect(foldedPrompt).not.toContain("SUB_SECRET_HEAD_1");
+    expect(foldedPrompt).toContain("SUB_SECRET_HEAD_2");
     expect(capturedRef).not.toBe("");
 
-    // 第 9 次调用收到 read_tool_result 补读回来的子代理快照原内容
-    const afterReadPrompt = JSON.stringify(subModel.doStreamCalls[8]?.prompt);
+    // 第 11 次调用收到 read_tool_result 补读回来的子代理快照原内容
+    const afterReadPrompt = JSON.stringify(subModel.doStreamCalls[10]?.prompt);
     expect(afterReadPrompt).toContain("SUB_SECRET_HEAD_1");
   });
 
   it("子代理配置为跟随主任务模型（resolveModel 返回 null）时，按主任务当前模型窗口触发减负；未配置窗口时回退默认窗口不误触发", async () => {
-    const mainSmallProfile = profileWithWindow("main-p", "main-small", 4_200);
+    const mainSmallProfile = profileWithWindow("main-p", "main-small", 4_800);
     const defaultWindowProfile = profileWithWindow(
       "default-p",
       "custom-unknown-model"
@@ -372,7 +396,16 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
         const tag = (args as { tag?: string }).tag;
         if (tag === "big1") return { output: bigPayload1, isError: false };
         if (tag === "big2") return { output: bigPayload2, isError: false };
-        return { output: `短-${tag}`, isError: false };
+        if (tag === "small3") {
+          return {
+            output: `中等-${tag} ${"follow_pad_item ".repeat(30)}`,
+            isError: false,
+          };
+        }
+        return {
+          output: `中等-${tag} ${"follow_pad_item ".repeat(110)}`,
+          isError: false,
+        };
       },
     };
 
@@ -399,7 +432,7 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
     const subModel = new MockLanguageModelV4({
       doStream: async () => {
         subStep += 1;
-        const roundInRun = ((subStep - 1) % 4) + 1;
+        const roundInRun = ((subStep - 1) % 5) + 1;
         if (roundInRun === 1) {
           return {
             stream: toolCallStream([
@@ -433,6 +466,17 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
             ]),
           };
         }
+        if (roundInRun === 4) {
+          return {
+            stream: toolCallStream([
+              {
+                id: `f-${subStep}-c4`,
+                name: "fetch_blob",
+                input: { tag: "small4" },
+              },
+            ]),
+          };
+        }
         return { stream: textStream(`跟随主模型子代理报告-${subStep}`) };
       },
     });
@@ -453,7 +497,7 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
     });
     const task = manager.create({ workspacePath: "C:/work/sub-follow" });
 
-    // 1) 主模型小窗口 4.2k：较早大输出被折叠，近期大输出保持原样
+    // 1) 主模型小窗口 5.4k：第 4 轮后较早大输出被折叠，最近 3 轮大输出保持原样
     await collect(
       task.sendMessage({
         text: "委派给跟随主模型的子代理",
@@ -461,10 +505,10 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
       })
     );
 
-    const fourthSubPrompt = JSON.stringify(subModel.doStreamCalls[3]?.prompt);
-    expect(fourthSubPrompt).toContain("[已折叠旧工具输出]");
-    expect(fourthSubPrompt).not.toContain("FOLLOW_MAIN_ROUND1");
-    expect(fourthSubPrompt).toContain("FOLLOW_MAIN_ROUND2");
+    const fifthSubPrompt = JSON.stringify(subModel.doStreamCalls[4]?.prompt);
+    expect(fifthSubPrompt).toContain("[已折叠旧工具输出]");
+    expect(fifthSubPrompt).not.toContain("FOLLOW_MAIN_ROUND1");
+    expect(fifthSubPrompt).toContain("FOLLOW_MAIN_ROUND2");
     expect(subModel.doGenerateCalls).toHaveLength(0);
 
     // 2) 主模型未配置窗口（回退默认 128k）：同等规模不触发折叠
@@ -475,16 +519,16 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
       })
     );
 
-    const eighthSubPrompt = JSON.stringify(subModel.doStreamCalls[7]?.prompt);
-    expect(eighthSubPrompt).not.toContain("[已折叠旧工具输出]");
-    expect(eighthSubPrompt).toContain("FOLLOW_MAIN_ROUND1");
-    expect(eighthSubPrompt).toContain("FOLLOW_MAIN_ROUND2");
+    const tenthSubPrompt = JSON.stringify(subModel.doStreamCalls[9]?.prompt);
+    expect(tenthSubPrompt).not.toContain("[已折叠旧工具输出]");
+    expect(tenthSubPrompt).toContain("FOLLOW_MAIN_ROUND1");
+    expect(tenthSubPrompt).toContain("FOLLOW_MAIN_ROUND2");
     expect(subModel.doGenerateCalls).toHaveLength(0);
   });
 
   it("第二级静默结构化交接：保留委派说明、子代理自身完整工作计划与最近配对工具轮次，剔除早期原始输出，记账与记录严格隔离", async () => {
     const mainProfile = profileWithWindow("main-p", "main-big", 128_000);
-    const subProfile = profileWithWindow("sub-p", "sub-tight", 4_800);
+    const subProfile = profileWithWindow("sub-p", "sub-tight", 5_600);
     const persistence = memoryStore();
 
     const makeLargeOutput = (tag: string) =>
@@ -849,7 +893,7 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
 
   it("子代理内部摘要请求遇非中断故障时回退确定性紧急瘦身，保留委派说明与子代理计划并顺利产出最终报告", async () => {
     const mainProfile = profileWithWindow("main-p", "main-big", 128_000);
-    const subProfile = profileWithWindow("sub-p", "sub-fallback", 4_800);
+    const subProfile = profileWithWindow("sub-p", "sub-fallback", 5_600);
     const persistence = memoryStore();
 
     const makeLargeOutput = (tag: string) =>
@@ -994,7 +1038,7 @@ describe("子代理长工具循环静默两级自动减负与用量记账（ADR 
 
   it("父任务触发 AbortSignal 时，子代理正在进行的内部摘要压缩随委派立即中止且不回退继续生成", async () => {
     const mainProfile = profileWithWindow("main-p", "main-big", 128_000);
-    const subProfile = profileWithWindow("sub-p", "sub-abort", 4_800);
+    const subProfile = profileWithWindow("sub-p", "sub-abort", 5_600);
     const persistence = memoryStore();
 
     const makeLargeOutput = (tag: string) =>

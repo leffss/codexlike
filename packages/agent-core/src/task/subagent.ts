@@ -96,6 +96,42 @@ import type { TaskEvent } from "./types";
 /** spawn_subagent 工具名（子代理工具集按此名剔除，防递归） */
 export const SUBAGENT_TOOL_NAME = "spawn_subagent";
 
+/** spawn_subagent 工具定义元数据（主任务运行时与冷态上下文用量估算共用同一 schema，避免漂移） */
+export const SUBAGENT_TOOL_SCHEMA: Omit<ToolDefinition, "execute"> = {
+  name: SUBAGENT_TOOL_NAME,
+  description:
+    "复杂多步骤任务中，主动委派可独立的调查、跨模块定位、实现、验证或审查；跨多文件探索优先委派，单点已知查询和小修改直接做。" +
+    "子代理拥有独立上下文与完整工具集（不可再委派），看不到主任务历史，完成后返回中文文本报告。" +
+    "独立任务应在同一响应中调用多个 spawn_subagent 实现并行（并发上限见设置页），有依赖的任务须等前置报告后有序推进；不重复已委派的调查。" +
+    "task 必须自包含目标、范围、线索、约束与期望输出；写入任务明确限定独占文件，避免并行写入冲突，遵守现有权限与审批，不得越权。" +
+    "同轮工具派发后，轮末等待全部子代理报告再继续主模型，不是真异步，不支持跨轮后台通知。" +
+    "失败时诚实说明未完成部分，根据错误修正任务重试或由主任务接手，不得伪造完成或验证证据。",
+  parameters: {
+    type: "object",
+    properties: {
+      task: {
+        type: "string",
+        description:
+          "自包含的任务描述：目标、范围、线索、约束与期望输出；涉及写入时列明独占文件和权限边界。",
+      },
+    },
+    required: ["task"],
+    additionalProperties: false,
+  },
+  // 委派本身是元操作：readonly 下放行（子代理内部工具仍受审批模式约束）
+  permission: "readonly",
+};
+
+/** 供未实例化冷任务的上下文用量估算使用的 spawn_subagent 只读 schema 存根 */
+export function createColdSubagentToolStub(): ToolDefinition {
+  return {
+    ...SUBAGENT_TOOL_SCHEMA,
+    async execute() {
+      throw new Error("cold-estimate");
+    },
+  };
+}
+
 /** 仅供拥有内置委派工具的主模型使用，不写入共享资源快照或子代理角色指令。 */
 export const SUBAGENT_DELEGATION_POLICY = [
   "## 子代理委派策略",
@@ -966,28 +1002,7 @@ export function createSubagentOrchestrator(
   }
 
   const tool: ToolDefinition = {
-    name: SUBAGENT_TOOL_NAME,
-    description:
-      "复杂多步骤任务中，主动委派可独立的调查、跨模块定位、实现、验证或审查；跨多文件探索优先委派，单点已知查询和小修改直接做。" +
-      "子代理拥有独立上下文与完整工具集（不可再委派），看不到主任务历史，完成后返回中文文本报告。" +
-      "独立任务应在同一响应中调用多个 spawn_subagent 实现并行（并发上限见设置页），有依赖的任务须等前置报告后有序推进；不重复已委派的调查。" +
-      "task 必须自包含目标、范围、线索、约束与期望输出；写入任务明确限定独占文件，避免并行写入冲突，遵守现有权限与审批，不得越权。" +
-      "同轮工具派发后，轮末等待全部子代理报告再继续主模型，不是真异步，不支持跨轮后台通知。" +
-      "失败时诚实说明未完成部分，根据错误修正任务重试或由主任务接手，不得伪造完成或验证证据。",
-    parameters: {
-      type: "object",
-      properties: {
-        task: {
-          type: "string",
-          description:
-            "自包含的任务描述：目标、范围、线索、约束与期望输出；涉及写入时列明独占文件和权限边界。",
-        },
-      },
-      required: ["task"],
-      additionalProperties: false,
-    },
-    // 委派本身是元操作：readonly 下放行（子代理内部工具仍受审批模式约束）
-    permission: "readonly",
+    ...SUBAGENT_TOOL_SCHEMA,
     async execute(args, context) {
       if (context.signal?.aborted)
         return { output: "委派已取消，未执行", isError: true };

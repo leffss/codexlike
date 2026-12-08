@@ -74,20 +74,6 @@ export function evaluateContextWarning(
   const autoCompactEnabled = options?.autoCompactEnabled;
   const postCompact = options?.postCompact === true;
 
-  if (autoCompactEnabled === true) {
-    if (!postCompact || ratio <= threshold) {
-      return null;
-    }
-    return {
-      estimatedTokens,
-      contextWindowTokens: windowTokens,
-      ratio,
-      message:
-        `压缩后上下文用量仍高于设定水位：约 ${estimatedTokens} / ${windowTokens} tokens（${percent}%），` +
-        "当前保留内容或单轮输入较大，可减少保留轮数、开启新任务或切换更大窗口模型",
-    };
-  }
-
   if (postCompact && ratio > threshold) {
     return {
       estimatedTokens,
@@ -99,7 +85,7 @@ export function evaluateContextWarning(
     };
   }
 
-  if (ratio < threshold) {
+  if (autoCompactEnabled === true || ratio < threshold) {
     return null;
   }
 

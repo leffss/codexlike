@@ -19,7 +19,7 @@ import { listenMock } from "./mock-server";
 /**
  * 子代理恢复数据面（ADR 0021 票 03）：重启后子代理记录随初始 history 一次性
  * 到达 UI 侧——view 载荷的并行 subagents 字段（骨架+逐轮消息+工具调用一次读出，
- * 含重启收尾补记的 interrupted 骨架）；compact 替换 history 时并行字段保留。
+ * 含重启收尾补记的 interrupted 骨架）；compact 追加检查点后原始 history 与并行字段均保留。
  * 接缝：tasks:view IPC（与 exit-recovery 同款 mock 装配）+ close → 重开库 →
  * createLiveTasks → view 的等价重启路径。
  */
@@ -186,7 +186,7 @@ async function setup() {
   };
 }
 
-it("重启恢复：子代理骨架/逐轮消息/工具调用随初始 view 一次读出（含 interrupted 骨架），compact 替换 history 后并行字段保留", async () => {
+it("重启恢复：子代理骨架/逐轮消息/工具调用随初始 view 一次读出（含 interrupted 骨架），compact 追加检查点后历史与并行字段均保留", async () => {
   const app = await setup();
   const started = await invoke("tasks:start", {
     requestId: "sub-recovery",

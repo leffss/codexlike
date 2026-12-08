@@ -2,6 +2,7 @@ import type {
   CompactCheckpointRecord,
   GoalVerificationRecord,
   InteractionRecord,
+  QuestionAnswerSnapshot,
   SubagentSnapshot,
   TaskEvent,
   StoredMessage,
@@ -52,6 +53,10 @@ interface SegmentBase {
 export interface UserSegment extends SegmentBase {
   kind: "user";
   content: string;
+  /** 本条消息附带的 @文件引用路径（不携带大体积正文，供导出保留文件引用线索） */
+  mentions?: { path: string }[];
+  /** 本轮已提交的用户问答快照（供导出完整留档） */
+  questionAnswers?: QuestionAnswerSnapshot[];
 }
 
 /** 正文段：一轮回复内的一段 assistant 正文（被工具卡隔断的正文各自成段） */
@@ -718,7 +723,19 @@ function messageSegments(
   };
   switch (message.role) {
     case "user":
-      return [{ ...base, kind: "user", content: message.content }];
+      return [
+        {
+          ...base,
+          kind: "user",
+          content: message.content,
+          ...(message.mentions && message.mentions.length > 0
+            ? { mentions: message.mentions.map(({ path }) => ({ path })) }
+            : {}),
+          ...(message.questionAnswers && message.questionAnswers.length > 0
+            ? { questionAnswers: message.questionAnswers }
+            : {}),
+        },
+      ];
     case "assistant": {
       const restored: MessageSegment[] = [];
       // 思考段（终态全文）：id 与流式 segmentId 同一命名惯例，恢复与流式同构
@@ -821,6 +838,13 @@ export function applyTaskEvent(
         responseId: null,
         at: nowEpoch(),
         content: event.message.content,
+        ...(event.message.mentions && event.message.mentions.length > 0
+          ? { mentions: event.message.mentions.map(({ path }) => ({ path })) }
+          : {}),
+        ...(event.message.questionAnswers &&
+        event.message.questionAnswers.length > 0
+          ? { questionAnswers: event.message.questionAnswers }
+          : {}),
       });
 
     case "task-auto-approve-changed":

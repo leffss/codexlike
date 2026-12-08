@@ -11,26 +11,22 @@ import type {
 import {
   assembleCheckpointModelContext,
   formatLiveContextSnapshot,
+  type LiveContextSnapshotInput,
 } from "../context/checkpoint-context";
 import {
-  buildOverheadSignature,
   computeContextUsage,
   estimateModelMessagesTokens,
-  estimateToolsSchemaTokens,
   type ContextUsageSnapshot,
 } from "../context/context-usage";
-import { estimateTokens } from "../context/tokens";
 import { createQuestionsTool } from "../interaction/questions";
+import { createUpdatePlanTool } from "../tools/update-plan";
+import { createColdSubagentToolStub, type SubagentsConfig } from "./subagent";
 import {
-  createUpdatePlanTool,
-  PLAN_USAGE_POLICY,
-  TOOL_STYLE_POLICY,
-} from "../tools/update-plan";
-import {
-  SPAWN_TERMINAL,
-  TERMINAL_USAGE_POLICY,
-} from "../tools/terminal-sessions";
-import { SUBAGENT_DELEGATION_POLICY, type SubagentsConfig } from "./subagent";
+  assembleMainTaskTools,
+  buildTaskLiveSnapshot,
+  computeMainTaskOverhead,
+  resolveTaskCollaborationMode,
+} from "./task-context-assembly";
 import { taskUsageTokens } from "../goal/budget";
 import {
   GOAL_STATUS_NAMES,
@@ -269,6 +265,17 @@ export interface TaskManager {
     taskId: string,
     options?: { resourceSnapshot?: AgentResourceSnapshot }
   ): ContextUsageSnapshot;
+  /**
+   * 组装任务活跃现场快照输入（单一来源，供 desktop /status 等复用，避免与 agent-core 估算漂移）。
+   */
+  liveContextSnapshot(
+    taskId: string,
+    options?: {
+      messages?: readonly StoredMessage[];
+      toolCalls?: readonly ToolCallRecord[];
+      runningTerminals?: readonly TerminalSessionRecord[];
+    }
+  ): LiveContextSnapshotInput;
   /** /rename：更新标题并落库；不存在返回 null */
   rename(taskId: string, title: string): TaskRecord | null;
   /** /archive：archived=true 记归档时间，false 取消归档；不存在返回 null */
@@ -927,6 +934,23 @@ export function createTaskManager(
       return cache.get(taskId)?.resourceState ?? { active: null, last: null };
     },
 
+    liveContextSnapshot(taskId, snapshotOptions) {
+      const messages =
+        snapshotOptions?.messages ?? persistence.listMessages(taskId);
+      const toolCalls =
+        snapshotOptions?.toolCalls ?? persistence.listToolCalls(taskId);
+      const runningTerminals =
+        snapshotOptions?.runningTerminals ??
+        options.terminalSessions?.sessionsFor(taskId);
+      return buildTaskLiveSnapshot({
+        taskId,
+        persistence,
+        messages,
+        toolCalls,
+        runningTerminals,
+      });
+    },
+
     contextUsage(taskId, query) {
       const cached = cache.get(taskId);
       if (cached !== undefined) {
@@ -948,80 +972,55 @@ export function createTaskManager(
         typeof options.tools === "function"
           ? options.tools()
           : (options.tools ?? []);
-      const toolsByName = new Map<string, ToolDefinition>(
-        baseTools.map((tool) => [tool.name, tool])
-      );
       const questionsStub = createQuestionsTool(() =>
         Promise.reject(new Error("cold-estimate"))
       );
       const planStub = createUpdatePlanTool();
-      if (!toolsByName.has(questionsStub.name)) {
-        toolsByName.set(questionsStub.name, questionsStub);
-      }
-      if (!toolsByName.has(planStub.name)) {
-        toolsByName.set(planStub.name, planStub);
-      }
-      toolsByName.set(
-        "read_tool_result",
-        createReadToolResultTool(persistence, taskId)
-      );
-      if (query?.resourceSnapshot) {
-        for (const tool of query.resourceSnapshot.createExecution("main")
-          .tools) {
-          if (!toolsByName.has(tool.name)) toolsByName.set(tool.name, tool);
-        }
-      }
-      const systemText = [
-        systemPromptFor?.(record) ?? "",
-        query?.resourceSnapshot?.systemPrompt ?? "",
-        PLAN_USAGE_POLICY,
-        toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
-        options.subagents !== undefined ? SUBAGENT_DELEGATION_POLICY : "",
-        TOOL_STYLE_POLICY,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-      const toolsList = [...toolsByName.values()];
-      const systemTokens = estimateTokens(systemText);
-      const toolsTokens = estimateToolsSchemaTokens(toolsList);
+      const subagentStub =
+        options.subagents !== undefined
+          ? createColdSubagentToolStub()
+          : undefined;
+      const resourceTools = query?.resourceSnapshot
+        ? query.resourceSnapshot.createExecution("main").tools
+        : [];
+      const toolsByName = assembleMainTaskTools({
+        baseTools,
+        questionsTool: questionsStub,
+        planTool: planStub,
+        readToolResultTool: createReadToolResultTool(persistence, taskId),
+        subagentTool: subagentStub,
+        resourceTools,
+        strictConflicts: false,
+      });
       const messages = persistence.listMessages(taskId);
       const checkpoints = persistence.listCompactCheckpoints(taskId);
       const toolCalls = persistence.listToolCalls(taskId);
-      const runningTerminals = (
-        options.terminalSessions?.sessionsFor(taskId) ??
-        persistence.listTerminalSessions(taskId)
-      ).filter((session) => session.status === "running");
-      const goal = persistence.listGoals(taskId).at(-1) ?? null;
-      const goalVerifications =
-        goal === null
-          ? []
-          : persistence
-              .listGoalVerifications(taskId)
-              .filter((item) => item.goalId === goal.id);
+      const overhead = computeMainTaskOverhead({
+        baseSystemPrompt: systemPromptFor?.(record) ?? "",
+        resourceSystemPrompt: query?.resourceSnapshot?.systemPrompt ?? "",
+        collaborationMode: resolveTaskCollaborationMode(
+          persistence,
+          taskId,
+          messages
+        ),
+        toolsByName,
+        subagentTool: subagentStub,
+      });
       const assembled = assembleCheckpointModelContext({
         messages,
         checkpoints,
         toolCalls,
-        liveSnapshot: {
+        liveSnapshot: buildTaskLiveSnapshot({
+          taskId,
+          persistence,
+          messages,
           toolCalls,
-          resolveFullToolArguments: (call) =>
-            call.snapshot?.ref
-              ? persistence.toolResultSnapshot(taskId, call.snapshot.ref)
-                  ?.arguments
-              : undefined,
-          runningTerminals,
-          goal,
-          goalVerifications,
-          priorMessagesForPlan: messages,
-        },
+          runningTerminals: options.terminalSessions?.sessionsFor(taskId),
+        }),
       });
       return computeContextUsage({
-        overheadTokens: systemTokens + toolsTokens,
-        overheadSignature: buildOverheadSignature({
-          systemTokens,
-          tools: toolsList,
-          toolsTokens,
-        }),
+        overheadTokens: overhead.overheadTokens,
+        overheadSignature: overhead.overheadSignature,
         messagesTokens: estimateModelMessagesTokens(assembled.modelMessages),
         checkpointId: assembled.latestCheckpoint?.id ?? null,
         anchor: null,

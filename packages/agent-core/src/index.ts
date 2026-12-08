@@ -272,11 +272,15 @@ export type {
 export {
   TURN_TOOL_TRAJECTORY_MAX_BYTES,
   assembleCheckpointModelContext,
+  composeActiveContextSnapshotBlock,
   composeCheckpointModelPayload,
+  composeCompactSummaryPayload,
   estimateAssembledHistoryTokens,
+  filterIntraTurnRetainedToolCalls,
   formatLiveContextSnapshot,
   formatTurnToolTrajectory,
   groupMessageExchanges,
+  retainedToolCallsForExchange,
   sliceRetainedMessagesFromCheckpoint,
   summarizeToolCallArguments,
 } from "./context/checkpoint-context";

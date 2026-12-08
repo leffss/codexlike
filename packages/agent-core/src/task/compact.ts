@@ -2,8 +2,10 @@ import { generateText, type LanguageModel, type LanguageModelUsage } from "ai";
 
 import {
   assembleCheckpointModelContext,
+  composeCompactSummaryPayload,
   estimateAssembledHistoryTokens,
   groupMessageExchanges,
+  retainedToolCallsForExchange,
   sliceRetainedMessagesFromCheckpoint,
   summarizeToolCallArguments,
   type LiveContextSnapshotInput,
@@ -204,7 +206,11 @@ export function prepareCompactHistory(
     for (const msg of turnMessages) {
       msgTokens += estimateTokens(composeStoredMessageContent(msg));
       if (msg.role === "user" || msg.role === "goal-continuation") {
-        for (const call of toolCallsByStartId.get(msg.id) ?? []) {
+        for (const call of retainedToolCallsForExchange(
+          msg,
+          toolCallsByStartId,
+          latestCheckpoint
+        )) {
           rawToolTokens +=
             estimateTokens(call.arguments) + estimateTokens(call.output);
         }
@@ -276,10 +282,11 @@ export function prepareCompactHistory(
   const timelineItems: string[] = [];
   for (const exchange of olderExchanges) {
     const head = exchange[0];
-    const exchangeCalls =
-      head && (head.role === "user" || head.role === "goal-continuation")
-        ? (toolCallsByStartId.get(head.id) ?? [])
-        : [];
+    const exchangeCalls = retainedToolCallsForExchange(
+      head,
+      toolCallsByStartId,
+      latestCheckpoint
+    );
     olderToolCalls.push(...exchangeCalls);
 
     if (head) {
@@ -458,10 +465,11 @@ export function formatPriorHistoryForCompactor(options: {
   const timelineItems: string[] = [];
   for (const exchange of exchanges) {
     const head = exchange[0];
-    const exchangeCalls =
-      head && (head.role === "user" || head.role === "goal-continuation")
-        ? (toolCallsByStartId.get(head.id) ?? [])
-        : [];
+    const exchangeCalls = retainedToolCallsForExchange(
+      head,
+      toolCallsByStartId,
+      latestCheckpoint
+    );
     olderToolCalls.push(...exchangeCalls);
     if (head) {
       timelineItems.push(formatMessageForCompactor(head));
@@ -679,7 +687,7 @@ export async function compactHistory({
   // 同口径校验是否真正释放空间：保留轮次（含其工具轨迹简表）与宿主活跃现场快照在前后两侧保持同一基线，
   // 差异严格对应「被归纳区间的旧摘要 + 消息 + 原始工具输出」被替换为「新四栏摘要」的净变化。
   const summaryOnlyPayloadTokens = estimateTokens(
-    `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${summary}\n</compact-summary>`
+    composeCompactSummaryPayload(summary)
   );
   const nonSummaryAfterTokens = Math.max(
     0,
@@ -690,9 +698,7 @@ export async function compactHistory({
     0
   );
   const priorSummaryTokens = history.priorSummary
-    ? estimateTokens(
-        `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${history.priorSummary}\n</compact-summary>`
-      )
+    ? estimateTokens(composeCompactSummaryPayload(history.priorSummary))
     : 0;
   const olderToolRawTokens = history.olderToolCalls.reduce(
     (sum, call) =>

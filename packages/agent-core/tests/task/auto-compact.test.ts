@@ -227,10 +227,10 @@ describe("AgentTask 主任务跨轮与单回合两级自动上下文压缩（ADR
   });
 
   it("单回合第一级零成本存根折叠：折叠旧大输出与旧截图二进制、零摘要调用，且模型可用 read_tool_result 补读原快照", async () => {
-    const profile = profileWithWindow(4200);
+    const profile = profileWithWindow(6000);
     const persistence = memoryStore();
-    const bigPayload1 = `SECRET_LINE_ONE\n${"const dataRow = 'abcdefghij1234567890';\n".repeat(120)}SECRET_TAIL_ONE`;
-    const bigPayload2 = `ROUND2_START\n${"const otherRow = '0987654321zyxwvutsrq';\n".repeat(120)}ROUND2_END`;
+    const bigPayload1 = `SECRET_LINE_ONE\n${"const dataRow = 'abcdefghij1234567890';\n".repeat(150)}SECRET_TAIL_ONE`;
+    const bigPayload2 = `ROUND2_START\n${"const otherRow = '0987654321zyxwvutsrq';\n".repeat(100)}ROUND2_END`;
 
     const tools: ToolDefinition[] = [
       {
@@ -245,7 +245,10 @@ describe("AgentTask 主任务跨轮与单回合两级自动上下文压缩（ADR
           const tag = (args as { tag?: string }).tag;
           if (tag === "big1") return { output: bigPayload1, isError: false };
           if (tag === "big2") return { output: bigPayload2, isError: false };
-          return { output: `短输出-${tag}`, isError: false };
+          return {
+            output: `中等输出-${tag} ${"context_pad_item ".repeat(75)}`,
+            isError: false,
+          };
         },
       },
       {
@@ -830,5 +833,68 @@ describe("AgentTask 主任务跨轮与单回合两级自动上下文压缩（ADR
     expect(lastPromptText).toContain("重构全部模块并通过全套测试");
     expect(lastPromptText).toContain("上轮判定未过：请继续补齐剩余测试");
     expect(lastPromptText).not.toContain("GOAL_ROUND1_RAW");
+  });
+
+  it("跨轮自动压缩前/后用量同口径统计：均不包含尚未归纳的本轮新用户消息，真实反映历史缩减差值", async () => {
+    const profile = profileWithWindow(5000);
+    const persistence = memoryStore();
+    let enabled = false;
+    let streamCount = 0;
+
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        streamCount += 1;
+        return { stream: textStream(`答复-${streamCount}`) };
+      },
+      doGenerate: async () => ({
+        content: [
+          {
+            type: "text",
+            text: "## 目标与用户约束\n- 精简交接\n## 已完成工作与关键产物\n- 完成首轮\n## 关键决策与已排除路径\n- 无\n## 未决事项与下一步\n- 继续",
+          },
+        ],
+        finishReason: { unified: "stop", raw: "stop" },
+        usage: usageObj(200, 40),
+        warnings: [],
+      }),
+    });
+
+    const manager = createTaskManager({
+      persistence,
+      languageModelFor: () => model,
+      autoCompactEnabled: () => enabled,
+      autoCompactThresholdPercent: () => 80, // 4000 tokens
+      compactKeepRounds: () => 0,
+      now: fakeClock(),
+    });
+    const task = manager.create({ workspacePath: "C:/work/demo" });
+
+    // 先积累一轮约 ~1400 tokens 的历史（低于 4000）
+    await collect(
+      task.sendMessage({
+        text: `PRIOR_HISTORY_CONTENT ${"历史背景内容记录。".repeat(160)}`,
+        profile,
+      })
+    );
+    const usageBeforeNewTurn = task.contextUsage().tokens;
+    expect(usageBeforeNewTurn).toBeLessThan(4000);
+
+    // 再发一条较大的新用户消息（约 ~2600 tokens），叠加后触发跨轮自动压缩
+    enabled = true;
+    await collect(
+      task.sendMessage({
+        text: `LARGE_PENDING_TURN ${"本轮新需求详细输入。".repeat(400)}`,
+        profile,
+      })
+    );
+
+    const checkpoints = persistence.listCompactCheckpoints(task.id);
+    expect(checkpoints).toHaveLength(1);
+    const cp = checkpoints[0]!;
+    // contextTokensBefore 与 contextTokensAfter 均排除本轮新用户消息，口径严格一致
+    expect(cp.contextTokensBefore).toBe(usageBeforeNewTurn);
+    expect(cp.contextTokensAfter).toBeLessThan(cp.contextTokensBefore);
+    // 压缩前记录值绝不被本轮大新消息拉高超过 4000 触发线
+    expect(cp.contextTokensBefore).toBeLessThan(4000);
   });
 });

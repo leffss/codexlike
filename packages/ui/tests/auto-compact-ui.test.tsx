@@ -1,20 +1,51 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import type { CompactCheckpointRecord } from "@codexlike/agent-core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  CompactCheckpointRecord,
+  ProviderProfile,
+  WorkbenchEntry,
+  WorkbenchTarget,
+} from "@codexlike/agent-core";
+import type {
+  CodexLikeApi,
+  ExitState,
   TaskActivity,
   TaskEventEnvelope,
+  TaskListItem,
+  TaskStatusInfo,
   TaskView,
 } from "@codexlike/desktop/ipc";
 
 import { MessageStream } from "../src/components/MessageStream";
+import { WorkspacePage } from "../src/pages/WorkspacePage";
 import { hydrateLiveTask, receiveLiveEvent } from "../src/lib/live-task";
 import { applyTaskEvent, initialTranscript } from "../src/lib/task-view";
 import { groupTurns } from "../src/lib/turn-view";
+import { createWorkspaceState } from "../src/lib/workspace-state";
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  HTMLElement.prototype.scrollIntoView = () => {};
+});
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 const baseActivity: TaskActivity = {
@@ -307,5 +338,477 @@ describe("自动压缩运行指示与消息流内联检查点（ADR 0047）", ()
     expect(
       within(cp).getByTestId("compact-checkpoint-scope").textContent
     ).toContain("回合内压缩");
+  });
+});
+
+describe("WorkspacePage 自动压缩高水位告警持久与非活动任务导出（ADR 0047）", () => {
+  const testProfile: ProviderProfile = {
+    id: "profile-1",
+    name: "测试模型",
+    baseURL: "https://example.invalid/v1",
+    apiKey: "",
+    models: [{ id: "mock-model", contextWindowTokens: 100_000 }],
+  };
+
+  function makeTaskListItem(id: string): TaskListItem {
+    return {
+      id,
+      title: `任务 ${id}`,
+      projectId: null,
+      workspacePath: `C:/work/${id}`,
+      workspaceMode: "local",
+      workspaceOriginPath: null,
+      providerProfileId: testProfile.id,
+      model: "mock-model",
+      approvalMode: "assist",
+      status: "idle",
+      archivedAt: null,
+      createdAt: "2026-12-08T08:00:00.000Z",
+      updatedAt: "2026-12-08T08:00:00.000Z",
+      mainInputTokens: 0,
+      mainOutputTokens: 0,
+      subagentInputTokens: 0,
+      subagentOutputTokens: 0,
+      activity: {
+        running: false,
+        waitingForUser: false,
+        outcome: null,
+        unread: false,
+      },
+    };
+  }
+
+  function makeWorkbenchEntry(): WorkbenchEntry {
+    return {
+      revision: 0,
+      value: {
+        text: "",
+        requestId: "draft-1",
+        preferences: {
+          providerProfileId: testProfile.id,
+          model: "mock-model",
+          thinkingEffort: "auto",
+          approvalMode: "assist",
+        },
+        questionDrafts: {},
+        readingPosition: null,
+      },
+    };
+  }
+
+  function makeStatus(estimatedContextTokens: number): TaskStatusInfo {
+    return {
+      model: "mock-model",
+      providerProfileName: testProfile.name,
+      estimatedContextTokens,
+      contextUsage: {
+        tokens: estimatedContextTokens,
+        source: "estimated",
+        anchorInputTokens: null,
+        estimatedTokens: estimatedContextTokens,
+        overheadTokens: 1000,
+        messagesTokens: Math.max(0, estimatedContextTokens - 1000),
+      },
+      contextWindowTokens: 100_000,
+      messageCount: 4,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        subagentInputTokens: 0,
+        subagentOutputTokens: 0,
+      },
+      agentsMd: null,
+      compacted: null,
+      approvalMode: "assist",
+    };
+  }
+
+  function setupWorkspace(options: {
+    statusTokens: () => number;
+    viewFor: (taskId: string) => TaskView;
+  }) {
+    const listeners = new Set<(event: TaskEventEnvelope) => void>();
+    const saveText = vi.fn(async () => ({ saved: true }));
+    const workbench = {
+      read: vi.fn(async (_target: WorkbenchTarget) => makeWorkbenchEntry()),
+      write: vi.fn(async (_target: WorkbenchTarget, entry: WorkbenchEntry) => ({
+        accepted: true,
+        entry,
+      })),
+    } satisfies CodexLikeApi["workbench"];
+
+    const api = {
+      workbench,
+      application: {
+        exitState: vi.fn(async (): Promise<ExitState> => ({
+          id: "",
+          phase: "idle",
+        })),
+        flushed: vi.fn(async () => {}),
+        onExitState: () => () => {},
+      } satisfies Partial<CodexLikeApi["application"]>,
+      agentSettings: {
+        get: vi.fn(async () => ({
+          maxToolRounds: 200,
+          maxSubagentToolRounds: 200,
+          compactKeepRounds: 3,
+          autoCompactEnabled: true,
+          contextWarningThresholdPercent: 80,
+          mcpCallTimeoutSeconds: 30,
+          mcpConnectTimeoutSeconds: 15,
+          taskConcurrencyLimit: 3,
+          modelMaxRetries: 2,
+        })),
+        set: vi.fn(),
+      },
+      files: {
+        saveText,
+      },
+      tasks: {
+        list: vi.fn(async () => [makeTaskListItem("A"), makeTaskListItem("B")]),
+        view: vi.fn(async (id: string) => options.viewFor(id)),
+        resources: vi.fn(async () => null),
+        workspaceFiles: vi.fn(async () => []),
+        status: vi.fn(async () => makeStatus(options.statusTokens())),
+        markViewed: vi.fn(async () => {}),
+        workspaceSharing: vi.fn(async () => ({
+          workspacePath: null,
+          runningTasks: [],
+        })),
+        send: vi.fn(async () => {}),
+        interrupt: vi.fn(async () => true),
+      } satisfies Partial<CodexLikeApi["tasks"]>,
+      providerProfiles: { list: vi.fn(async () => [testProfile]) },
+      projects: { list: vi.fn(async () => []) },
+      openers: {
+        list: vi.fn(async () => ({
+          openers: [{ id: "explorer", label: "资源管理器" }],
+          defaultId: "explorer",
+        })),
+        open: vi.fn(async () => ({ defaultId: "explorer" })),
+      },
+      launchState: { setWorkbenchTarget: vi.fn(async () => {}) },
+      git: {
+        status: vi.fn(async () => ({
+          isGitRepo: false,
+          branch: null,
+          files: [],
+        })),
+      },
+      terminals: {
+        listFor: vi.fn(async () => []),
+        create: vi.fn(async () => ({ ok: false as const, reason: "stub" })),
+        write: vi.fn(async () => ({ ok: false as const, reason: "stub" })),
+        resize: vi.fn(async () => {}),
+        kill: vi.fn(async () => ({ ok: false as const, reason: "stub" })),
+        subscribe: vi.fn(async (sessionId: string) => ({
+          ok: false as const,
+          reason: sessionId,
+        })),
+        unsubscribe: vi.fn(async () => {}),
+        session: vi.fn(async () => null),
+        onSessionData: vi.fn(() => () => {}),
+      },
+      onTaskEvent: (listener: (event: TaskEventEnvelope) => void) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    };
+    vi.stubGlobal("codexlike", api);
+    const state = createWorkspaceState(workbench);
+    render(
+      <WorkspacePage
+        state={state}
+        onOpenSettings={() => {}}
+        chrome={{
+          settingsButton: null,
+          themeToggle: null,
+          windowControls: null,
+        }}
+      />
+    );
+    return {
+      listeners,
+      saveText,
+      emit(envelope: TaskEventEnvelope) {
+        for (const listener of listeners) listener(envelope);
+      },
+    };
+  }
+
+  it("自动压缩后仍高于水位时，同回合后续 tool-result 与 assistant-done 刷新不得立即清掉高水位告警 toast", async () => {
+    let currentTokens = 88_000;
+    const { emit } = setupWorkspace({
+      statusTokens: () => currentTokens,
+      viewFor: (taskId) => ({
+        taskId,
+        executionId: "exec-a",
+        sequence: 1,
+        history: [],
+        subagents: [],
+        terminals: [],
+        events: [],
+        pendingInteractions: [],
+        activity: baseActivity,
+      }),
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("task-title").textContent).toBe("任务 A")
+    );
+    // 自动压缩开启且未刚完成压缩时，高水位不弹冗余提示
+    expect(screen.queryByTestId("context-warning")).toBeNull();
+
+    // 1) 回合内自动压缩落盘 compact-checkpoint，压缩后用量仍 > 80%（88,000 / 100,000）→ 弹出压缩后高水位告警
+    act(() => {
+      emit({
+        taskId: "A",
+        executionId: "exec-a",
+        sequence: 2,
+        activity: baseActivity,
+        event: {
+          type: "compact-checkpoint",
+          checkpoint: {
+            id: "cp-high-1",
+            taskId: "A",
+            trigger: "auto",
+            summary: "## 目标与用户约束\n- 继续",
+            retainedFrom: {
+              boundary: "intra-turn",
+              turnMessageId: "u1",
+              fromToolRoundId: "r1",
+            },
+            turnId: "u1",
+            afterToolRoundId: "r1",
+            messagesCompacted: 0,
+            toolRoundsCompacted: 1,
+            keptRounds: 1,
+            contextTokensBefore: 95_000,
+            contextTokensAfter: 88_000,
+            createdAt: "2026-12-08T08:01:00.000Z",
+          },
+        },
+      });
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("context-warning").textContent).toContain(
+        "压缩后上下文用量仍高于设定水位"
+      )
+    );
+
+    // 2) 同回合后续 tool-result 到达且用量仍在高水位（89,500）→ 告警必须保持可见，不被抹掉
+    currentTokens = 89_500;
+    act(() => {
+      emit({
+        taskId: "A",
+        executionId: "exec-a",
+        sequence: 3,
+        activity: baseActivity,
+        event: {
+          type: "tool-result",
+          executed: true,
+          call: {
+            id: "tc-after",
+            taskId: "A",
+            toolName: "read_file",
+            arguments: '{"path":"a.ts"}',
+            output: "ok",
+            toolRoundId: "r2",
+            isError: false,
+            createdAt: "2026-12-08T08:01:05.000Z",
+          },
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("context-warning").textContent).toContain(
+        "89500"
+      )
+    );
+
+    // 3) 同回合 assistant-done 到达且用量仍 > 80% → 告警依然保持可见
+    act(() => {
+      emit({
+        taskId: "A",
+        executionId: "exec-a",
+        sequence: 4,
+        activity: { ...baseActivity, running: false, outcome: "completed" },
+        event: {
+          type: "assistant-done",
+          message: {
+            id: "a1",
+            taskId: "A",
+            role: "assistant",
+            content: "本轮结束",
+            createdAt: "2026-12-08T08:01:06.000Z",
+          },
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("context-warning").textContent).toContain(
+        "压缩后上下文用量仍高于设定水位"
+      )
+    );
+
+    // 4) 新回合开始且用量回落到水位以内（70,000 <= 80,000）并刷新后，告警自动撤除
+    currentTokens = 70_000;
+    act(() => {
+      emit({
+        taskId: "A",
+        executionId: "exec-a-2",
+        sequence: 5,
+        activity: baseActivity,
+        event: {
+          type: "user-message",
+          message: {
+            id: "u2",
+            taskId: "A",
+            role: "user",
+            content: "新回合问题",
+            createdAt: "2026-12-08T08:01:50.000Z",
+          },
+        },
+      });
+      emit({
+        taskId: "A",
+        executionId: "exec-a-2",
+        sequence: 6,
+        activity: { ...baseActivity, running: false, outcome: "completed" },
+        event: {
+          type: "assistant-done",
+          message: {
+            id: "a2",
+            taskId: "A",
+            role: "assistant",
+            content: "回落后结束",
+            createdAt: "2026-12-08T08:02:00.000Z",
+          },
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.queryByTestId("context-warning")).toBeNull()
+    );
+  });
+
+  it("导出非活动任务时重放 view.events，完整保留在途消息、工具结果与文件引用", async () => {
+    const { saveText } = setupWorkspace({
+      statusTokens: () => 12_000,
+      viewFor: (taskId) => {
+        if (taskId === "B") {
+          return {
+            taskId: "B",
+            executionId: "exec-b",
+            sequence: 3,
+            history: [
+              {
+                kind: "message",
+                message: {
+                  id: "b-u1",
+                  taskId: "B",
+                  role: "user",
+                  content: "历史第1轮问题",
+                  createdAt: "2026-12-08T08:00:01.000Z",
+                },
+              },
+            ],
+            subagents: [],
+            terminals: [],
+            events: [
+              {
+                taskId: "B",
+                executionId: "exec-b",
+                sequence: 1,
+                activity: baseActivity,
+                event: {
+                  type: "user-message",
+                  message: {
+                    id: "b-u2",
+                    taskId: "B",
+                    role: "user",
+                    content: "后台在途第2轮问题",
+                    mentions: [{ path: "src/live.ts", content: "export {}" }],
+                    createdAt: "2026-12-08T08:01:00.000Z",
+                  },
+                },
+              },
+              {
+                taskId: "B",
+                executionId: "exec-b",
+                sequence: 2,
+                activity: baseActivity,
+                event: {
+                  type: "tool-result",
+                  executed: true,
+                  call: {
+                    id: "b-tc1",
+                    taskId: "B",
+                    toolName: "read_file",
+                    arguments: '{"path":"src/live.ts"}',
+                    output: "LIVE_EVENT_TOOL_OUTPUT",
+                    isError: false,
+                    createdAt: "2026-12-08T08:01:02.000Z",
+                  },
+                },
+              },
+              {
+                taskId: "B",
+                executionId: "exec-b",
+                sequence: 3,
+                activity: baseActivity,
+                event: {
+                  type: "assistant-delta",
+                  messageId: "b-a2",
+                  delta: "后台流式输出中的结论",
+                },
+              },
+            ],
+            pendingInteractions: [],
+            activity: baseActivity,
+          };
+        }
+        return {
+          taskId,
+          executionId: null,
+          sequence: 0,
+          history: [],
+          subagents: [],
+          terminals: [],
+          events: [],
+          pendingInteractions: [],
+          activity: {
+            running: false,
+            waitingForUser: false,
+            outcome: null,
+            unread: false,
+          },
+        };
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId("task-title").textContent).toBe("任务 A")
+    );
+
+    // 打开非活动任务 B 的侧栏右键菜单并触发「导出记录」
+    const taskBItem = screen
+      .getAllByTestId("task-item")
+      .find((el) => el.textContent?.includes("任务 B"))!;
+    fireEvent.contextMenu(taskBItem);
+    fireEvent.click(screen.getByTestId("export-task-button"));
+
+    await waitFor(() => expect(saveText).toHaveBeenCalledTimes(1));
+    const savedArg = (
+      saveText.mock.calls[0] as unknown as [{ content: string }]
+    )[0]!;
+    expect(savedArg.content).toContain("历史第1轮问题");
+    expect(savedArg.content).toContain("后台在途第2轮问题");
+    expect(savedArg.content).toContain("文件引用：`src/live.ts`");
+    expect(savedArg.content).toContain("LIVE_EVENT_TOOL_OUTPUT");
+    expect(savedArg.content).toContain("后台流式输出中的结论");
   });
 });

@@ -117,9 +117,13 @@ async function main() {
       models: ["mock-model"],
     });
 
-    // 2) 建任务 A + 4 轮对话
+    // 2) 建任务 A + 4 轮对话（先验证新建草稿初始态不渲染上下文用量指示器）
     await window.getByTestId("settings-back").click();
     await prepareDraft(window);
+    assert(
+      (await window.getByTestId("composer-context-usage").count()) === 0,
+      "新建任务草稿态发送首条消息前不应渲染上下文用量指示器"
+    );
     const composer = window.getByTestId("composer-input");
     for (let i = 1; i <= 4; i += 1) {
       await sendAndAwait(
@@ -439,6 +443,24 @@ async function main() {
       (await relaunchedWindow.getByTestId("tool-call-card").count()) >= 1,
       "重启后检查点上方的工具调用卡仍完整保留"
     );
+    // 重启恢复后的空闲态（尚未发新消息）：输入框上下文用量指示器应渲染冷态估算用量
+    const restoredIndicator = relaunchedWindow.getByTestId(
+      "composer-context-usage"
+    );
+    await restoredIndicator.waitFor({ timeout: 10_000 });
+    await restoredIndicator.click();
+    await relaunchedWindow
+      .getByTestId("composer-context-usage-popover")
+      .waitFor({ timeout: 5_000 });
+    assert(
+      (
+        (await relaunchedWindow
+          .getByTestId("composer-context-usage-detail")
+          .textContent()) ?? ""
+      ).includes("tokens"),
+      "重启恢复后的空闲态应展示冷态估算的上下文用量明细"
+    );
+    await relaunchedWindow.keyboard.press("Escape");
     assert(
       seenBodies.length === requestsBeforeExit,
       "重启不重放 Compact 或消息"

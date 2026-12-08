@@ -413,4 +413,67 @@ describe("压缩检查点内联呈现、只看正文可见性、计划模式保�
       md.indexOf("已修复并验证通过")
     );
   });
+
+  it("taskExportMarkdown 在 user 轮次包含文件引用路径（mentions）与已提交问答结果（questionAnswers）", () => {
+    const items = initialTranscript([
+      {
+        kind: "message",
+        message: makeMessage({
+          id: "u-meta",
+          role: "user",
+          content: "请结合这两个文件核对方案",
+          mentions: [
+            { path: "src/auth.ts", content: "export const auth = true;" },
+            { path: "docs/adr/0047.md", content: "# ADR" },
+          ],
+          questionAnswers: [
+            {
+              interactionId: "int-1",
+              source: { kind: "main" },
+              answers: [
+                {
+                  questionId: "q1",
+                  question: "是否需要保留旧表只读兼容？",
+                  status: "answered",
+                  selectedOptions: ["保留只读兼容"],
+                  text: "仅支持老任务分页回查",
+                },
+                {
+                  questionId: "q2",
+                  question: "是否同步迁移草稿？",
+                  status: "skipped",
+                  selectedOptions: [],
+                  text: "",
+                },
+              ],
+            },
+          ],
+          createdAt: "2026-12-08T08:00:01.000Z",
+        }),
+      },
+    ]);
+
+    const liveItems = applyTaskEvent(items, {
+      type: "user-message",
+      message: makeMessage({
+        id: "u-live-meta",
+        role: "user",
+        content: "再看下配置文件",
+        mentions: [{ path: "package.json", content: "{}" }],
+        createdAt: "2026-12-08T08:02:00.000Z",
+      }),
+    });
+
+    const md = taskExportMarkdown({
+      title: "带元数据的任务",
+      items: liveItems,
+    });
+    expect(md).toContain("文件引用：`src/auth.ts`、`docs/adr/0047.md`");
+    expect(md).toContain("### 已提交问答");
+    expect(md).toContain(
+      "- 是否需要保留旧表只读兼容？：保留只读兼容 — 仅支持老任务分页回查"
+    );
+    expect(md).toContain("- 是否同步迁移草稿？：已跳过");
+    expect(md).toContain("文件引用：`package.json`");
+  });
 });
