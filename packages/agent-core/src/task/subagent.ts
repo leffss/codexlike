@@ -17,19 +17,22 @@ import { PLAN_MODE_POLICY, type CollaborationMode } from "./collaboration-mode";
  * 任务工具循环在本轮工具全部派发后经 pump() 等待本轮全部子代理结束，
  * 再把真实报告作为延迟的 tool-result 落库与回填（见 agent-task 的轮末等待）。
  */
-import {
-  streamText,
-  type LanguageModel,
-  type ModelMessage,
-  type ToolModelMessage,
-} from "ai";
+import { streamText, type LanguageModel, type ToolModelMessage } from "ai";
 
+import {
+  buildOverheadSignature,
+  createContextUsageTracker,
+  estimateModelMessagesTokens,
+  estimateToolsSchemaTokens,
+  normalizeAutoCompactThresholdPercent,
+} from "../context/context-usage";
+import type { AgentResourceSnapshot } from "../context/resource-types";
+import { estimateTokens } from "../context/tokens";
 import { createQuestionsTool } from "../interaction/questions";
 import type {
   InteractionRecord,
   InteractionRequest,
 } from "../interaction/types";
-import type { AgentResourceSnapshot } from "../context/resource-types";
 import { createLanguageModelFromProfile } from "../provider/language-model";
 import {
   thinkingCapability,
@@ -39,14 +42,18 @@ import type {
   CreateLanguageModelOptions,
   ThinkingEffort,
 } from "../provider/language-model";
-import type {
-  ProviderProfile,
-  ResolvedModel,
+import {
+  resolveContextWindowOf,
+  type ProviderProfile,
+  type ResolvedModel,
 } from "../provider/provider-profile";
 import {
   createUpdatePlanTool,
+  parsePlanSteps,
   PLAN_USAGE_POLICY,
   TOOL_STYLE_POLICY,
+  UPDATE_PLAN,
+  type PlanStepInput,
 } from "../tools/update-plan";
 import {
   captureToolResult,
@@ -69,16 +76,61 @@ import type {
 
 import { decideApproval, type ApprovalMode } from "./approval";
 import {
+  DEFAULT_AUTO_COMPACT_ENABLED,
+  DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
   DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS,
   DEFAULT_MODEL_MAX_RETRIES,
 } from "./execution-settings";
 import { describeModelError, isAbortLike } from "./errors";
 import type { TaskPersistence } from "./persistence";
+import {
+  createTurnAutoCompactController,
+  flattenTurnMessages,
+  type TurnContextState,
+  type TurnToolRound,
+  type TurnToolRoundCallMeta,
+} from "./turn-auto-compact";
 import { settleTaskUsage } from "./usage";
 import type { TaskEvent } from "./types";
 
 /** spawn_subagent 工具名（子代理工具集按此名剔除，防递归） */
 export const SUBAGENT_TOOL_NAME = "spawn_subagent";
+
+/** spawn_subagent 工具定义元数据（主任务运行时与冷态上下文用量估算共用同一 schema，避免漂移） */
+export const SUBAGENT_TOOL_SCHEMA: Omit<ToolDefinition, "execute"> = {
+  name: SUBAGENT_TOOL_NAME,
+  description:
+    "复杂多步骤任务中，主动委派可独立的调查、跨模块定位、实现、验证或审查；跨多文件探索优先委派，单点已知查询和小修改直接做。" +
+    "子代理拥有独立上下文与完整工具集（不可再委派），看不到主任务历史，完成后返回中文文本报告。" +
+    "独立任务应在同一响应中调用多个 spawn_subagent 实现并行（并发上限见设置页），有依赖的任务须等前置报告后有序推进；不重复已委派的调查。" +
+    "task 必须自包含目标、范围、线索、约束与期望输出；写入任务明确限定独占文件，避免并行写入冲突，遵守现有权限与审批，不得越权。" +
+    "同轮工具派发后，轮末等待全部子代理报告再继续主模型，不是真异步，不支持跨轮后台通知。" +
+    "失败时诚实说明未完成部分，根据错误修正任务重试或由主任务接手，不得伪造完成或验证证据。",
+  parameters: {
+    type: "object",
+    properties: {
+      task: {
+        type: "string",
+        description:
+          "自包含的任务描述：目标、范围、线索、约束与期望输出；涉及写入时列明独占文件和权限边界。",
+      },
+    },
+    required: ["task"],
+    additionalProperties: false,
+  },
+  // 委派本身是元操作：readonly 下放行（子代理内部工具仍受审批模式约束）
+  permission: "readonly",
+};
+
+/** 供未实例化冷任务的上下文用量估算使用的 spawn_subagent 只读 schema 存根 */
+export function createColdSubagentToolStub(): ToolDefinition {
+  return {
+    ...SUBAGENT_TOOL_SCHEMA,
+    async execute() {
+      throw new Error("cold-estimate");
+    },
+  };
+}
 
 /** 仅供拥有内置委派工具的主模型使用，不写入共享资源快照或子代理角色指令。 */
 export const SUBAGENT_DELEGATION_POLICY = [
@@ -134,6 +186,17 @@ export interface SubagentsConfig {
    * 的值解析；未注入用 DEFAULT_MODEL_MAX_RETRIES（=2，与 SDK 默认一致）。
    */
   modelMaxRetries?: () => number;
+  /**
+   * 自动压缩开关的逐次解析取值函数（ADR 0047，局部修订 ADR 0017）：
+   * 每次模型轮次前低开销查询（不跨 IPC），供票 04 子代理静默两级自动压缩消费；
+   * 未注入用 DEFAULT_AUTO_COMPACT_ENABLED（true）。
+   */
+  autoCompactEnabled?: () => boolean;
+  /**
+   * 自动压缩触发水位的逐次解析取值函数（百分比整数 50–95，默认 80）：
+   * 每次模型轮次前低开销查询，供票 04 子代理静默两级自动压缩消费。
+   */
+  autoCompactThresholdPercent?: () => number;
   /**
    * 子代理模型解析（票 02，ADR 0024 模型级）：设置页选到具体 (Profile, 模型)
    * 时返回 ResolvedModel 二元组（model 已由宿主用 resolveModelOf 归一）；
@@ -494,6 +557,14 @@ export function createSubagentOrchestrator(
         throw new Error("未解析到子代理模型（Provider Profile）");
       }
       const { profile, model } = resolved;
+      const contextWindowTokens = resolveContextWindowOf(profile, model);
+      const readAutoCompactEnabled = () =>
+        config.autoCompactEnabled?.() ?? DEFAULT_AUTO_COMPACT_ENABLED;
+      const readAutoCompactThresholdPercent = () =>
+        normalizeAutoCompactThresholdPercent(
+          config.autoCompactThresholdPercent?.() ??
+            DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT
+        );
       const effective = effectiveThinkingEffort(
         thinkingCapability(profile, model),
         entry.thinkingEffort
@@ -506,7 +577,6 @@ export function createSubagentOrchestrator(
           requested: entry.thinkingEffort,
           effective,
         });
-      const messages: ModelMessage[] = [{ role: "user", content: entry.task }];
       // 快照点（执行设置 ADR 0017「回合开始快照」）：子代理开始运行时读取一次，
       // 运行中不受设置页中途调小影响；未注入用默认 200
       maxToolRounds =
@@ -555,6 +625,43 @@ export function createSubagentOrchestrator(
       }
       const modelTools =
         subagentTools.length > 0 ? toModelTools(subagentTools) : undefined;
+      const systemTokens = estimateTokens(systemPrompt);
+      const toolsTokens = estimateToolsSchemaTokens(subagentTools);
+      const overheadTokens = systemTokens + toolsTokens;
+      const overheadSignature = buildOverheadSignature({
+        systemTokens,
+        tools: subagentTools,
+        toolsTokens,
+      });
+      const contextUsageTracker = createContextUsageTracker();
+      let compactionGeneration = 0;
+      let latestPlanSteps: PlanStepInput[] = [];
+      const formatSubagentLiveSnapshot = (): string => {
+        if (latestPlanSteps.length === 0) return "";
+        const lines = latestPlanSteps.map(
+          (step) => `- [${step.status}] ${step.content.trim()}`
+        );
+        return `### 当前工作计划\n${lines.join("\n")}`;
+      };
+      let turnState: TurnContextState = {
+        prefixMessages: [],
+        triggerMessage: { role: "user", content: entry.task },
+        toolRounds: [],
+      };
+      // 子代理静默两级自动减负（ADR 0047）：复用单回合控制器，
+      // 摘要调用计入子代理任务用量且不写主任务检查点、不推主任务事件。
+      const turnAutoCompact = createTurnAutoCompactController({
+        contextWindowTokens,
+        model: () => modelFor(profile, { model }),
+        maxRetries: modelMaxRetries,
+        signal,
+        onUsage: (usage) =>
+          settleTaskUsage(
+            usage,
+            (delta) => port.persistence.addTaskUsage(port.taskId, delta),
+            "subagent"
+          ),
+      });
       let round = 0;
 
       let settled = false;
@@ -566,6 +673,13 @@ export function createSubagentOrchestrator(
         // 本轮缓冲清零：轮边界 = 一次流式生成（与主任务「一次 sendMessage 一轮」对齐）
         roundText = "";
         roundReasoning = "";
+        const pendingMessages = flattenTurnMessages(turnState);
+        const callBaselineEstimatedTokens =
+          overheadTokens + estimateModelMessagesTokens(pendingMessages);
+        const callCheckpointId =
+          compactionGeneration === 0
+            ? null
+            : `subagent-compact-${compactionGeneration}`;
         const result = streamText({
           // 全部轮次复用入队时捕获的档位快照（运行中主任务切档不影响本任务）；
           // model 携带解析出的具体模型（票 02：设置指定或跟随主任务当前所用）
@@ -574,7 +688,7 @@ export function createSubagentOrchestrator(
             model,
           }),
           system: systemPrompt,
-          messages,
+          messages: pendingMessages,
           tools: modelTools,
           abortSignal: signal,
           // 重试次数（执行设置）：运行开始快照，本子代理全部轮次复用
@@ -637,14 +751,34 @@ export function createSubagentOrchestrator(
         }
         if (roundPersistenceFailure) throw roundPersistenceFailure.error;
 
-        // 任务用量（GLOSSARY「任务用量」，ADR 0029）：子代理本轮 usage 入任务的
-        // 子代理列（并入任务总量口径，与主任务列分账）；尽力而为语义统一在
-        // settleTaskUsage（未结算记 0，入账失败不影响生成）
-        await settleTaskUsage(
-          result.usage,
-          (delta) => port.persistence.addTaskUsage(port.taskId, delta),
-          "subagent"
+        // 任务用量（GLOSSARY「任务用量」，ADR 0029）与子代理上下文锚点校准（ADR 0047）：
+        // 本轮 streamText 的真实 usage 入子代理列，同时以子代理主生成模型返回的
+        // inputTokens 校准自身上下文锚点（内部摘要调用绝不校准此处）。
+        const settledUsage = await Promise.resolve(result.usage).catch(
+          () => undefined
         );
+        if (settledUsage !== undefined) {
+          await settleTaskUsage(
+            settledUsage,
+            (delta) => port.persistence.addTaskUsage(port.taskId, delta),
+            "subagent"
+          );
+          if (
+            !aborted &&
+            typeof settledUsage.inputTokens === "number" &&
+            Number.isFinite(settledUsage.inputTokens) &&
+            settledUsage.inputTokens > 0
+          ) {
+            contextUsageTracker.calibrate({
+              inputTokens: settledUsage.inputTokens,
+              baselineEstimatedTokens: callBaselineEstimatedTokens,
+              overheadTokens,
+              overheadSignature,
+              checkpointId: callCheckpointId,
+              recordedAt: port.now(),
+            });
+          }
+        }
 
         if (aborted || toolCalls.length === 0) {
           settled = true;
@@ -657,14 +791,14 @@ export function createSubagentOrchestrator(
         }
 
         // 与主任务一致：SDK 只提供 assistant 调用，结果由宿主唯一回填。
-        messages.push(
-          ...(await result.response).messages.filter(
-            (message) => message.role === "assistant"
-          )
+        const assistantRoundMessages = (await result.response).messages.filter(
+          (message) => message.role === "assistant"
         );
+        const toolRoundId = port.generateId();
 
         // 逐个执行工具：进度事件 → 审批门 → 执行 → 进度事件
         const resultParts: ToolModelMessage["content"] = [];
+        const roundCallsMeta: TurnToolRoundCallMeta[] = [];
         for (const call of toolCalls) {
           let base: ToolCallRecord = {
             id: call.hostCallId,
@@ -714,6 +848,14 @@ export function createSubagentOrchestrator(
             );
           }
 
+          if (call.toolName === UPDATE_PLAN && !executed.isError) {
+            try {
+              latestPlanSteps = parsePlanSteps(call.input);
+            } catch {
+              // 忽略意外参数结构（成功执行时已由 parsePlanSteps 校验）
+            }
+          }
+
           const completed = captureToolResult(
             port.persistence,
             base,
@@ -740,6 +882,18 @@ export function createSubagentOrchestrator(
             phase: "result",
             call: completed,
           });
+          roundCallsMeta.push({
+            providerCallId: call.providerCallId,
+            hostCallId: completed.id,
+            toolName: completed.toolName,
+            arguments: completed.arguments,
+            output: completed.output,
+            isError: completed.isError,
+            ...(completed.snapshot ? { snapshot: completed.snapshot } : {}),
+            ...(completed.resultSaveStatus
+              ? { resultSaveStatus: completed.resultSaveStatus }
+              : {}),
+          });
           resultParts.push({
             type: "tool-result",
             toolCallId: call.providerCallId,
@@ -748,8 +902,48 @@ export function createSubagentOrchestrator(
           });
         }
 
-        // 工具结果作为 tool 消息回填，进入下一轮生成（与主任务循环一致）
-        messages.push({ role: "tool", content: resultParts });
+        // 工具结果作为原子配对工具轮次并入子代理内存上下文，并静默评估两级自动减负（ADR 0047）
+        const completedRound: TurnToolRound = {
+          toolRoundId,
+          assistantMessages: assistantRoundMessages,
+          toolMessage: { role: "tool", content: resultParts },
+          calls: roundCallsMeta,
+        };
+        turnState = {
+          ...turnState,
+          toolRounds: [...turnState.toolRounds, completedRound],
+        };
+
+        if (!signal?.aborted) {
+          const reliefOutcome = await turnAutoCompact.relieveMidTurn({
+            state: turnState,
+            roundNumber: round,
+            enabled: readAutoCompactEnabled(),
+            thresholdPercent: readAutoCompactThresholdPercent(),
+            overheadTokens,
+            measureUsage: (candidate) =>
+              contextUsageTracker.measure({
+                overheadTokens,
+                overheadSignature,
+                messagesTokens: estimateModelMessagesTokens(
+                  flattenTurnMessages(candidate)
+                ),
+                checkpointId:
+                  compactionGeneration === 0
+                    ? null
+                    : `subagent-compact-${compactionGeneration}`,
+              }),
+            getLiveSnapshotText: formatSubagentLiveSnapshot,
+            onStateUpdated: (next) => {
+              turnState = next;
+            },
+            onResetAnchor: () => {
+              compactionGeneration += 1;
+              contextUsageTracker.reset();
+            },
+          });
+          turnState = reliefOutcome.state;
+        }
       }
     } catch (error) {
       if (roundPersistenceFailure) {
@@ -808,28 +1002,7 @@ export function createSubagentOrchestrator(
   }
 
   const tool: ToolDefinition = {
-    name: SUBAGENT_TOOL_NAME,
-    description:
-      "复杂多步骤任务中，主动委派可独立的调查、跨模块定位、实现、验证或审查；跨多文件探索优先委派，单点已知查询和小修改直接做。" +
-      "子代理拥有独立上下文与完整工具集（不可再委派），看不到主任务历史，完成后返回中文文本报告。" +
-      "独立任务应在同一响应中调用多个 spawn_subagent 实现并行（并发上限见设置页），有依赖的任务须等前置报告后有序推进；不重复已委派的调查。" +
-      "task 必须自包含目标、范围、线索、约束与期望输出；写入任务明确限定独占文件，避免并行写入冲突，遵守现有权限与审批，不得越权。" +
-      "同轮工具派发后，轮末等待全部子代理报告再继续主模型，不是真异步，不支持跨轮后台通知。" +
-      "失败时诚实说明未完成部分，根据错误修正任务重试或由主任务接手，不得伪造完成或验证证据。",
-    parameters: {
-      type: "object",
-      properties: {
-        task: {
-          type: "string",
-          description:
-            "自包含的任务描述：目标、范围、线索、约束与期望输出；涉及写入时列明独占文件和权限边界。",
-        },
-      },
-      required: ["task"],
-      additionalProperties: false,
-    },
-    // 委派本身是元操作：readonly 下放行（子代理内部工具仍受审批模式约束）
-    permission: "readonly",
+    ...SUBAGENT_TOOL_SCHEMA,
     async execute(args, context) {
       if (context.signal?.aborted)
         return { output: "委派已取消，未执行", isError: true };

@@ -8,6 +8,25 @@ import type {
   AgentResourceSnapshot,
   TaskResourceState,
 } from "../context/resource-types";
+import {
+  assembleCheckpointModelContext,
+  formatLiveContextSnapshot,
+  type LiveContextSnapshotInput,
+} from "../context/checkpoint-context";
+import {
+  computeContextUsage,
+  estimateModelMessagesTokens,
+  type ContextUsageSnapshot,
+} from "../context/context-usage";
+import { createQuestionsTool } from "../interaction/questions";
+import { createUpdatePlanTool } from "../tools/update-plan";
+import { createColdSubagentToolStub, type SubagentsConfig } from "./subagent";
+import {
+  assembleMainTaskTools,
+  buildTaskLiveSnapshot,
+  computeMainTaskOverhead,
+  resolveTaskCollaborationMode,
+} from "./task-context-assembly";
 import { taskUsageTokens } from "../goal/budget";
 import {
   GOAL_STATUS_NAMES,
@@ -39,14 +58,16 @@ import {
   resolveModelOf,
   type ProviderProfile,
 } from "../provider/provider-profile";
+import type { TerminalSessionManager } from "../terminal/manager";
 import type { TerminalSessionRecord } from "../terminal/types";
-import type { ToolDefinition } from "../tools/types";
+import type { ToolCallRecord, ToolDefinition } from "../tools/types";
 
 import { createAgentTask, type AgentTask } from "./agent-task";
 import type { ApprovalMode } from "./approval";
 import { DEFAULT_MODEL_MAX_RETRIES } from "./execution-settings";
 import type { TaskPersistence } from "./persistence";
 import {
+  createReadToolResultTool,
   readToolResultPage,
   previewDelegation,
   previewToolArguments,
@@ -56,8 +77,8 @@ import type { ToolResultPage } from "../tools/types";
 import type { TaskSearchResult } from "./search";
 import { settleTaskUsage } from "./usage";
 import { workbenchKey } from "./workbench-state";
-import type { SubagentsConfig } from "./subagent";
 import type {
+  CompactCheckpointRecord,
   CompactRecord,
   MentionAttachment,
   ProjectRecord,
@@ -99,6 +120,16 @@ export interface CreateTaskManagerOptions {
    */
   modelMaxRetries?: () => number;
   /**
+   * 自动压缩开关的逐次解析取值函数（ADR 0047，局部修订 ADR 0017）：
+   * 原样透传给每个任务的 createAgentTask，在每次模型调用前低开销查询（不跨 IPC）。
+   */
+  autoCompactEnabled?: () => boolean;
+  /**
+   * 自动压缩触发水位的逐次解析取值函数（百分比整数 50–95，默认 80）：
+   * 原样透传给每个任务的 createAgentTask，在每次模型调用前低开销查询。
+   */
+  autoCompactThresholdPercent?: () => number;
+  /**
    * Provider Profile → 语言模型 的工厂；测试注入 mock，默认 OpenAI 兼容构造。
    * options 携带本条消息的思考档位快照（与 agent-task / subagent 的同名
    * 注入点签名对齐）；少参（0/1 参）工厂仍可注入——不关心档位的调用方不受影响。
@@ -116,6 +147,8 @@ export interface CreateTaskManagerOptions {
   resourcesFor?: (record: TaskRecord) => AgentResourceSnapshot;
   /** 工具截图是否作为图片附给模型（默认 true；纯文本端点在装配层关掉走降级路径） */
   attachToolImages?: boolean;
+  /** 宿主存活终端会话查询口（检查点活跃现场快照用；缺省回退持久层 terminal_sessions） */
+  terminalSessions?: Pick<TerminalSessionManager, "sessionsFor">;
   now?: () => string;
   generateId?: () => string;
 }
@@ -173,6 +206,8 @@ export interface TaskManager {
   search(query: string, includeArchived?: boolean): TaskSearchResult[];
   /** 指定任务的消息历史（读持久层，不实例化任务对象） */
   messages(taskId: string): StoredMessage[];
+  /** 指定任务的工具调用记录（按写入顺序，只读） */
+  toolCalls(taskId: string): ToolCallRecord[];
   toolResultDetails(
     taskId: string,
     toolCallId: string,
@@ -222,6 +257,25 @@ export interface TaskManager {
   get(taskId: string): AgentTask | null;
   /** 只读缓存实例的运行/最近一轮摘要；未实例化任务返回空状态。 */
   resourceState(taskId: string): TaskResourceState;
+  /**
+   * 统一口径上下文用量（ADR 0047）：已实例化任务读实时锚点 + 增量（含回合内工具结果），
+   * 未实例化冷任务按系统提示 + 规范/技能目录 + 工具定义 + 检查点有效上下文做全量估算。
+   */
+  contextUsage(
+    taskId: string,
+    options?: { resourceSnapshot?: AgentResourceSnapshot }
+  ): ContextUsageSnapshot;
+  /**
+   * 组装任务活跃现场快照输入（单一来源，供 desktop /status 等复用，避免与 agent-core 估算漂移）。
+   */
+  liveContextSnapshot(
+    taskId: string,
+    options?: {
+      messages?: readonly StoredMessage[];
+      toolCalls?: readonly ToolCallRecord[];
+      runningTerminals?: readonly TerminalSessionRecord[];
+    }
+  ): LiveContextSnapshotInput;
   /** /rename：更新标题并落库；不存在返回 null */
   rename(taskId: string, title: string): TaskRecord | null;
   /** /archive：archived=true 记归档时间，false 取消归档；不存在返回 null */
@@ -233,7 +287,11 @@ export interface TaskManager {
   setApprovalMode(taskId: string, mode: ApprovalMode): TaskRecord | null;
   /** 撤销本任务自动批准，立即作用后续审批；未知任务抛错。 */
   revokeAutoApprove(taskId: string): TaskRecord;
-  /** 最近一次 compact 记录（/status「已压缩」标记）；从未压缩为 null */
+  /** 指定任务全部双坐标压缩检查点（按发生时间正序） */
+  compactCheckpoints(taskId: string): CompactCheckpointRecord[];
+  /** 最近一条双坐标压缩检查点；从未生成检查点为 null */
+  latestCompactCheckpoint(taskId: string): CompactCheckpointRecord | null;
+  /** 最近一次 compact 记录（/status「已压缩」标记，兼容检查点投影与旧版记录）；从未压缩为 null */
   latestCompact(taskId: string): CompactRecord | null;
   cancelInteractions(reason: string): void;
   /**
@@ -361,6 +419,7 @@ export function createTaskManager(
     if (item.kind === "message") return item.message.createdAt;
     if (item.kind === "interaction") return item.interaction.request.createdAt;
     if (item.kind === "goal-verification") return item.verification.createdAt;
+    if (item.kind === "compact-checkpoint") return item.checkpoint.createdAt;
     return item.call.createdAt;
   }
 
@@ -388,11 +447,20 @@ export function createTaskManager(
       toolRoundsLimit: options.toolRoundsLimit,
       compactKeepRounds: options.compactKeepRounds,
       modelMaxRetries: options.modelMaxRetries,
+      autoCompactEnabled: options.autoCompactEnabled,
+      autoCompactThresholdPercent: options.autoCompactThresholdPercent,
       systemPrompt: systemPromptFor?.(record) ?? "",
       resources:
         options.resourcesFor === undefined
           ? undefined
           : () => options.resourcesFor!(record),
+      runningTerminals:
+        options.terminalSessions === undefined
+          ? undefined
+          : () =>
+              options
+                .terminalSessions!.sessionsFor(record.id)
+                .filter((session) => session.status === "running"),
       attachToolImages: options.attachToolImages,
       languageModelFor,
       approvalMode: record.approvalMode,
@@ -509,6 +577,8 @@ export function createTaskManager(
     }
     for (const verification of persistence.listGoalVerifications(taskId))
       see(verification.createdAt);
+    for (const checkpoint of persistence.listCompactCheckpoints(taskId))
+      see(checkpoint.createdAt);
     for (const subagent of persistence.listSubagents(taskId)) {
       see(subagent.queuedAt);
       see(subagent.startedAt);
@@ -643,6 +713,10 @@ export function createTaskManager(
       return persistence.listMessages(taskId);
     },
 
+    toolCalls(taskId) {
+      return persistence.listToolCalls(taskId);
+    },
+
     addUsage(taskId, delta) {
       persistence.addTaskUsage(taskId, delta);
     },
@@ -687,9 +761,10 @@ export function createTaskManager(
           workbenchKey({ kind: "task", taskId: taskId })
         )?.value.questionDrafts ?? {};
       const items: TranscriptItem[] = [
-        ...persistence
-          .listMessages(taskId)
-          .map((message): TranscriptItem => ({ kind: "message", message })),
+        ...messages.map((message): TranscriptItem => ({
+          kind: "message",
+          message,
+        })),
         ...persistence
           .listToolCalls(taskId)
           .map((call): TranscriptItem => ({ kind: "tool-call", call })),
@@ -723,6 +798,55 @@ export function createTaskManager(
             ? 1
             : 0
       );
+      for (const checkpoint of persistence.listCompactCheckpoints(taskId)) {
+        const entry: TranscriptItem = {
+          kind: "compact-checkpoint",
+          checkpoint,
+        };
+        if (checkpoint.afterToolRoundId) {
+          let roundIdx = -1;
+          for (let i = 0; i < items.length; i += 1) {
+            const candidate = items[i]!;
+            if (
+              (candidate.kind === "tool-call" &&
+                candidate.call.toolRoundId === checkpoint.afterToolRoundId) ||
+              (candidate.kind === "compact-checkpoint" &&
+                candidate.checkpoint.afterToolRoundId ===
+                  checkpoint.afterToolRoundId)
+            ) {
+              roundIdx = i;
+            }
+          }
+          if (roundIdx !== -1) {
+            items.splice(roundIdx + 1, 0, entry);
+            continue;
+          }
+        }
+        if (!checkpoint.turnId && checkpoint.afterMessageId) {
+          const msgIdx = items.findIndex(
+            (candidate) =>
+              candidate.kind === "message" &&
+              candidate.message.id === checkpoint.afterMessageId
+          );
+          if (msgIdx !== -1) {
+            let insertAt = msgIdx + 1;
+            while (
+              insertAt < items.length &&
+              items[insertAt]!.kind !== "message" &&
+              createdAtOf(items[insertAt]!) <= checkpoint.createdAt
+            ) {
+              insertAt += 1;
+            }
+            items.splice(insertAt, 0, entry);
+            continue;
+          }
+        }
+        const byTimeIdx = items.findIndex(
+          (candidate) => createdAtOf(candidate) > checkpoint.createdAt
+        );
+        if (byTimeIdx === -1) items.push(entry);
+        else items.splice(byTimeIdx, 0, entry);
+      }
       return items;
     },
 
@@ -810,6 +934,99 @@ export function createTaskManager(
       return cache.get(taskId)?.resourceState ?? { active: null, last: null };
     },
 
+    liveContextSnapshot(taskId, snapshotOptions) {
+      const messages =
+        snapshotOptions?.messages ?? persistence.listMessages(taskId);
+      const toolCalls =
+        snapshotOptions?.toolCalls ?? persistence.listToolCalls(taskId);
+      const runningTerminals =
+        snapshotOptions?.runningTerminals ??
+        options.terminalSessions?.sessionsFor(taskId);
+      return buildTaskLiveSnapshot({
+        taskId,
+        persistence,
+        messages,
+        toolCalls,
+        runningTerminals,
+      });
+    },
+
+    contextUsage(taskId, query) {
+      const cached = cache.get(taskId);
+      if (cached !== undefined) {
+        return cached.contextUsage(query);
+      }
+      const record = persistence
+        .listTasks()
+        .find((candidate) => candidate.id === taskId);
+      if (record === undefined) {
+        return computeContextUsage({
+          overheadTokens: 0,
+          overheadSignature: "empty",
+          messagesTokens: 0,
+          checkpointId: null,
+          anchor: null,
+        });
+      }
+      const baseTools =
+        typeof options.tools === "function"
+          ? options.tools()
+          : (options.tools ?? []);
+      const questionsStub = createQuestionsTool(() =>
+        Promise.reject(new Error("cold-estimate"))
+      );
+      const planStub = createUpdatePlanTool();
+      const subagentStub =
+        options.subagents !== undefined
+          ? createColdSubagentToolStub()
+          : undefined;
+      const resourceTools = query?.resourceSnapshot
+        ? query.resourceSnapshot.createExecution("main").tools
+        : [];
+      const toolsByName = assembleMainTaskTools({
+        baseTools,
+        questionsTool: questionsStub,
+        planTool: planStub,
+        readToolResultTool: createReadToolResultTool(persistence, taskId),
+        subagentTool: subagentStub,
+        resourceTools,
+        strictConflicts: false,
+      });
+      const messages = persistence.listMessages(taskId);
+      const checkpoints = persistence.listCompactCheckpoints(taskId);
+      const toolCalls = persistence.listToolCalls(taskId);
+      const overhead = computeMainTaskOverhead({
+        baseSystemPrompt: systemPromptFor?.(record) ?? "",
+        resourceSystemPrompt: query?.resourceSnapshot?.systemPrompt ?? "",
+        collaborationMode: resolveTaskCollaborationMode(
+          persistence,
+          taskId,
+          messages
+        ),
+        toolsByName,
+        subagentTool: subagentStub,
+      });
+      const assembled = assembleCheckpointModelContext({
+        messages,
+        checkpoints,
+        toolCalls,
+        liveSnapshot: buildTaskLiveSnapshot({
+          taskId,
+          persistence,
+          messages,
+          toolCalls,
+          runningTerminals: options.terminalSessions?.sessionsFor(taskId),
+        }),
+      });
+      return computeContextUsage({
+        overheadTokens: overhead.overheadTokens,
+        overheadSignature: overhead.overheadSignature,
+        messagesTokens: estimateModelMessagesTokens(assembled.modelMessages),
+        checkpointId: assembled.latestCheckpoint?.id ?? null,
+        anchor: null,
+      });
+    },
+
     rename(taskId, title) {
       const trimmed = title.trim();
       if (trimmed === "") {
@@ -866,9 +1083,43 @@ export function createTaskManager(
       return next;
     },
 
+    compactCheckpoints(taskId) {
+      return persistence.listCompactCheckpoints(taskId);
+    },
+
+    latestCompactCheckpoint(taskId) {
+      const checkpoints = persistence.listCompactCheckpoints(taskId);
+      return checkpoints.length === 0
+        ? null
+        : checkpoints[checkpoints.length - 1]!;
+    },
+
     latestCompact(taskId) {
+      const checkpoints = persistence.listCompactCheckpoints(taskId);
+      const latestCheckpoint =
+        checkpoints.length === 0 ? null : checkpoints[checkpoints.length - 1]!;
       const compacts = persistence.listCompacts(taskId);
-      return compacts.length === 0 ? null : compacts[compacts.length - 1]!;
+      const latestLegacy =
+        compacts.length === 0 ? null : compacts[compacts.length - 1]!;
+      if (
+        latestCheckpoint !== null &&
+        (latestLegacy === null ||
+          latestCheckpoint.createdAt >= latestLegacy.createdAt)
+      ) {
+        return {
+          id: latestCheckpoint.id,
+          taskId: latestCheckpoint.taskId,
+          summary: latestCheckpoint.summary,
+          messagesCompacted: latestCheckpoint.messagesCompacted,
+          stats: {
+            keptRounds: latestCheckpoint.keptRounds,
+            historyTokensBefore: latestCheckpoint.contextTokensBefore,
+            historyTokensAfter: latestCheckpoint.contextTokensAfter,
+          },
+          createdAt: latestCheckpoint.createdAt,
+        };
+      }
+      return latestLegacy;
     },
 
     setGoal(taskId, text) {
@@ -1025,9 +1276,31 @@ export function createTaskManager(
     profile: ProviderProfile,
     signal: AbortSignal | undefined
   ): Promise<GoalVerdictResult | null> {
+    const messages = persistence.listMessages(taskId);
+    const toolCalls = persistence.listToolCalls(taskId);
+    const checkpoints = persistence.listCompactCheckpoints(taskId);
+    const latestCheckpoint =
+      checkpoints.length === 0 ? null : checkpoints[checkpoints.length - 1]!;
+    const liveSnapshotText =
+      latestCheckpoint === null
+        ? undefined
+        : formatLiveContextSnapshot({
+            toolCalls,
+            resolveFullToolArguments: (call) =>
+              call.snapshot?.ref
+                ? persistence.toolResultSnapshot(taskId, call.snapshot.ref)
+                    ?.arguments
+                : undefined,
+            runningTerminals: (
+              options.terminalSessions?.sessionsFor(taskId) ??
+              persistence.listTerminalSessions(taskId)
+            ).filter((session) => session.status === "running"),
+          });
     const { system, prompt } = buildGoalVerificationPrompt(goal, {
-      messages: persistence.listMessages(taskId),
-      toolCalls: persistence.listToolCalls(taskId),
+      messages,
+      toolCalls,
+      latestCheckpoint,
+      liveSnapshotText,
       snapshotForCall: (call) =>
         persistence.toolResultSnapshot(taskId, call.snapshot!.ref),
     });

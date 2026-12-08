@@ -36,6 +36,7 @@ const agentSettings: AgentSettings = {
   maxToolRounds: 340,
   maxSubagentToolRounds: 240,
   compactKeepRounds: 5,
+  autoCompactEnabled: true,
   contextWarningThresholdPercent: 75,
   taskConcurrencyLimit: 4,
   modelMaxRetries: 3,
@@ -408,6 +409,27 @@ describe("设置分类与搜索", () => {
     expect(screen.getByRole("status").textContent).toBe("没有匹配的设置");
     fireEvent.keyDown(search, { key: "Escape" });
     expect(screen.getByRole("heading", { name: "工具与集成" })).toBeTruthy();
+
+    // 搜索自动压缩并定位到开关控件，切换保存同步反馈文案
+    fireEvent.change(search, { target: { value: "自动压缩" } });
+    const autoResults = screen.getByRole("list", { name: "匹配的设置" });
+    expect(within(autoResults).getAllByRole("button")).toHaveLength(2);
+    fireEvent.click(
+      within(autoResults).getByRole("button", { name: /^自动压缩\s*执行环境/ })
+    );
+    const autoToggle = (await screen.findByTestId(
+      "execution-auto-compact-toggle"
+    )) as HTMLInputElement;
+    expect(document.activeElement).toBe(autoToggle);
+    expect(autoToggle.checked).toBe(true);
+    fireEvent.click(autoToggle);
+    expect(autoToggle.checked).toBe(false);
+    fireEvent.click(screen.getByTestId("execution-settings-save"));
+    const saveFeedback = await screen.findByTestId(
+      "execution-settings-message"
+    );
+    expect(saveFeedback.textContent).toContain("自动压缩已关闭");
+    expect(saveFeedback.textContent).toContain("自动压缩触发水位 75%");
   });
 });
 

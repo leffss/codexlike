@@ -1,6 +1,8 @@
 import type {
+  CompactCheckpointRecord,
   GoalVerificationRecord,
   InteractionRecord,
+  QuestionAnswerSnapshot,
   SubagentSnapshot,
   TaskEvent,
   StoredMessage,
@@ -51,6 +53,10 @@ interface SegmentBase {
 export interface UserSegment extends SegmentBase {
   kind: "user";
   content: string;
+  /** 本条消息附带的 @文件引用路径（不携带大体积正文，供导出保留文件引用线索） */
+  mentions?: { path: string }[];
+  /** 本轮已提交的用户问答快照（供导出完整留档） */
+  questionAnswers?: QuestionAnswerSnapshot[];
 }
 
 /** 正文段：一轮回复内的一段 assistant 正文（被工具卡隔断的正文各自成段） */
@@ -88,11 +94,17 @@ export interface StatusSegment extends SegmentBase {
   content: string;
 }
 
-/** compact 摘要段（GLOSSARY「Compact」）：被压缩历史展开后的摘要卡片 */
+/** compact 摘要段（旧版 ADR 0039 只读兼容）：历史归档消息展开卡片 */
 export interface CompactSummarySegment extends SegmentBase {
   kind: "compact-summary";
   content: string;
   taskId: string;
+}
+
+/** 双坐标压缩检查点段（GLOSSARY「压缩检查点」，ADR 0047）：按真实时序内联落位 */
+export interface CompactCheckpointSegment extends SegmentBase {
+  kind: "compact-checkpoint";
+  checkpoint: CompactCheckpointRecord;
 }
 
 /** 工具调用卡段：tool-call 事件已到、tool-result 未到时显示运行中 */
@@ -276,6 +288,7 @@ export type MessageSegment =
   | ErrorSegment
   | StatusSegment
   | CompactSummarySegment
+  | CompactCheckpointSegment
   | ToolCallSegment
   | SubagentSegment
   | TerminalSegment
@@ -361,6 +374,29 @@ function append(
   segment: MessageSegment
 ): MessageSegment[] {
   return [...items, segment];
+}
+
+/** 双坐标压缩检查点 → 消息段：跨轮独立成段位于两轮之间，回合内归属当前轮位于工具轮次之后 */
+function compactCheckpointSegmentOf(
+  checkpoint: CompactCheckpointRecord,
+  segments: MessageSegment[]
+): CompactCheckpointSegment {
+  const turnId = checkpoint.turnId
+    ? segments.some(
+        (segment) => segment.kind === "user" && segment.id === checkpoint.turnId
+      )
+      ? checkpoint.turnId
+      : deriveTurnId(segments, checkpoint.turnId)
+    : `compact-checkpoint-${checkpoint.id}`;
+  return {
+    kind: "compact-checkpoint",
+    id: `compact-checkpoint-${checkpoint.id}`,
+    seq: nextSeq(segments),
+    turnId,
+    responseId: null,
+    at: parseIso(checkpoint.createdAt),
+    checkpoint,
+  };
 }
 
 /** 验证记录 → 标记行段（恢复与运行期同一映射：段建立时刻 = 判定时刻，归当前轮） */
@@ -557,6 +593,11 @@ export function initialTranscript(
       segments.push(goalVerificationSegmentOf(item.verification, segments));
       continue;
     }
+    // 双坐标压缩检查点（ADR 0047）：按真实发生时序内联落位，上方原始轮次与过程段完整保留
+    if (item.kind === "compact-checkpoint") {
+      segments.push(compactCheckpointSegmentOf(item.checkpoint, segments));
+      continue;
+    }
     const message = item.message;
     segments.push(...messageSegments(message, segments));
   }
@@ -682,7 +723,19 @@ function messageSegments(
   };
   switch (message.role) {
     case "user":
-      return [{ ...base, kind: "user", content: message.content }];
+      return [
+        {
+          ...base,
+          kind: "user",
+          content: message.content,
+          ...(message.mentions && message.mentions.length > 0
+            ? { mentions: message.mentions.map(({ path }) => ({ path })) }
+            : {}),
+          ...(message.questionAnswers && message.questionAnswers.length > 0
+            ? { questionAnswers: message.questionAnswers }
+            : {}),
+        },
+      ];
     case "assistant": {
       const restored: MessageSegment[] = [];
       // 思考段（终态全文）：id 与流式 segmentId 同一命名惯例，恢复与流式同构
@@ -785,6 +838,13 @@ export function applyTaskEvent(
         responseId: null,
         at: nowEpoch(),
         content: event.message.content,
+        ...(event.message.mentions && event.message.mentions.length > 0
+          ? { mentions: event.message.mentions.map(({ path }) => ({ path })) }
+          : {}),
+        ...(event.message.questionAnswers &&
+        event.message.questionAnswers.length > 0
+          ? { questionAnswers: event.message.questionAnswers }
+          : {}),
       });
 
     case "task-auto-approve-changed":
@@ -1111,6 +1171,51 @@ export function applyTaskEvent(
     // onTaskEvent 归并），历史不重写
     case "terminal-title-changed":
       return items;
+
+    case "auto-compact-start":
+    case "auto-compact-end":
+      return items;
+
+    case "compact-checkpoint": {
+      if (
+        items.some(
+          (item) =>
+            item.kind === "compact-checkpoint" &&
+            item.checkpoint.id === event.checkpoint.id
+        )
+      )
+        return items;
+      const segment = compactCheckpointSegmentOf(event.checkpoint, items);
+      // 跨轮自动压缩在 user-message 入流之后、首轮主模型请求之前落盘：
+      // 按 afterMessageId 插回上下两轮之间，与持久化 transcript 恢复顺序保持完全一致。
+      if (!event.checkpoint.turnId && event.checkpoint.afterMessageId) {
+        let anchorIdx = -1;
+        for (let i = 0; i < items.length; i += 1) {
+          const candidate = items[i]!;
+          if (
+            candidate.id === event.checkpoint.afterMessageId ||
+            candidate.responseId === event.checkpoint.afterMessageId
+          ) {
+            anchorIdx = i;
+          }
+        }
+        if (anchorIdx !== -1 && anchorIdx < items.length - 1) {
+          let insertAt = anchorIdx + 1;
+          while (
+            insertAt < items.length &&
+            items[insertAt]!.kind !== "user" &&
+            (items[insertAt]!.kind === "goal-verification" ||
+              items[insertAt]!.kind === "compact-checkpoint")
+          ) {
+            insertAt += 1;
+          }
+          const next = items.slice();
+          next.splice(insertAt, 0, segment);
+          return next;
+        }
+      }
+      return append(items, segment);
+    }
 
     case "error":
       // 出错即本轮终止：全部流态段收敛（打 endedAt），尾部追加错误段
@@ -1504,6 +1609,7 @@ export function mergeSubagentsAfterCompact(
       index = next.findIndex(
         (item) =>
           item.kind !== "compact-summary" &&
+          item.kind !== "compact-checkpoint" &&
           before.at !== undefined &&
           item.at !== undefined &&
           item.at > before.at

@@ -125,6 +125,7 @@ export function createLiveTasks(manager: TaskManager) {
       live.stopped &&
       ![
         "compact-finished",
+        "auto-compact-end",
         "assistant-aborted",
         "assistant-done",
         "error",
@@ -160,6 +161,10 @@ export function createLiveTasks(manager: TaskManager) {
     live.sequence += 1;
     if (event.type === "compact-start") {
       live.activity.operation = "compact";
+    } else if (event.type === "auto-compact-start") {
+      live.activity.autoCompacting = true;
+    } else if (event.type === "auto-compact-end") {
+      delete live.activity.autoCompacting;
     } else if (event.type === "compact-finished") {
       if (live.stopped) event = { ...event, outcome: "interrupted" };
       live.activity = { ...idle(), outcome: event.outcome };
@@ -174,6 +179,7 @@ export function createLiveTasks(manager: TaskManager) {
     ) {
       live.activity.running = false;
       live.activity.waitingForUser = false;
+      delete live.activity.autoCompacting;
       live.activity.outcome =
         event.type === "error"
           ? "failed"

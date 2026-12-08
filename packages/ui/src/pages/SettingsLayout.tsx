@@ -64,10 +64,19 @@ const settingsSearch: Record<SectionId, SearchEntry[]> = {
       "工具调用 回合 委派",
       "execution-subagent-tool-rounds",
     ],
-    ["压缩保留对话轮数", "上下文 compact 历史 消息", "execution-compact-keep"],
     [
-      "上下文告警阈值",
-      "上下文窗口 警告 提醒 百分比",
+      "压缩保留对话轮数",
+      "上下文 compact 历史 摘要 消息",
+      "execution-compact-keep",
+    ],
+    [
+      "自动压缩",
+      "自动压缩 auto compact 上下文 摘要 开关",
+      "execution-auto-compact",
+    ],
+    [
+      "自动压缩触发水位",
+      "上下文窗口 触发水位 告警 阈值 警告 提醒 百分比 compact",
       "execution-context-warning",
     ],
     ["任务并发上限", "排队 同时执行", "execution-task-concurrency"],

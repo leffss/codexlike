@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   fuzzyMatch,
   modelDisplayNameOf,
   modelIdOf,
@@ -20,7 +21,7 @@ export type SlashCommandAction =
   | { type: "enter-plan-mode" }
   | { type: "plan-unexpected-argument" }
   | { type: "new-task" }
-  | { type: "compact" }
+  | { type: "compact"; focus?: string }
   | { type: "rename"; title: string }
   | { type: "rename-missing-argument" }
   | { type: "archive" }
@@ -59,8 +60,10 @@ export function planSlashCommand(
     return { type: "needs-task" };
   }
   switch (command.name) {
-    case "compact":
-      return { type: "compact" };
+    case "compact": {
+      const focus = command.argument.trim();
+      return focus === "" ? { type: "compact" } : { type: "compact", focus };
+    }
     case "rename":
       return command.argument === ""
         ? { type: "rename-missing-argument" }
@@ -104,20 +107,23 @@ export function clearsCommandInput(action: SlashCommandAction): boolean {
 /**
  * 忙时（回复进行中）斜杠命令的本地命令反馈（GLOSSARY「本地命令反馈」）。
  * 既定规则：忙时命令不入队不执行，提示后保留输入，回复结束后原样重发。
- * 目标进行中（ADR 0035）时任务恒为执行中，同一条规则照常生效——不给其他命令
+ * 目标进行中（ADR 0035 + ADR 0047）时任务恒为执行中，同一条规则照常生效——不给其他命令
  * 开后门，也不额外加限制；只把两处说准：
- * - /compact（规格故事 18）：压缩会改写完成判定所依赖的完整历史，提示先暂停目标；
+ * - /compact（ADR 0047）：目标运行中会自动压缩上下文，如需手动压缩请先暂停目标；
  * - 其余命令：可用时机是目标暂停或结束后——目标的每一轮回复都会结束，但循环
  *   继续，「回复结束后可用」在目标进行中并不成立。
  */
 export function busyCommandFeedback(
   name: SlashCommandName,
-  context: { goalRunning: boolean }
+  context: { goalRunning: boolean; compacting?: boolean }
 ): string {
   if (context.goalRunning) {
     return name === "compact"
-      ? "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
+      ? "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标（输入已保留）"
       : `命令 /${name} 不入队：目标暂停或结束后可用（输入已保留）`;
+  }
+  if (context.compacting) {
+    return `命令 /${name} 不入队：压缩结束后可用（输入已保留）`;
   }
   return `命令 /${name} 不入队：回复结束后可用（输入已保留）`;
 }
@@ -198,20 +204,33 @@ export function formatTaskStatus(status: TaskStatusInfo): string {
       : `${agents.sources.length} 个来源${
           agents.truncated ? "（总量超 32 KiB 已截断）" : ""
         }`;
+  const windowTokens =
+    status.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const usagePercent = Math.round(
+    (status.estimatedContextTokens / windowTokens) * 100
+  );
+  const usageSourceLabel =
+    status.contextUsage?.source === "calibrated" ? "真实输入校准" : "全量估算";
+  const triggerLabel =
+    status.compacted?.trigger === "auto"
+      ? "自动压缩"
+      : status.compacted?.trigger === "manual"
+        ? "手动压缩"
+        : null;
   const compacted =
     status.compacted === null
       ? "未压缩"
-      : `已压缩（${status.compacted.at.replace("T", " ").slice(0, 19)}，压缩了 ${status.compacted.messagesCompacted} 条历史消息）`;
+      : `已压缩（${status.compacted.at.replace("T", " ").slice(0, 19)}${triggerLabel ? `，${triggerLabel}` : ""}，压缩了 ${status.compacted.messagesCompacted} 条历史消息）`;
   const compactStats = status.compacted?.stats;
   return [
     "任务状态（/status）",
     `模型：${model}`,
-    `上下文用量（估算）：约 ${status.estimatedContextTokens} tokens（${status.messageCount} 条消息 + 系统提示）`,
+    `上下文用量：${status.estimatedContextTokens} / ${windowTokens} tokens（${usagePercent}%，${usageSourceLabel}；${status.messageCount} 条消息 + 系统提示与工具）`,
     `任务用量：输入 ${status.usage.inputTokens} / 输出 ${status.usage.outputTokens} tokens（其中子代理 输入 ${status.usage.subagentInputTokens} / 输出 ${status.usage.subagentOutputTokens}）`,
     `压缩状态：${compacted}`,
     ...(compactStats
       ? [
-          `最近一次压缩：保留 ${compactStats.keptRounds} 轮，对话历史估算 ${compactStats.historyTokensBefore} → ${compactStats.historyTokensAfter} tokens`,
+          `最近一次压缩：${triggerLabel ? `${triggerLabel}，` : ""}保留 ${compactStats.keptRounds} 轮，上下文用量 ${compactStats.historyTokensBefore} → ${compactStats.historyTokensAfter} tokens`,
         ]
       : []),
     `AGENTS.md：${agentsMd}`,

@@ -8,10 +8,10 @@ import { createAgentSettingsStore } from "../../src/execution/agent-settings-sto
 /**
  * 执行设置存储（ADR 0017，GLOSSARY「执行设置」）：`~/.codexlike/agent-settings.json`
  * 独立文件持久化，与现有各设置文件同形态（自研 JSON 读写、损坏按默认值处理）。
- * 八项参数（执行设置票 01/02/03/07 + 任务并发上限票 01 + 模型请求重试票 03）：
+ * 九项参数（执行设置票 01/02/03/07 + 任务并发上限票 01 + 模型请求重试票 03 + ADR 0047）：
  * 主任务与子代理工具轮次上限（默认 200、范围 10–1000，相互独立可调）、压缩保留
- * 对话轮数（默认 3、范围 1–10）、上下文告警阈值（整数百分比呈现与存储，默认 80、
- * 范围 50–95）、MCP 工具调用超时（默认 30、范围 5–300 秒）与 MCP 连接超时
+ * 对话轮数（默认 3、范围 1–10）、自动压缩开关（默认开启）与自动压缩触发水位（整数
+ * 百分比呈现与存储，默认 80、范围 50–95）、MCP 工具调用超时（默认 30、范围 5–300 秒）与 MCP 连接超时
  * （默认 15、范围 5–120 秒）、任务并发上限（默认 3、范围 1–8，GLOSSARY
  * 「任务并发上限」）、模型请求重试次数（默认 2、范围 0–10，0 = 关闭重试，
  * ADR 0024「重试不做 failover」）。
@@ -21,13 +21,14 @@ describe("agent-settings-store", () => {
     return mkdtempSync(join(tmpdir(), "codexlike-agent-settings-"));
   }
 
-  it("默认值：未配置时八项均为默认值，不落文件", async () => {
+  it("默认值：未配置时九项均为默认值（含自动压缩默认开启），不落文件", async () => {
     const dir = makeDir();
     const store = createAgentSettingsStore({ dir });
     expect(await store.get()).toEqual({
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -36,13 +37,14 @@ describe("agent-settings-store", () => {
     });
   });
 
-  it("set/get 往返：八项独立持久化，重启（新 store 实例）后恢复", async () => {
+  it("set/get 往返：九项独立持久化（含 autoCompactEnabled 开关），重启后恢复", async () => {
     const dir = makeDir();
     const store = createAgentSettingsStore({ dir });
     const saved = await store.set({
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
@@ -53,6 +55,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
@@ -66,6 +69,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
@@ -81,12 +85,36 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
       taskConcurrencyLimit: 6,
       modelMaxRetries: 6,
     });
+  });
+
+  it("set 校验自动压缩开关：必须为布尔值，非布尔拒绝且不落盘", async () => {
+    const dir = makeDir();
+    const store = createAgentSettingsStore({ dir });
+    for (const bad of ["true", 1, null, undefined]) {
+      await expect(
+        store.set({
+          maxToolRounds: 200,
+          maxSubagentToolRounds: 200,
+          compactKeepRounds: 3,
+          autoCompactEnabled: bad as unknown as boolean,
+          contextWarningThresholdPercent: 80,
+          mcpCallTimeoutSeconds: 30,
+          mcpConnectTimeoutSeconds: 15,
+          taskConcurrencyLimit: 3,
+          modelMaxRetries: 2,
+        })
+      ).rejects.toThrow("自动压缩");
+    }
+    expect(
+      (await createAgentSettingsStore({ dir }).get()).autoCompactEnabled
+    ).toBe(true);
   });
 
   it("set 校验主任务项：10–1000 的整数；9、1001、1.5、NaN 均拒绝且不落盘", async () => {
@@ -98,6 +126,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: bad,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -111,6 +140,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -124,6 +154,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 10,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -138,6 +169,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 1000,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -157,6 +189,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: bad,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -170,6 +203,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -181,6 +215,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 10,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -195,6 +230,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 1000,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -214,6 +250,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: bad,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -227,6 +264,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -240,6 +278,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 1,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -254,6 +293,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 10,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -264,7 +304,7 @@ describe("agent-settings-store", () => {
     ).toBe(10);
   });
 
-  it("set 校验上下文告警阈值（票 03）：50–95 的整数百分比；49、96、80.5、NaN 拒绝且不落盘", async () => {
+  it("set 校验自动压缩触发水位（ADR 0047）：50–95 的整数百分比；49、96、80.5、NaN 拒绝且不落盘", async () => {
     const dir = makeDir();
     const store = createAgentSettingsStore({ dir });
     for (const bad of [49, 96, 80.5, Number.NaN]) {
@@ -273,19 +313,21 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: bad,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
           taskConcurrencyLimit: 3,
           modelMaxRetries: 2,
         })
-      ).rejects.toThrow("上下文告警阈值");
+      ).rejects.toThrow("自动压缩触发水位");
     }
     // 整体拒绝：其余项合法值也不落盘
     expect(await createAgentSettingsStore({ dir }).get()).toEqual({
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -299,6 +341,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 50,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -313,6 +356,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 95,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -332,6 +376,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: bad,
           mcpConnectTimeoutSeconds: 15,
@@ -345,6 +390,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -358,6 +404,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 5,
           mcpConnectTimeoutSeconds: 15,
@@ -372,6 +419,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 300,
           mcpConnectTimeoutSeconds: 15,
@@ -391,6 +439,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: bad,
@@ -404,6 +453,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -415,6 +465,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 5,
@@ -429,6 +480,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 120,
@@ -448,6 +500,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -461,6 +514,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -472,6 +526,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -485,6 +540,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -504,6 +560,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -517,6 +574,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -528,6 +586,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -541,6 +600,7 @@ describe("agent-settings-store", () => {
           maxToolRounds: 200,
           maxSubagentToolRounds: 200,
           compactKeepRounds: 3,
+          autoCompactEnabled: true,
           contextWarningThresholdPercent: 80,
           mcpCallTimeoutSeconds: 30,
           mcpConnectTimeoutSeconds: 15,
@@ -551,7 +611,7 @@ describe("agent-settings-store", () => {
     ).toBe(10);
   });
 
-  it("损坏/非法 JSON 文件：八项均按默认值处理（不抛错）", async () => {
+  it("损坏/非法 JSON 文件：九项均按默认值处理（含 autoCompactEnabled，不抛错）", async () => {
     const dir = makeDir();
     writeFileSync(join(dir, "agent-settings.json"), "{oops", "utf8");
     const store = createAgentSettingsStore({ dir });
@@ -559,6 +619,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -591,6 +652,7 @@ describe("agent-settings-store", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -609,6 +671,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -630,6 +693,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 7,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 60,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -653,19 +717,21 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 7,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 60,
       mcpCallTimeoutSeconds: 90,
       mcpConnectTimeoutSeconds: 45,
       taskConcurrencyLimit: 3,
       modelMaxRetries: 2,
     });
-    // 合法新值保留、非法旧值回退可并存（逐项收敛）
+    // 旧格式文件（无 autoCompactEnabled）平滑补齐默认开启，同时非法非布尔值回退默认开启
     writeFileSync(
       join(dir, "agent-settings.json"),
       JSON.stringify({
         maxToolRounds: 500,
         maxSubagentToolRounds: 300,
         compactKeepRounds: 7,
+        autoCompactEnabled: "invalid",
         contextWarningThresholdPercent: 60,
         mcpCallTimeoutSeconds: 90,
         mcpConnectTimeoutSeconds: 45,
@@ -678,6 +744,7 @@ describe("agent-settings-store", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 7,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 60,
       mcpCallTimeoutSeconds: 90,
       mcpConnectTimeoutSeconds: 45,

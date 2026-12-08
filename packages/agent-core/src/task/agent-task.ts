@@ -1,6 +1,5 @@
 import {
   parseCollaborationMode,
-  PLAN_MODE_POLICY,
   type CollaborationMode,
 } from "./collaboration-mode";
 import { randomUUID } from "node:crypto";
@@ -14,9 +13,25 @@ import {
 } from "ai";
 
 import {
+  assembleCheckpointModelContext,
+  formatLiveContextSnapshot,
+  type LiveContextSnapshotInput,
+} from "../context/checkpoint-context";
+import {
+  createContextUsageTracker,
+  estimateModelMessageTokens,
+  estimateModelMessagesTokens,
+  normalizeAutoCompactThresholdPercent,
+  resolveAutoCompactThresholdTokens,
+  shouldTriggerAutoCompact,
+  type ContextUsageSnapshot,
+} from "../context/context-usage";
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../context/context-warning";
+import {
   composeStoredMessageContent,
   toModelMessage,
 } from "../context/stored-message";
+import type { TerminalSessionRecord } from "../terminal/types";
 import { createInteractionController } from "../interaction/controller";
 import { createEventBuffer } from "../interaction/event-buffer";
 import { createQuestionsTool } from "../interaction/questions";
@@ -48,20 +63,12 @@ import {
   startToolResultCapture,
   previewToolArguments,
 } from "../tools/result-snapshot";
-import {
-  SPAWN_TERMINAL,
-  TERMINAL_USAGE_POLICY,
-} from "../tools/terminal-sessions";
 import type {
   ToolCallRecord,
   ToolDefinition,
   ToolResult,
 } from "../tools/types";
-import {
-  createUpdatePlanTool,
-  PLAN_USAGE_POLICY,
-  TOOL_STYLE_POLICY,
-} from "../tools/update-plan";
+import { createUpdatePlanTool } from "../tools/update-plan";
 
 import {
   decideApproval,
@@ -69,23 +76,44 @@ import {
   type ApprovalMode,
   type ApprovalRequest,
 } from "./approval";
-import { compactHistory, prepareCompactHistory } from "./compact";
+import {
+  compactHistory,
+  formatPriorHistoryForCompactor,
+  prepareCompactHistory,
+  type CompactHistory,
+} from "./compact";
 import { describeModelError, isAbortLike } from "./errors";
+import {
+  ContextOverflowError,
+  createTurnAutoCompactController,
+  deterministicEmergencySlim,
+  flattenTurnMessages,
+  type TurnContextState,
+  type TurnToolRound,
+  type TurnToolRoundCallMeta,
+} from "./turn-auto-compact";
 import type { TaskPersistence } from "./persistence";
 import { settleTaskUsage } from "./usage";
 import {
   createSubagentOrchestrator,
-  SUBAGENT_DELEGATION_POLICY,
-  SUBAGENT_TOOL_NAME,
   type SubagentOrchestrator,
   type SubagentsConfig,
 } from "./subagent";
 import {
+  assembleMainTaskTools,
+  buildTaskLiveSnapshot,
+  computeMainTaskOverhead,
+  resolveTaskCollaborationMode,
+} from "./task-context-assembly";
+import {
+  DEFAULT_AUTO_COMPACT_ENABLED,
+  DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
   DEFAULT_COMPACT_KEEP_ROUNDS,
   DEFAULT_MAX_TOOL_ROUNDS,
   DEFAULT_MODEL_MAX_RETRIES,
 } from "./execution-settings";
 import type {
+  CompactCheckpointRecord,
   CompactResult,
   MentionAttachment,
   TaskEvent,
@@ -190,6 +218,19 @@ export interface CreateAgentTaskOptions {
    * 合法值（设置层校验 0–10），agent-core 不重复校验。
    */
   modelMaxRetries?: () => number;
+  /**
+   * 自动压缩开关的逐次解析取值函数（ADR 0047，局部修订 ADR 0017）：
+   * 供主任务跨轮与单回合工具循环在每次模型调用前低开销查询（不跨 IPC）。
+   * 未注入默认 true（DEFAULT_AUTO_COMPACT_ENABLED）。
+   */
+  autoCompactEnabled?: () => boolean;
+  /**
+   * 自动压缩触发水位的逐次解析取值函数（百分比整数 50–95，默认 80）：
+   * 每次模型调用前低开销查询，与模型上下文窗口相乘确定触发线。
+   */
+  autoCompactThresholdPercent?: () => number;
+  /** 宿主存活终端会话查询口（检查点活跃现场快照用；缺省回退持久层 terminal_sessions） */
+  runningTerminals?: () => TerminalSessionRecord[];
   /** 初始审批模式（缺省用 record.approvalMode） */
   approvalMode?: ApprovalMode;
   /** 时间与 id 生成注入（测试用固定值） */
@@ -206,6 +247,14 @@ export interface AgentTask {
   readonly record: TaskRecord;
   /** 当前运行快照实时摘要与最近一轮摘要；不包含正文，不随持久化恢复。 */
   readonly resourceState: TaskResourceState;
+  /**
+   * 统一口径上下文用量（ADR 0047）：以最近一次主执行模型真实 inputTokens 为锚点并叠加增量，
+   * 首次调用前、生成新检查点后或系统资源/工具表变更时回退含系统提示与工具定义的全量估算。
+   * 低开销同步读取，供自动压缩判断、/status、检查点前后统计与输入框指示器共用。
+   */
+  contextUsage(options?: {
+    resourceSnapshot?: AgentResourceSnapshot;
+  }): ContextUsageSnapshot;
   /**
    * 全部等待用户审批的请求（主任务与子代理并行等待时可能多个）。
    * UI 切回任务时据此恢复审批卡片。
@@ -235,17 +284,17 @@ export interface AgentTask {
    */
   sendMessage(options: SendMessageOptions): AsyncIterable<TaskEvent>;
   /**
-   * /compact 手动压缩（工单 08，GLOSSARY「Compact」）：
-   * 用当前模型把既有历史压成摘要 → 摘要替换旧历史、保留最近 N 轮原始对话
-   * （按用户发言划分轮次，N 逐次读取执行设置，默认 3）→
-   * 单事务落库（摘要消息 + 保留轮次 + compact 记录）。
-   * 生成有效摘要后才替换历史（失败可原样重试）；
-   * 与 sendMessage 共享互斥（回复中不可压缩、压缩中不可发送）。
+   * /compact 手动压缩（ADR 0047，GLOSSARY「Compact」「压缩检查点」）：
+   * 用当前模型把较早历史与工具轨迹归纳为四栏结构化交接摘要，追加写入双坐标压缩检查点
+   * （原始消息与工具调用零删除、零改标归档）；保留最近若干轮原始对话（按压缩后安全预算自适应降级）。
+   * 失败或中断不写入检查点、不插入伪造助手消息；与 sendMessage 共享互斥。
    */
   compact(options: {
     profile: ProviderProfile;
     /** 压缩所用模型（票 02 二元组）；缺省/失效回退 Profile 列表第一项 */
     model?: string;
+    /** 手动 /compact <重点保留说明> 传入的定向保留偏好 */
+    focus?: string;
     signal?: AbortSignal;
   }): Promise<CompactResult>;
 }
@@ -300,15 +349,28 @@ function commandOfToolInput(input: unknown): string | undefined {
 /** 创建任务对象（纯 agent-core，不依赖 Electron；持久化经接口注入） */
 export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   const { record, persistence } = options;
-  // 任务按消息进入上下文的顺序保存原始角色与模型消息，以便发送和压缩使用同一轮次顺序。
-  let context = (options.history ?? [])
-    .filter((message) => message.role !== "error")
-    .map(toContextEntry);
+  // 任务按进入顺序保存完整消息历史（非破坏性，ADR 0047）；每次发送与压缩按持久层最新检查点组装上下文。
+  const allMessages: StoredMessage[] = (
+    options.history ?? persistence.listMessages(record.id)
+  ).map((message) => structuredClone(message));
   const systemPrompt = options.systemPrompt ?? "";
   const modelFor = options.languageModelFor ?? createLanguageModelFromProfile;
   const now = options.now ?? (() => new Date().toISOString());
   const generateId = options.generateId ?? randomUUID;
   const attachToolImages = options.attachToolImages ?? true;
+
+  function buildLiveSnapshot(
+    priorMessagesForPlan: readonly StoredMessage[],
+    toolCalls: readonly ToolCallRecord[]
+  ): LiveContextSnapshotInput {
+    return buildTaskLiveSnapshot({
+      taskId: record.id,
+      persistence,
+      messages: priorMessagesForPlan,
+      toolCalls,
+      runningTerminals: options.runningTerminals?.(),
+    });
+  }
 
   // 审批状态（GLOSSARY「审批模式」）：模式随时可切（只对下一次发送生效）。
   // autoApprove 独立实时读取；遗留 always 仅批准本次，任务授权必须来自有效 scope: task 响应。
@@ -320,6 +382,20 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   let activeSignal: AbortSignal | undefined;
   let currentResources: AgentResourceSnapshot | undefined;
   let lastResources: ResourceSnapshotSummary | null = null;
+  let lastCollaborationMode: CollaborationMode = resolveTaskCollaborationMode(
+    persistence,
+    record.id,
+    allMessages
+  );
+  let lastResourceSystemPrompt = "";
+  let lastResourceTools: ToolDefinition[] = [];
+  const contextUsageTracker = createContextUsageTracker();
+  let activeTurnContext: {
+    pending: ModelMessage[];
+    overheadTokens: number;
+    overheadSignature: string;
+    checkpointId: string | null;
+  } | null = null;
   let activeController: AbortController | undefined;
   let terminated = false;
   let activeUser: StoredMessage | undefined;
@@ -420,7 +496,15 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   const planTool = createUpdatePlanTool();
   let orchestrator: SubagentOrchestrator | null = null;
   if (options.subagents !== undefined) {
-    orchestrator = createSubagentOrchestrator(options.subagents, {
+    const subagentsConfig: SubagentsConfig = {
+      ...options.subagents,
+      autoCompactEnabled:
+        options.subagents.autoCompactEnabled ?? options.autoCompactEnabled,
+      autoCompactThresholdPercent:
+        options.subagents.autoCompactThresholdPercent ??
+        options.autoCompactThresholdPercent,
+    };
+    orchestrator = createSubagentOrchestrator(subagentsConfig, {
       taskId: record.id,
       workspacePath: record.workspacePath,
       persistence,
@@ -433,22 +517,87 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     });
   }
 
-  // 工具表：宿主工具（工单 12 逐条消息解析）+ spawn_subagent（工单 13，见 sendMessage）
-  function resolveTaskTools(): ToolDefinition[] {
-    const resolved =
-      typeof options.tools === "function"
-        ? options.tools()
-        : (options.tools ?? []);
-    if (resolved.some((tool) => tool.name === questionsTool.name))
-      throw new Error(`工具名称冲突：${questionsTool.name}`);
-    if (resolved.some((tool) => tool.name === planTool.name))
-      throw new Error(`工具名称冲突：${planTool.name}`);
-    return [
-      ...resolved,
+  const readToolResultTool = createReadToolResultTool(persistence, record.id);
+
+  // 工具表：宿主工具（工单 12 逐条消息解析）+ 内置/子代理/资源工具（与冷态估算共享同一装配）
+  function resolveBaseTools(): ToolDefinition[] {
+    return typeof options.tools === "function"
+      ? options.tools()
+      : (options.tools ?? []);
+  }
+
+  function buildToolsMap(
+    resourceTools: readonly ToolDefinition[],
+    strictConflicts: boolean
+  ): Map<string, ToolDefinition> {
+    return assembleMainTaskTools({
+      baseTools: resolveBaseTools(),
       questionsTool,
       planTool,
-      ...(orchestrator === null ? [] : [orchestrator.tool]),
-    ];
+      readToolResultTool,
+      subagentTool: orchestrator?.tool,
+      resourceTools,
+      strictConflicts,
+    });
+  }
+
+  function computeOverhead(params: {
+    resourceSystemPrompt: string;
+    explicitBody?: string;
+    collaborationMode: CollaborationMode;
+    toolsByName: ReadonlyMap<string, ToolDefinition>;
+  }) {
+    return computeMainTaskOverhead({
+      baseSystemPrompt: systemPrompt,
+      resourceSystemPrompt: params.resourceSystemPrompt,
+      explicitBody: params.explicitBody,
+      collaborationMode: params.collaborationMode,
+      toolsByName: params.toolsByName,
+      subagentTool: orchestrator?.tool,
+    });
+  }
+
+  function measureContextUsage(query?: {
+    resourceSnapshot?: AgentResourceSnapshot;
+  }): ContextUsageSnapshot {
+    if (activeTurnContext !== null) {
+      const messagesTokens = estimateModelMessagesTokens(
+        activeTurnContext.pending
+      );
+      return contextUsageTracker.measure({
+        overheadTokens: activeTurnContext.overheadTokens,
+        overheadSignature: activeTurnContext.overheadSignature,
+        messagesTokens,
+        checkpointId: activeTurnContext.checkpointId,
+      });
+    }
+
+    const resourceSystemPrompt =
+      query?.resourceSnapshot?.systemPrompt ?? lastResourceSystemPrompt;
+    const resourceTools = query?.resourceSnapshot
+      ? query.resourceSnapshot.createExecution("main").tools
+      : lastResourceTools;
+    const toolsByName = buildToolsMap(resourceTools, false);
+    const overhead = computeOverhead({
+      resourceSystemPrompt,
+      collaborationMode: lastCollaborationMode,
+      toolsByName,
+    });
+    const checkpoints = persistence.listCompactCheckpoints(record.id);
+    const persistedToolCalls = persistence.listToolCalls(record.id);
+    const assembled = assembleCheckpointModelContext({
+      messages: allMessages,
+      checkpoints,
+      toolCalls: persistedToolCalls,
+      liveSnapshot: buildLiveSnapshot(allMessages, persistedToolCalls),
+    });
+    const messagesTokens = estimateModelMessagesTokens(assembled.modelMessages);
+    return contextUsageTracker.measure({
+      overheadTokens: overhead.overheadTokens,
+      overheadSignature: overhead.overheadSignature,
+      messagesTokens,
+      checkpointId: assembled.latestCheckpoint?.id ?? null,
+    });
   }
 
   let busy = false;
@@ -462,6 +611,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         last: lastResources,
       };
     },
+    contextUsage: measureContextUsage,
     get pendingApprovals() {
       return pendingApprovalList();
     },
@@ -568,38 +718,17 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         const explicitBody =
           execution?.loadExplicit(extractSkillNames(text)) ?? "";
         // 工具逐条消息解析（MCP 启停即时生效），资源工具重名必须显式拒绝。
-        const toolsByName = new Map(
-          resolveTaskTools().map((tool) => [tool.name, tool])
-        );
-        toolsByName.set(
-          "read_tool_result",
-          createReadToolResultTool(persistence, record.id)
-        );
-        for (const tool of execution?.tools ?? []) {
-          if (toolsByName.has(tool.name)) {
-            throw new Error(`工具名称冲突：${tool.name}`);
-          }
-          toolsByName.set(tool.name, tool);
-        }
-        const turnSystemPrompt = [
-          systemPrompt,
-          snapshot?.systemPrompt ?? "",
+        const toolsByName = buildToolsMap(execution?.tools ?? [], true);
+        const turnOverhead = computeOverhead({
+          resourceSystemPrompt: snapshot?.systemPrompt ?? "",
           explicitBody,
-          // 工作计划策略（ADR 0016）：update_plan 无条件并入工具表，
-          // 策略随之常驻主任务每轮提示；子代理侧由 subagent.ts 静态注入（ADR 0023）
-          collaborationMode === "plan" ? PLAN_MODE_POLICY : PLAN_USAGE_POLICY,
-          // 终端会话策略（ADR 0033）：条件注入——宿主注入 manager（终端工具
-          // 在表）才有；子代理侧由 subagent.ts 按其工具表同口径静态注入
-          toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
-          orchestrator !== null &&
-          toolsByName.get(SUBAGENT_TOOL_NAME) === orchestrator.tool
-            ? SUBAGENT_DELEGATION_POLICY
-            : "",
-          // 通用风格条款殿后：统摄前面所有策略段的表达方式（不做、不说规则本身）
-          TOOL_STYLE_POLICY,
-        ]
-          .filter(Boolean)
-          .join("\n\n");
+          collaborationMode,
+          toolsByName,
+        });
+        const turnSystemPrompt = turnOverhead.turnSystemPrompt;
+        lastCollaborationMode = collaborationMode;
+        lastResourceSystemPrompt = snapshot?.systemPrompt ?? "";
+        lastResourceTools = execution?.tools ?? [];
         const modelTools =
           toolsByName.size > 0
             ? toModelTools([...toolsByName.values()])
@@ -611,6 +740,15 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           model,
           status: "streaming",
           updatedAt: now(),
+        });
+
+        const priorMessages = [...allMessages];
+        const persistedToolCalls = persistence.listToolCalls(record.id);
+        const assembledPrior = assembleCheckpointModelContext({
+          messages: priorMessages,
+          checkpoints: persistence.listCompactCheckpoints(record.id),
+          toolCalls: persistedToolCalls,
+          liveSnapshot: buildLiveSnapshot(priorMessages, persistedToolCalls),
         });
 
         // 续跑轮是内部输入（ADR 0035）：落库为独立的 goal-continuation 角色、以 user
@@ -633,7 +771,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         const userEntry = toContextEntry(userMessage);
         activeUser = userEntry.stored;
         activeUserContext = userEntry.model;
-        context.push(userEntry);
+        allMessages.push(userEntry.stored);
         yield goalContinuation
           ? { type: "goal-continuation", message: userMessage }
           : { type: "user-message", message: userMessage };
@@ -652,8 +790,226 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         let aborted = false;
         try {
           // 工具循环：模型调工具 → 执行 → 结果回填 → 继续生成，直到最终文本（或中断/上限）
-          // 初始上下文 = 历史消息 + 本条用户消息（原文 + @引用 内容）；system 为 AGENTS.md 注入
-          const pending: ModelMessage[] = context.map((entry) => entry.model);
+          // 初始上下文 = 最新检查点组装后的历史消息 + 本条用户消息；system 为 AGENTS.md 注入
+          const contextWindowTokens =
+            resolveContextWindowOf(profile, model) ??
+            DEFAULT_CONTEXT_WINDOW_TOKENS;
+          const readAutoCompactEnabled = () =>
+            options.autoCompactEnabled?.() ?? DEFAULT_AUTO_COMPACT_ENABLED;
+          const readAutoCompactThresholdPercent = () =>
+            normalizeAutoCompactThresholdPercent(
+              options.autoCompactThresholdPercent?.() ??
+                DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT
+            );
+
+          let turnState: TurnContextState = {
+            prefixMessages: [...assembledPrior.modelMessages],
+            triggerMessage: userEntry.model,
+            toolRounds: [],
+            priorSummary: assembledPrior.latestCheckpoint?.summary,
+          };
+          let pending: ModelMessage[] = flattenTurnMessages(turnState);
+          activeTurnContext = {
+            pending,
+            overheadTokens: turnOverhead.overheadTokens,
+            overheadSignature: turnOverhead.overheadSignature,
+            checkpointId: assembledPrior.latestCheckpoint?.id ?? null,
+          };
+          const syncTurnState = (next: TurnContextState) => {
+            turnState = next;
+            pending = flattenTurnMessages(next);
+            if (activeTurnContext !== null) {
+              activeTurnContext.pending = pending;
+            }
+          };
+
+          const turnAutoCompact = createTurnAutoCompactController({
+            contextWindowTokens,
+            model: () => modelFor(profile, { model }),
+            maxRetries: modelMaxRetries,
+            signal,
+            onUsage: (usage) =>
+              settleTaskUsage(
+                usage,
+                (delta) => persistence.addTaskUsage(record.id, delta),
+                "main"
+              ),
+          });
+          let priorCompactedInThisTurn = false;
+
+          // 跨轮边界自动压缩（ADR 0047）：新回合首轮主模型请求前评估预计上下文用量；
+          // 达水位且自动压缩开启时先生成跨轮检查点再以新上下文发起请求（关闭时零操作）。
+          const crossTurnEnabled = readAutoCompactEnabled();
+          const crossTurnThresholdPercent = readAutoCompactThresholdPercent();
+          const crossTurnUsage = measureContextUsage();
+          const hasPriorConversation = priorMessages.some(
+            (m) => m.role === "user" || m.role === "goal-continuation"
+          );
+          if (
+            hasPriorConversation &&
+            shouldTriggerAutoCompact(
+              crossTurnUsage.tokens,
+              contextWindowTokens,
+              {
+                enabled: crossTurnEnabled,
+                thresholdPercent: crossTurnThresholdPercent,
+              }
+            )
+          ) {
+            const keepRounds =
+              options.compactKeepRounds?.() ?? DEFAULT_COMPACT_KEEP_ROUNDS;
+            const thresholdTokens = resolveAutoCompactThresholdTokens(
+              contextWindowTokens,
+              crossTurnThresholdPercent
+            );
+            const triggerTokens = estimateModelMessageTokens(userEntry.model);
+            const targetRetainedBudgetTokens = Math.max(
+              0,
+              Math.floor(thresholdTokens * 0.65) -
+                turnOverhead.overheadTokens -
+                triggerTokens
+            );
+            const existingCheckpoints = persistence.listCompactCheckpoints(
+              record.id
+            );
+            const currentToolCalls = persistence.listToolCalls(record.id);
+            let prepared: CompactHistory | null = null;
+            try {
+              prepared = prepareCompactHistory({
+                messages: priorMessages,
+                checkpoints: existingCheckpoints,
+                toolCalls: currentToolCalls,
+                keepRounds,
+                contextWindowTokens,
+                targetRetainedBudgetTokens,
+              });
+            } catch {
+              prepared = null;
+            }
+            if (prepared !== null) {
+              // 压缩前/后用量严格同口径（均针对本回合新输入之前的 priorMessages + overhead），
+              // 避免把尚未归纳的本轮新用户消息算进 contextTokensBefore 造成虚假缩减差值。
+              const priorContextUsage = contextUsageTracker.measure({
+                overheadTokens: turnOverhead.overheadTokens,
+                overheadSignature: turnOverhead.overheadSignature,
+                messagesTokens: estimateModelMessagesTokens(
+                  assembledPrior.modelMessages
+                ),
+                checkpointId: assembledPrior.latestCheckpoint?.id ?? null,
+              });
+              yield { type: "auto-compact-start", phase: "cross-turn" };
+              try {
+                const compactResult = await compactHistory({
+                  taskId: record.id,
+                  history: prepared,
+                  allMessages: priorMessages,
+                  existingCheckpoints,
+                  toolCalls: currentToolCalls,
+                  liveSnapshot: buildLiveSnapshot(
+                    priorMessages,
+                    currentToolCalls
+                  ),
+                  overheadTokens: turnOverhead.overheadTokens,
+                  contextTokensBefore: priorContextUsage.tokens,
+                  trigger: "auto",
+                  persistence,
+                  model: () => modelFor(profile, { model }),
+                  contextWindowTokens,
+                  maxRetries: modelMaxRetries,
+                  signal,
+                  now,
+                  generateId,
+                });
+                signal.throwIfAborted();
+                contextUsageTracker.reset();
+                const nextCheckpoints = [
+                  ...existingCheckpoints,
+                  compactResult.checkpoint,
+                ];
+                const reassembled = assembleCheckpointModelContext({
+                  messages: priorMessages,
+                  checkpoints: nextCheckpoints,
+                  toolCalls: currentToolCalls,
+                  liveSnapshot: buildLiveSnapshot(
+                    priorMessages,
+                    currentToolCalls
+                  ),
+                });
+                activeTurnContext.checkpointId = compactResult.checkpoint.id;
+                syncTurnState({
+                  prefixMessages: [...reassembled.modelMessages],
+                  triggerMessage: userEntry.model,
+                  toolRounds: [],
+                  priorSummary: compactResult.checkpoint.summary,
+                });
+                const postCrossTurnUsage = measureContextUsage();
+                turnAutoCompact.recordTier2Attempt(
+                  0,
+                  postCrossTurnUsage.tokens
+                );
+                yield {
+                  type: "compact-checkpoint",
+                  checkpoint: compactResult.checkpoint,
+                };
+                yield {
+                  type: "auto-compact-end",
+                  phase: "cross-turn",
+                  outcome: "checkpoint",
+                };
+              } catch (error) {
+                if (isAbortLike(error, signal)) {
+                  yield {
+                    type: "auto-compact-end",
+                    phase: "cross-turn",
+                    outcome: "aborted",
+                  };
+                  throw error;
+                }
+                const liveSnapshotText = formatLiveContextSnapshot(
+                  buildLiveSnapshot(priorMessages, currentToolCalls)
+                );
+                const slim = deterministicEmergencySlim(turnState, {
+                  overheadTokens: turnOverhead.overheadTokens,
+                  contextWindowTokens,
+                  thresholdTokens,
+                  liveSnapshotText,
+                });
+                contextUsageTracker.reset();
+                syncTurnState(slim.state);
+                turnAutoCompact.recordTier2Attempt(0, slim.estimatedTokens);
+                yield {
+                  type: "auto-compact-end",
+                  phase: "cross-turn",
+                  outcome: "fallback",
+                };
+                if (slim.exceedsWindow) {
+                  throw new ContextOverflowError(
+                    slim.estimatedTokens,
+                    contextWindowTokens
+                  );
+                }
+              }
+            } else if (crossTurnUsage.tokens >= contextWindowTokens) {
+              const liveSnapshotText = formatLiveContextSnapshot(
+                buildLiveSnapshot(priorMessages, currentToolCalls)
+              );
+              const slim = deterministicEmergencySlim(turnState, {
+                overheadTokens: turnOverhead.overheadTokens,
+                contextWindowTokens,
+                thresholdTokens,
+                liveSnapshotText,
+              });
+              contextUsageTracker.reset();
+              syncTurnState(slim.state);
+              if (slim.exceedsWindow) {
+                throw new ContextOverflowError(
+                  slim.estimatedTokens,
+                  contextWindowTokens
+                );
+              }
+            }
+          }
+
           let round = 0;
 
           while (true) {
@@ -661,6 +1017,10 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               aborted = true;
               break;
             }
+            const callBaselineEstimatedTokens =
+              activeTurnContext.overheadTokens +
+              estimateModelMessagesTokens(pending);
+            const callCheckpointId = activeTurnContext.checkpointId;
             // 档位快照逐轮复用：本条消息的全部工具往返都构造自同一档位
             const result = streamText({
               model: modelFor(profile, { thinkingEffort: effort, model }),
@@ -714,14 +1074,34 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               }
             }
 
-            // 任务用量（GLOSSARY「任务用量」，ADR 0029）：本轮 streamText 的真实
-            // usage 逐次入账（每轮一条 UPDATE，中途崩溃不丢已完成调用）；
-            // 尽力而为语义统一在 settleTaskUsage（未结算记 0，入账失败不影响生成）
-            await settleTaskUsage(
-              result.usage,
-              (delta) => persistence.addTaskUsage(record.id, delta),
-              "main"
+            // 任务用量（GLOSSARY「任务用量」，ADR 0029）与主模型上下文锚点校准（ADR 0047）：
+            // 本轮 streamText 的真实 usage 逐次入账，同时以主执行模型有效 inputTokens 校准
+            // 当前上下文基线锚点（辅助调用绝不走此处）。
+            const settledUsage = await Promise.resolve(result.usage).catch(
+              () => undefined
             );
+            if (settledUsage !== undefined) {
+              await settleTaskUsage(
+                settledUsage,
+                (delta) => persistence.addTaskUsage(record.id, delta),
+                "main"
+              );
+              if (
+                !aborted &&
+                typeof settledUsage.inputTokens === "number" &&
+                Number.isFinite(settledUsage.inputTokens) &&
+                settledUsage.inputTokens > 0
+              ) {
+                contextUsageTracker.calibrate({
+                  inputTokens: settledUsage.inputTokens,
+                  baselineEstimatedTokens: callBaselineEstimatedTokens,
+                  overheadTokens: activeTurnContext.overheadTokens,
+                  overheadSignature: activeTurnContext.overheadSignature,
+                  checkpointId: callCheckpointId,
+                  recordedAt: now(),
+                });
+              }
+            }
 
             if (aborted || toolCalls.length === 0) {
               break;
@@ -747,11 +1127,9 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
 
             // 工具结果由宿主统一回填（工具表不提供 SDK execute）。SDK 会为
             // unknown/invalid 自动补 tool-error，不能与下方宿主结果重复进入协议。
-            pending.push(
-              ...(await result.response).messages.filter(
-                (message) => message.role === "assistant"
-              )
-            );
+            const assistantRoundMessages = (
+              await result.response
+            ).messages.filter((message) => message.role === "assistant");
 
             // 逐个执行工具：tool-call 事件 → 审批门（工单 04）→ 执行 → tool-result 事件 + 落库。
             // spawn_subagent 委派（工单 13）例外：execute 立即返回（子代理后台运行），
@@ -761,6 +1139,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
             // 与落库记录携带，不从时间戳或文本推断。
             const toolRoundId = generateId();
             const resultParts: ToolModelMessage["content"] = [];
+            const roundCallsMeta: TurnToolRoundCallMeta[] = [];
             const deferredDelegations: {
               base: ToolCallRecord;
               providerCallId: string;
@@ -949,6 +1328,23 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                 call: completed,
                 executed: executed !== null,
               };
+              const hasImages =
+                attachToolImages &&
+                executed?.images !== undefined &&
+                executed.images.length > 0;
+              roundCallsMeta.push({
+                providerCallId: call.providerCallId,
+                hostCallId: completed.id,
+                toolName: completed.toolName,
+                arguments: completed.arguments,
+                output: completed.output,
+                isError: completed.isError,
+                ...(completed.snapshot ? { snapshot: completed.snapshot } : {}),
+                ...(completed.resultSaveStatus
+                  ? { resultSaveStatus: completed.resultSaveStatus }
+                  : {}),
+                ...(hasImages ? { hasImages: true } : {}),
+              });
               resultParts.push({
                 type: "tool-result",
                 toolCallId: call.providerCallId,
@@ -981,6 +1377,20 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                 persistence.insertToolCall(completed);
                 // 委派已被接受、子代理跑过（即使报告为失败）：算实际执行
                 yield { type: "tool-result", call: completed, executed: true };
+                roundCallsMeta.push({
+                  providerCallId,
+                  hostCallId: completed.id,
+                  toolName: completed.toolName,
+                  arguments: completed.arguments,
+                  output: completed.output,
+                  isError: completed.isError,
+                  ...(completed.snapshot
+                    ? { snapshot: completed.snapshot }
+                    : {}),
+                  ...(completed.resultSaveStatus
+                    ? { resultSaveStatus: completed.resultSaveStatus }
+                    : {}),
+                });
                 resultParts.push({
                   type: "tool-result",
                   toolCallId: providerCallId,
@@ -991,8 +1401,107 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               }
             }
 
-            // 工具结果作为 tool 消息回填，进入下一轮生成
-            pending.push({ role: "tool", content: resultParts });
+            // 工具结果作为原子配对工具轮次并入本回合上下文，随后评估两级自动减负（ADR 0047）
+            const completedRound: TurnToolRound = {
+              toolRoundId,
+              assistantMessages: assistantRoundMessages,
+              toolMessage: { role: "tool", content: resultParts },
+              calls: roundCallsMeta,
+            };
+            syncTurnState({
+              ...turnState,
+              toolRounds: [...turnState.toolRounds, completedRound],
+            });
+
+            if (!signal.aborted) {
+              const midTurnEnabled = readAutoCompactEnabled();
+              const midTurnThresholdPercent = readAutoCompactThresholdPercent();
+              const existingCheckpointsBeforeMid =
+                persistence.listCompactCheckpoints(record.id);
+              const persistedCallsNow = persistence.listToolCalls(record.id);
+              const priorHistoryInfo = priorCompactedInThisTurn
+                ? null
+                : formatPriorHistoryForCompactor({
+                    messages: priorMessages,
+                    checkpoints: existingCheckpointsBeforeMid,
+                    toolCalls: persistedCallsNow,
+                  });
+
+              const reliefOutcome = yield* events.during(
+                turnAutoCompact.relieveMidTurn({
+                  state: turnState,
+                  roundNumber: round,
+                  enabled: midTurnEnabled,
+                  thresholdPercent: midTurnThresholdPercent,
+                  overheadTokens: turnOverhead.overheadTokens,
+                  measureUsage: (candidate) =>
+                    contextUsageTracker.measure({
+                      overheadTokens: activeTurnContext!.overheadTokens,
+                      overheadSignature: activeTurnContext!.overheadSignature,
+                      messagesTokens: estimateModelMessagesTokens(
+                        flattenTurnMessages(candidate)
+                      ),
+                      checkpointId: activeTurnContext!.checkpointId,
+                    }),
+                  buildPriorTimelineItems: () =>
+                    priorHistoryInfo?.timelineItems ?? [],
+                  getLiveSnapshotText: () =>
+                    formatLiveContextSnapshot(
+                      buildLiveSnapshot(
+                        priorMessages,
+                        persistence.listToolCalls(record.id)
+                      )
+                    ),
+                  onStateUpdated: syncTurnState,
+                  onResetAnchor: () => contextUsageTracker.reset(),
+                  onPhaseStart: () => {
+                    events.push({
+                      type: "auto-compact-start",
+                      phase: "intra-turn",
+                    });
+                  },
+                  onPhaseEnd: (outcome) => {
+                    events.push({
+                      type: "auto-compact-end",
+                      phase: "intra-turn",
+                      outcome,
+                    });
+                  },
+                  onCommitTier2: (payload) => {
+                    const checkpoint: CompactCheckpointRecord = {
+                      id: generateId(),
+                      taskId: record.id,
+                      trigger: "auto",
+                      summary: payload.summary,
+                      retainedFrom: {
+                        boundary: "intra-turn",
+                        turnMessageId: userMessage.id,
+                        fromToolRoundId:
+                          payload.keptRounds[0]?.toolRoundId ?? null,
+                      },
+                      turnId: userMessage.id,
+                      afterToolRoundId: toolRoundId,
+                      messagesCompacted:
+                        priorHistoryInfo?.olderMessages.length ?? 0,
+                      toolRoundsCompacted:
+                        (priorHistoryInfo?.toolRoundsCompacted ?? 0) +
+                        payload.olderRounds.length,
+                      keptRounds: payload.keptRounds.length,
+                      contextTokensBefore: payload.contextTokensBefore,
+                      contextTokensAfter: payload.contextTokensAfter,
+                      createdAt: now(),
+                    };
+                    persistence.insertCompactCheckpoint(checkpoint);
+                    priorCompactedInThisTurn = true;
+                    if (activeTurnContext !== null) {
+                      activeTurnContext.checkpointId = checkpoint.id;
+                    }
+                    events.push({ type: "compact-checkpoint", checkpoint });
+                  },
+                })
+              );
+              syncTurnState(reliefOutcome.state);
+            }
           }
 
           for (const event of events.drain()) yield event;
@@ -1015,10 +1524,14 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               id: generateId(),
               taskId: record.id,
               role: "error",
-              content: describeModelError(error, modelMaxRetries),
+              content:
+                error instanceof ContextOverflowError
+                  ? error.message
+                  : describeModelError(error, modelMaxRetries),
               createdAt: now(),
             };
             persistence.insertMessage(errorMessage);
+            allMessages.push(structuredClone(errorMessage));
             yield { type: "error", message: errorMessage };
             return;
           }
@@ -1039,7 +1552,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           createdAt: now(),
         };
         persistence.insertMessage(assistantMessage);
-        context.push(toContextEntry(assistantMessage));
+        allMessages.push(structuredClone(assistantMessage));
         yield aborted
           ? { type: "assistant-aborted", message: assistantMessage }
           : { type: "assistant-done", message: assistantMessage };
@@ -1055,6 +1568,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         } finally {
           // 取消已结算后的辅助写入失败，也不能跳过任务互斥与资源的释放。
           events.drain();
+          activeTurnContext = null;
           activeUser = undefined;
           activeUserContext = undefined;
           activeController = undefined;
@@ -1077,68 +1591,74 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       }
     },
 
-    async compact({ profile, model: requestedModel, signal }) {
+    async compact({ profile, model: requestedModel, focus, signal }) {
       if (busy) {
         throw new Error("任务正在回复或压缩中，请等待完成后再操作");
       }
       // 任务级模型解析（票 02）：与 sendMessage 同一归一语义（缺省/失效回退
       // 列表第一项）；压缩用任务当前所选模型，落库记录与 sendMessage 一致
       const model = resolveModelOf(profile, requestedModel);
-      // 每次压缩读取一次保留轮数，设置保存后对下一次 /compact 生效（ADR 0017）。
+      // 每次压缩读取一次保留轮数，作为目标上限按预算自适应降级（ADR 0017 / ADR 0047）。
       const keepRounds =
         options.compactKeepRounds?.() ?? DEFAULT_COMPACT_KEEP_ROUNDS;
       // 重试次数同样逐次读取（GLOSSARY「执行设置」，ADR 0024）：本次压缩的
       // generateText 与失败提示共用；下一次压缩按当时值重新解析
       const modelMaxRetries =
         options.modelMaxRetries?.() ?? DEFAULT_MODEL_MAX_RETRIES;
-      const history = prepareCompactHistory(
-        context.map((entry) => entry.stored),
-        keepRounds
+      const contextWindowTokens =
+        resolveContextWindowOf(profile, model) ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+      const existingCheckpoints = persistence.listCompactCheckpoints(record.id);
+      const toolCalls = persistence.listToolCalls(record.id);
+      const history = prepareCompactHistory({
+        messages: allMessages,
+        checkpoints: existingCheckpoints,
+        toolCalls,
+        keepRounds,
+        contextWindowTokens,
+      });
+      const compactResourceSnapshot = options.resources?.();
+      const beforeUsage = measureContextUsage(
+        compactResourceSnapshot
+          ? { resourceSnapshot: compactResourceSnapshot }
+          : undefined
       );
       signal?.throwIfAborted();
       busy = true;
+      record.status = "streaming";
       try {
-        record.status = "streaming";
-        persistence.updateTask(record.id, { status: "streaming" });
         const result = await compactHistory({
           taskId: record.id,
           history,
+          allMessages,
+          existingCheckpoints,
+          toolCalls,
+          liveSnapshot: buildLiveSnapshot(allMessages, toolCalls),
+          overheadTokens: beforeUsage.overheadTokens,
+          contextTokensBefore: beforeUsage.tokens,
+          trigger: "manual",
+          focus,
           persistence,
           // 辅助调用使用任务选择的模型和服务端默认思考档位。
           model: () => modelFor(profile, { model }),
-          contextWindowTokens: resolveContextWindowOf(profile, model),
+          contextWindowTokens,
           maxRetries: modelMaxRetries,
           signal,
           now,
           generateId,
         });
-        context = [result.summaryMessage, ...result.keptMessages].map(
-          toContextEntry
-        );
+        // 新压缩检查点落盘后重置旧主执行锚点：下次主模型请求前按检查点后全量估算兜底（ADR 0047）
+        contextUsageTracker.reset();
+        record.providerProfileId = profile.id;
+        record.model = model;
         persistence.updateTask(record.id, {
           providerProfileId: profile.id,
           model,
           updatedAt: now(),
         });
         return result;
-      } catch (error) {
-        if (signal?.aborted) {
-          const message: StoredMessage = {
-            id: generateId(),
-            taskId: record.id,
-            role: "assistant",
-            content: "压缩已中断，原有历史已保留。",
-            aborted: true,
-            createdAt: now(),
-          };
-          persistence.insertMessage(message);
-          context.push(toContextEntry(message));
-        }
-        throw error;
       } finally {
         busy = false;
         record.status = "idle";
-        persistence.updateTask(record.id, { status: "idle" });
       }
     },
   };

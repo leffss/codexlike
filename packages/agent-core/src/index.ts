@@ -92,9 +92,12 @@ export { workbenchKey } from "./task/workbench-state";
 // （ApprovalMode 定义在 ./task/approval，经下方审批域出口统一导出）
 export type {
   ApprovalDecisionRecord,
+  CompactCheckpointRecord,
   CompactRecord,
   CompactResult,
+  CompactRetainedAnchor,
   CompactStats,
+  CompactTrigger,
   CompactedMessagesPage,
   MentionAttachment,
   MessageRole,
@@ -151,12 +154,16 @@ export {
 // 执行设置常量（ADR 0017，GLOSSARY「执行设置」「工具轮次」）：纯常量浏览器安全，
 // desktop 存储校验与 ui 表单回退共用同一默认值/范围来源
 export {
+  AUTO_COMPACT_THRESHOLD_PERCENT_MAX,
+  AUTO_COMPACT_THRESHOLD_PERCENT_MIN,
   COMMAND_TIMEOUT_SECONDS_MAX,
   COMMAND_TIMEOUT_SECONDS_MIN,
   COMPACT_KEEP_ROUNDS_MAX,
   COMPACT_KEEP_ROUNDS_MIN,
   CONTEXT_WARNING_PERCENT_MAX,
   CONTEXT_WARNING_PERCENT_MIN,
+  DEFAULT_AUTO_COMPACT_ENABLED,
+  DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
   DEFAULT_COMMAND_TIMEOUT_SECONDS,
   DEFAULT_COMPACT_KEEP_ROUNDS,
   DEFAULT_CONTEXT_WARNING_PERCENT,
@@ -238,9 +245,50 @@ export type {
   SkillLoadRecord,
 } from "./context/resource-types";
 
-// 上下文用量估算（/status 与 compact 共用的稳定接口）
+// 上下文用量估算（/status、compact、自动压缩与输入框指示器共用的稳定接口，ADR 0047）
 export { estimateTokens } from "./context/tokens";
 export { composeStoredMessageContent } from "./context/stored-message";
+export {
+  buildOverheadSignature,
+  classifyContextUsageLevel,
+  computeContextUsage,
+  createContextUsageTracker,
+  estimateModelMessageTokens,
+  estimateModelMessagesTokens,
+  estimateToolsSchemaTokens,
+  normalizeAutoCompactThresholdPercent,
+  normalizeContextWindowTokens,
+  resolveAutoCompactThresholdTokens,
+  shouldTriggerAutoCompact,
+} from "./context/context-usage";
+export type {
+  ComputeContextUsageInput,
+  ContextUsageAnchor,
+  ContextUsageLevel,
+  ContextUsageSnapshot,
+  ContextUsageSource,
+  ContextUsageTracker,
+} from "./context/context-usage";
+export {
+  TURN_TOOL_TRAJECTORY_MAX_BYTES,
+  assembleCheckpointModelContext,
+  composeActiveContextSnapshotBlock,
+  composeCheckpointModelPayload,
+  composeCompactSummaryPayload,
+  estimateAssembledHistoryTokens,
+  filterIntraTurnRetainedToolCalls,
+  formatLiveContextSnapshot,
+  formatTurnToolTrajectory,
+  groupMessageExchanges,
+  retainedToolCallsForExchange,
+  sliceRetainedMessagesFromCheckpoint,
+  summarizeToolCallArguments,
+} from "./context/checkpoint-context";
+export type {
+  AssembleCheckpointContextOptions,
+  AssembledCheckpointContext,
+  LiveContextSnapshotInput,
+} from "./context/checkpoint-context";
 export type {
   InteractionSource,
   QuestionOption,
@@ -259,7 +307,10 @@ export {
   DEFAULT_CONTEXT_WINDOW_TOKENS,
   evaluateContextWarning,
 } from "./context/context-warning";
-export type { ContextUsageWarning } from "./context/context-warning";
+export type {
+  ContextUsageWarning,
+  EvaluateContextWarningOptions,
+} from "./context/context-warning";
 export type {
   SlashCommandDef,
   SlashCommandName,

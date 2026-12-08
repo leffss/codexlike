@@ -30,18 +30,32 @@ export interface ContextUsageWarning {
   message: string;
 }
 
+export interface EvaluateContextWarningOptions {
+  /**
+   * 是否开启了自动压缩（ADR 0047）：
+   * - true（自动压缩开启）：正常工作期间不弹出冗余手动压缩提示；
+   *   仅当 postCompact=true 且压缩后用量仍严格高于设定水位时提示高水位风险；
+   * - false（自动压缩关闭）：用量达到或超过设定水位时提示手动压缩。
+   * - undefined（兼容旧 2/3 参调用）：沿用用量 ≥ 阈值即告警的纯阈值语义。
+   */
+  autoCompactEnabled?: boolean;
+  /** 是否刚刚完成一次压缩（手动或自动）后的复评 */
+  postCompact?: boolean;
+}
+
 /**
- * 评估上下文用量是否触发告警：
- * - estimatedTokens 达到窗口 × 阈值时返回告警（含「建议执行 /compact」），否则返回 null；
+ * 评估上下文用量是否触发告警（ADR 0017 / ADR 0047）：
+ * - autoCompactEnabled=true 且 !postCompact：返回 null（交由自动压缩无感减负）；
+ * - postCompact=true：仅当用量严格高于设定水位（ratio > threshold）时返回压缩后高水位提示；
+ * - autoCompactEnabled=false（或未传 options 兼容旧调用）：用量达到或超过设定水位即告警；
  * - contextWindowTokens 缺省或非法（≤0）时按默认 128k 处理；
- * - thresholdRatio（执行设置票 03，ADR 0017）：调用方每次评估传入当时设置的
- *   占比（设置以整数百分比存储，UI 侧换算后传入）——逐次读取，无快照语义；
- *   缺省或非法（非有限/≤0）回退默认 0.8。与窗口叠加：告警线 = 窗口 × 阈值。
+ * - thresholdRatio 缺省或非法（非有限/≤0）回退默认 0.8。
  */
 export function evaluateContextWarning(
   estimatedTokens: number,
   contextWindowTokens?: number,
-  thresholdRatio?: number
+  thresholdRatio?: number,
+  options?: EvaluateContextWarningOptions
 ): ContextUsageWarning | null {
   const windowTokens =
     contextWindowTokens !== undefined &&
@@ -56,16 +70,31 @@ export function evaluateContextWarning(
       ? thresholdRatio
       : CONTEXT_WARNING_THRESHOLD_RATIO;
   const ratio = estimatedTokens / windowTokens;
-  if (ratio < threshold) {
+  const percent = Math.round(ratio * 100);
+  const autoCompactEnabled = options?.autoCompactEnabled;
+  const postCompact = options?.postCompact === true;
+
+  if (postCompact && ratio > threshold) {
+    return {
+      estimatedTokens,
+      contextWindowTokens: windowTokens,
+      ratio,
+      message:
+        `压缩后上下文用量仍高于设定水位：约 ${estimatedTokens} / ${windowTokens} tokens（${percent}%），` +
+        "当前保留内容或单轮输入较大，可减少保留轮数、开启新任务或切换更大窗口模型",
+    };
+  }
+
+  if (autoCompactEnabled === true || ratio < threshold) {
     return null;
   }
-  const percent = Math.round(ratio * 100);
+
   return {
     estimatedTokens,
     contextWindowTokens: windowTokens,
     ratio,
     message:
       `上下文即将耗尽：约 ${estimatedTokens} / ${windowTokens} tokens（${percent}%），` +
-      "建议执行 /compact 压缩历史后继续",
+      "建议执行 /compact 或点击输入框容量指示器压缩上下文后继续",
   };
 }

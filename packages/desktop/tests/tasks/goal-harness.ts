@@ -121,7 +121,7 @@ export interface PendingRound {
    * 以 chat completion JSON 应答（非流式请求：/compact 的摘要生成等，
    * body.stream 不为 true）。判定请求请走 nextVerdict。
    */
-  json(content: string): void;
+  json(content: string, usage?: Usage): void;
 }
 
 /** 以 HTTP 401 拒绝一次模型请求 */
@@ -235,6 +235,10 @@ export async function setupGoalApp(
     /** 任务可用工具（缺省纯对话）；工具活动与审批用例注入 */
     tools?: ToolDefinition[];
     enableSubagents?: boolean;
+    contextWindowTokens?: number;
+    autoCompactEnabled?: () => boolean;
+    autoCompactThresholdPercent?: () => number;
+    compactKeepRounds?: () => number;
   } = {}
 ): Promise<GoalApp> {
   const root = mkdtempSync(join(tmpdir(), "goal-ipc-"));
@@ -345,7 +349,7 @@ export async function setupGoalApp(
           },
           fail: () => unauthorized(res),
           // 非流式请求（/compact 摘要等 generateText 路径）的 JSON 应答
-          json: (content) => {
+          json: (content, usage = { promptTokens: 1, completionTokens: 1 }) => {
             res.writeHead(200, { "content-type": "application/json" });
             res.end(
               JSON.stringify({
@@ -360,11 +364,7 @@ export async function setupGoalApp(
                     finish_reason: "stop",
                   },
                 ],
-                usage: {
-                  prompt_tokens: 1,
-                  completion_tokens: 1,
-                  total_tokens: 2,
-                },
+                ...usageField(usage),
               })
             );
           },
@@ -400,7 +400,11 @@ export async function setupGoalApp(
   const mockPort = await listenMock(server);
   const profile = await profiles.create({
     name: "可控模型",
-    models: ["mock"],
+    models: [
+      options.contextWindowTokens === undefined
+        ? "mock"
+        : { id: "mock", contextWindowTokens: options.contextWindowTokens },
+    ],
     apiKey: "test",
     baseURL: `http://127.0.0.1:${mockPort}/v1`,
   });
@@ -419,6 +423,9 @@ export async function setupGoalApp(
       persistence,
       resourcesFor,
       tools: options.tools ?? [],
+      autoCompactEnabled: options.autoCompactEnabled,
+      autoCompactThresholdPercent: options.autoCompactThresholdPercent,
+      compactKeepRounds: options.compactKeepRounds,
       subagents: options.enableSubagents
         ? {
             tools: options.tools ?? [],

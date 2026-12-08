@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProviderProfile } from "@codexlike/agent-core";
+import { SLASH_COMMANDS, type ProviderProfile } from "@codexlike/agent-core";
 
 import {
   busyCommandFeedback,
@@ -490,10 +490,10 @@ describe("busyCommandFeedback（忙时斜杠命令的本地命令反馈）", () 
     );
   });
 
-  it("目标进行中执行 /compact：专门提示先暂停目标（完成判定依赖完整历史），不执行压缩", () => {
+  it("目标进行中执行 /compact：提示目标进行中会自动压缩上下文、如需手动压缩请先暂停目标，不执行压缩", () => {
     const text = busyCommandFeedback("compact", { goalRunning: true });
     expect(text).toBe(
-      "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
+      "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标（输入已保留）"
     );
   });
 
@@ -515,32 +515,69 @@ describe("busyCommandFeedback（忙时斜杠命令的本地命令反馈）", () 
 
 /** 工单 08：/compact 命令分发与 /status 已压缩文案 */
 describe("/compact（手动压缩）ui 分发", () => {
-  it("/compact → compact 动作；无任务时 needs-task", () => {
+  it("/compact 无参与带参分发；无任务时 needs-task；命令菜单提示已支持重点保留说明", () => {
     expect(planSlashCommand({ name: "compact", argument: "" }, inTask)).toEqual(
       {
         type: "compact",
       }
     );
     expect(
+      planSlashCommand(
+        { name: "compact", argument: "  重点保留登录 401 排查结论  " },
+        inTask
+      )
+    ).toEqual({
+      type: "compact",
+      focus: "重点保留登录 401 排查结论",
+    });
+    expect(
       planSlashCommand({ name: "compact", argument: "" }, inDraft)
     ).toEqual({
       type: "needs-task",
     });
+    expect(
+      busyCommandFeedback("status", { goalRunning: false, compacting: true })
+    ).toBe("命令 /status 不入队：压缩结束后可用（输入已保留）");
+    const compactDef = SLASH_COMMANDS.find((cmd) => cmd.name === "compact");
+    expect(compactDef?.argumentHint).toBeTruthy();
+    expect(compactDef?.description).not.toContain("保留最近 3 轮");
   });
 
-  it("formatTaskStatus：已压缩时显示「已压缩」标记与压缩后用量", () => {
+  it("formatTaskStatus：已压缩时显示「已压缩」标记、触发方式、前后上下文用量变化与口径来源", () => {
     const text = formatTaskStatus(
       statusInfo({
         model: "glm-4.7",
         providerProfileName: "GLM",
         estimatedContextTokens: 210,
+        contextWindowTokens: 100_000,
+        contextUsage: {
+          tokens: 210,
+          source: "calibrated",
+          anchorInputTokens: 200,
+          estimatedTokens: 195,
+          overheadTokens: 50,
+          messagesTokens: 145,
+        },
         messageCount: 7,
-        compacted: { at: "2026-11-11T09:00:00.000Z", messagesCompacted: 8 },
+        compacted: {
+          at: "2026-11-11T09:00:00.000Z",
+          trigger: "auto",
+          messagesCompacted: 8,
+          stats: {
+            keptRounds: 2,
+            historyTokensBefore: 82_000,
+            historyTokensAfter: 12_500,
+          },
+        },
       })
     );
     expect(text).toContain("已压缩");
+    expect(text).toContain("自动压缩");
+    expect(text).toContain("2026-11-11 09:00:00");
     expect(text).toContain("8");
     expect(text).toContain("210");
+    expect(text).toContain("真实输入校准");
+    expect(text).toContain("82000 → 12500 tokens");
   });
 
   it("formatTaskStatus：未压缩时不显示压缩标记", () => {

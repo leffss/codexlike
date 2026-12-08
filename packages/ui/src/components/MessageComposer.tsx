@@ -16,6 +16,10 @@ import { ComposerMenuList } from "./ComposerMenuList";
 import { ComposerShortcuts } from "./ComposerShortcuts";
 import { ComposerRegion } from "./ComposerRegion";
 import { ApprovalModeIcon, ArrowUpIcon } from "./ComposerIcons";
+import {
+  ContextUsageIndicator,
+  type ComposerContextUsage,
+} from "./ContextUsageIndicator";
 import { ModelThinkingSelect } from "./ModelThinkingSelect";
 import { QueueBar } from "./QueueBar";
 import { VoiceInputButton } from "./VoiceInputButton";
@@ -105,6 +109,10 @@ export function MessageComposer(props: {
   onQueueReorder?: (orderedIds: string[]) => void;
   /** 取消编辑（票 03）：条目原样保留，输入框还原先前草稿；按钮与 Esc 共用 */
   onQueueCancelEdit?: () => void;
+  /** 已有任务的上下文用量与一键压缩入口（ADR 0047）；新建/无任务态传 null/undefined 不渲染 */
+  contextUsage?: ComposerContextUsage | null;
+  /** 一键压缩回调（与 /compact 等效） */
+  onCompactContext?: () => void;
 }) {
   const [localValue, setLocalValue] = useState("");
   const draftValue = props.draftValue ?? localValue;
@@ -365,6 +373,12 @@ export function MessageComposer(props: {
             >
               技能
             </button>
+            {props.contextUsage != null && props.onCompactContext && (
+              <ContextUsageIndicator
+                usage={props.contextUsage}
+                onCompact={props.onCompactContext}
+              />
+            )}
             {props.queueEditingItemId != null ? (
               <>
                 {/* 票 03：取回编辑中的主操作——保存原地更新，取消保留原文并还原草稿 */}

@@ -862,12 +862,12 @@ describe("清除（tasks:goal-clear）：目标退场，任务回到普通对话
   }, 20_000);
 });
 
-describe("/compact 与目标状态（ADR 0035：完成判定依赖完整历史）", () => {
+describe("/compact 与目标状态（ADR 0035 + ADR 0047）", () => {
   /** 断言一次 /compact 被拒且没有发出任何模型请求 */
   async function expectCompactRejected(app: GoalApp, taskId: string) {
     const before = app.requestCount();
     await expect(invoke("compact", taskId, app.profile.id)).rejects.toThrow(
-      "目标进行中，请先暂停目标再压缩历史"
+      "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标"
     );
     expect(app.requestCount()).toBe(before);
     // 被拒的压缩不留执行登记：目标循环照旧
@@ -934,19 +934,46 @@ describe("/compact 与目标状态（ADR 0035：完成判定依赖完整历史�
     expect(invoke("execution", task.id).running).toBe(false);
     expect(app.goalOf(task.id)?.status).toBe("paused");
 
-    // 压缩后恢复目标：续跑照常发起（续跑指令复述目标原文，不依赖被压缩的轮次），
-    // 判定读压缩后的历史
+    // 压缩后恢复目标：续跑照常发起（续跑请求沿最新压缩检查点组装，续跑指令复述目标原文）；
+    // 完成判定按检查点窗口化读取：包含检查点摘要与检查点后回复，不含压缩前旧轮次原文
     await invoke("goalResume", task.id);
     const continuation = await holdContinuation(app);
     expect(continuation.lastUserText).toContain(GOAL);
+    expect(JSON.stringify(continuation.body)).toContain("此前对话的摘要");
     continuation.write("续跑轮收尾");
     continuation.finish();
     const verdict = await app.nextVerdict();
     expect(JSON.stringify(verdict.body)).toContain("此前对话的摘要");
+    expect(JSON.stringify(verdict.body)).toContain("续跑轮收尾");
+    expect(JSON.stringify(verdict.body)).not.toContain(
+      "建立任务-compact-paused"
+    );
     verdict.respond(PASSED);
     await app.idle(task.id);
     expect(app.goalOf(task.id)?.status).toBe("completed");
   }, 20_000);
+
+  it.each(["unmet", "budget-limited"] as const)(
+    "目标处于「%s」态时手动 /compact 照常可用",
+    async (status) => {
+      const app = await setupGoalApp();
+      const task = await app.newTask(`compact-${status}`);
+      const round = await startGoal(app, task.id);
+      await pauseGoal(app, task.id, round);
+      app.manager.transitionGoal(task.id, "resume");
+      app.manager.transitionGoal(
+        task.id,
+        status === "unmet" ? "unmet" : "budget-limit"
+      );
+      expect(app.goalOf(task.id)?.status).toBe(status);
+
+      // 历史体量不足时走常规压缩的「暂无可缩减」校验，而非被目标运行态拦截
+      await expect(invoke("compact", task.id, app.profile.id)).rejects.toThrow(
+        "暂无可缩减的历史空间"
+      );
+    },
+    15_000
+  );
 
   it("目标已完成（终态）后 /compact 照常可用", async () => {
     const app = await setupGoalApp();
@@ -958,9 +985,9 @@ describe("/compact 与目标状态（ADR 0035：完成判定依赖完整历史�
     await app.idle(task.id);
     expect(app.goalOf(task.id)?.status).toBe("completed");
 
-    // 历史不足时以 /compact 自己的原因拒绝（不是目标的原因），即已进入常规压缩流程
+    // 历史体量不足时以 /compact 自己的原因拒绝（不是目标的原因），即已进入常规压缩流程
     await expect(invoke("compact", task.id, app.profile.id)).rejects.toThrow(
-      "没有可压缩的内容"
+      "暂无可缩减的历史空间"
     );
   }, 15_000);
 

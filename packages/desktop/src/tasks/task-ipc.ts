@@ -1653,13 +1653,35 @@ export function registerTaskHandlers(options: {
                 candidate.id === record.providerProfileId
             );
       const { active, last } = manager.resourceState(taskId);
+      const previewSnapshot =
+        active === null ? resourcesFor(record) : undefined;
       const resolvedModel = profile
         ? resolveModelOf(profile, record.model)
         : null;
+      const messages = manager.messages(taskId);
+      const checkpoints = manager.compactCheckpoints(taskId);
+      const toolCalls = manager.toolCalls(taskId);
+      const contextUsage = manager.contextUsage(
+        taskId,
+        previewSnapshot === undefined
+          ? undefined
+          : { resourceSnapshot: previewSnapshot }
+      );
       return buildTaskStatus({
         record,
-        messages: manager.messages(taskId),
-        resources: active ?? resourcesFor(record).summary(),
+        messages,
+        checkpoints,
+        toolCalls,
+        contextUsage,
+        liveSnapshot:
+          checkpoints.length === 0
+            ? undefined
+            : manager.liveContextSnapshot(taskId, {
+                messages,
+                toolCalls,
+                runningTerminals: terminalSessions?.sessionsFor(taskId),
+              }),
+        resources: active ?? previewSnapshot!.summary(),
         resourcePhase: active === null ? "preview" : "active",
         lastResources: last,
         providerProfileName: profile?.name ?? null,
@@ -1714,7 +1736,8 @@ export function registerTaskHandlers(options: {
       _e: IpcMainInvokeEvent,
       taskId: unknown,
       profileId: unknown,
-      model?: unknown
+      model?: unknown,
+      focus?: unknown
     ) =>
       track(
         (async () => {
@@ -1731,6 +1754,13 @@ export function registerTaskHandlers(options: {
             typeof model !== "string"
           ) {
             throw new Error("compact：model 必须是字符串");
+          }
+          if (
+            focus !== null &&
+            focus !== undefined &&
+            typeof focus !== "string"
+          ) {
+            throw new Error("compact：focus 必须是字符串");
           }
           const task = manager.get(taskId);
           if (task === null) {
@@ -1753,11 +1783,13 @@ export function registerTaskHandlers(options: {
           } while (admission?.blocked(task.record.workspacePath));
           pendingSignal.throwIfAborted();
           assertOpen();
-          // 目标进行中（ADR 0035）：压缩会改写完成判定所依赖的完整历史，先暂停
-          // 目标——与渲染层的命令提示同一口径（规格故事 18）。目标循环期间任务
-          // 恒为执行中，这里给出的原因比通用的「任务正在执行」更贴近用户该做的事。
+          // 目标进行中（ADR 0035 + ADR 0047）：运行期由自动压缩管理上下文，如需手动压缩
+          // 请先暂停目标——与渲染层的忙时命令提示同一口径。目标循环期间任务恒为执行中，
+          // 这里给出的原因比通用的「任务正在执行」更贴近用户该做的事。
           if (goals.isRunning(taskId))
-            throw new Error("目标进行中，请先暂停目标再压缩历史");
+            throw new Error(
+              "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标"
+            );
           const { executionId, controller, end } = beginExecution(taskId);
           emit({ taskId, executionId, event: { type: "compact-start" } });
           try {
@@ -1767,6 +1799,7 @@ export function registerTaskHandlers(options: {
               // compact 缺省形态落 undefined（sendMessage/compact 各自的
               // 可选参语义，归一后同为「回退 Profile 列表第一项」）
               model: normalizeModelInput(model) ?? undefined,
+              focus: typeof focus === "string" ? focus : undefined,
               signal: controller.signal,
             });
             emit({
@@ -1779,6 +1812,7 @@ export function registerTaskHandlers(options: {
               },
             });
             return {
+              checkpoint: result.checkpoint,
               compactedMessages: result.compactedMessages,
               keptRounds: result.keptRounds,
               historyTokensBefore: result.historyTokensBefore,

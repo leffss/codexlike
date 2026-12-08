@@ -88,6 +88,7 @@ describe("agent-settings IPC", () => {
       maxToolRounds: 200,
       maxSubagentToolRounds: 200,
       compactKeepRounds: 3,
+      autoCompactEnabled: true,
       contextWarningThresholdPercent: 80,
       mcpCallTimeoutSeconds: 30,
       mcpConnectTimeoutSeconds: 15,
@@ -101,6 +102,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 500,
         maxSubagentToolRounds: 300,
         compactKeepRounds: 5,
+        autoCompactEnabled: false,
         contextWarningThresholdPercent: 65,
         mcpCallTimeoutSeconds: 120,
         mcpConnectTimeoutSeconds: 60,
@@ -111,6 +113,7 @@ describe("agent-settings IPC", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
@@ -122,6 +125,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 500,
         maxSubagentToolRounds: 300,
         compactKeepRounds: 5,
+        autoCompactEnabled: false,
         contextWarningThresholdPercent: 65,
         mcpCallTimeoutSeconds: 120,
         mcpConnectTimeoutSeconds: 60,
@@ -135,6 +139,7 @@ describe("agent-settings IPC", () => {
       maxToolRounds: 500,
       maxSubagentToolRounds: 300,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 65,
       mcpCallTimeoutSeconds: 120,
       mcpConnectTimeoutSeconds: 60,
@@ -152,6 +157,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 9,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
       })
     ).rejects.toThrow("主任务工具轮次上限");
@@ -160,6 +166,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 1001,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
       })
     ).rejects.toThrow("子代理工具轮次上限");
@@ -179,17 +186,33 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 96,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
       })
-    ).rejects.toThrow("上下文告警阈值");
+    ).rejects.toThrow("自动压缩触发水位");
+    // 自动压缩开关：非布尔值在边界被拒绝
+    await expect(
+      invokeSet({
+        maxToolRounds: 200,
+        maxSubagentToolRounds: 200,
+        compactKeepRounds: 3,
+        autoCompactEnabled: "true",
+        contextWarningThresholdPercent: 80,
+        mcpCallTimeoutSeconds: 30,
+        mcpConnectTimeoutSeconds: 15,
+        taskConcurrencyLimit: 3,
+        modelMaxRetries: 2,
+      })
+    ).rejects.toThrow("自动压缩开关");
     // 票 07 两项：MCP 超时越界拒绝（调用 5–300 秒、连接 5–120 秒）
     await expect(
       invokeSet({
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 301,
         mcpConnectTimeoutSeconds: 15,
@@ -200,6 +223,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 4,
@@ -212,6 +236,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: "abc",
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -222,17 +247,19 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: "80%",
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
       })
-    ).rejects.toThrow("上下文告警阈值");
+    ).rejects.toThrow("自动压缩触发水位");
     // 票 07 两项：字符串数字同样按类型拒绝
     await expect(
       invokeSet({
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: "30",
         mcpConnectTimeoutSeconds: 15,
@@ -243,6 +270,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: "15",
@@ -254,6 +282,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: "200",
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -264,17 +293,19 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: "80",
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
       })
-    ).rejects.toThrow("上下文告警阈值");
+    ).rejects.toThrow("自动压缩触发水位");
     // 任务并发上限票 01：越界（1–8 外）与字符串数字同样拒绝
     await expect(
       invokeSet({
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -287,6 +318,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -300,6 +332,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -312,6 +345,7 @@ describe("agent-settings IPC", () => {
         maxToolRounds: 200,
         maxSubagentToolRounds: 200,
         compactKeepRounds: 3,
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: 80,
         mcpCallTimeoutSeconds: 30,
         mcpConnectTimeoutSeconds: 15,
@@ -338,6 +372,7 @@ describe("agent-settings IPC", () => {
       maxToolRounds: 300,
       maxSubagentToolRounds: 400,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 70,
       mcpCallTimeoutSeconds: 90,
       mcpConnectTimeoutSeconds: 45,
@@ -348,6 +383,7 @@ describe("agent-settings IPC", () => {
       maxToolRounds: 300,
       maxSubagentToolRounds: 400,
       compactKeepRounds: 5,
+      autoCompactEnabled: false,
       contextWarningThresholdPercent: 70,
       mcpCallTimeoutSeconds: 90,
       mcpConnectTimeoutSeconds: 45,

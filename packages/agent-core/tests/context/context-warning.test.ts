@@ -122,3 +122,50 @@ describe("估算 → 告警 的端到端纯逻辑（estimateTokens 喂给告警�
     expect(warning!.message).toContain("/compact");
   });
 });
+
+describe("evaluateContextWarning 自动压缩协同策略（ADR 0047）", () => {
+  it("自动压缩开启且正常工作期间：达到或超过设定水位不弹出冗余手动压缩提示", () => {
+    expect(
+      evaluateContextWarning(110_000, 128_000, 0.8, {
+        autoCompactEnabled: true,
+        postCompact: false,
+      })
+    ).toBeNull();
+    expect(
+      evaluateContextWarning(125_000, 128_000, 0.8, {
+        autoCompactEnabled: true,
+      })
+    ).toBeNull();
+  });
+
+  it("自动压缩关闭且用量达到设定水位：弹出高水位告警", () => {
+    expect(
+      evaluateContextWarning(102_399, 128_000, 0.8, {
+        autoCompactEnabled: false,
+      })
+    ).toBeNull();
+    const warning = evaluateContextWarning(102_400, 128_000, 0.8, {
+      autoCompactEnabled: false,
+    });
+    expect(warning).not.toBeNull();
+    expect(warning!.message).toContain("/compact");
+  });
+
+  it("刚完成压缩后（postCompact=true）用量仍高于设定水位：即便开启自动压缩也提示高水位风险", () => {
+    // 恰好等于阈值（80%）或低于阈值不弹
+    expect(
+      evaluateContextWarning(102_400, 128_000, 0.8, {
+        autoCompactEnabled: true,
+        postCompact: true,
+      })
+    ).toBeNull();
+    // 严格高于设定水位（> 80%）弹压缩后高水位提示
+    const warning = evaluateContextWarning(102_401, 128_000, 0.8, {
+      autoCompactEnabled: true,
+      postCompact: true,
+    });
+    expect(warning).not.toBeNull();
+    expect(warning!.message).toContain("压缩后");
+    expect(warning!.message).toContain("102401");
+  });
+});

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: partially amended by ADR-0047（上下文告警阈值演进为自动压缩开关与触发水位，压缩保留对话轮数改为按预算自适应降级的目标上限）
 ---
 
 # 执行设置：agent 执行参数的用户可调范围与注入模式

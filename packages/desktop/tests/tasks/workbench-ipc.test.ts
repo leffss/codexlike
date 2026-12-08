@@ -705,7 +705,7 @@ it("普通草稿、阅读位置、问答文本和偏好独立持久，拒绝迟�
   ).toBe("ask");
 });
 
-it("Compact裁去问答所在轮次后仍能保存只读草稿与新输入，重开不复活授权且拒绝跨任务请求", async () => {
+it("Compact追加检查点后原问答所在轮次保留，仍能保存只读草稿与新输入，重开不复活授权且拒绝跨任务请求", async () => {
   const app = setup();
   const model = await provider(app, true);
   const task = await invoke("tasks:start", {
@@ -742,13 +742,19 @@ it("Compact裁去问答所在轮次后仍能保存只读草稿与新输入，重
     );
   }
   await invoke("tasks:compact", task.id, model.profile.id);
+  // ADR 0047：非破坏性检查点追加到时间线，原问答所在轮次保留在消息流中
   expect(
     invoke("tasks:messages", task.id).some(
       (item: any) =>
         item.kind === "message" &&
         item.message.id === interaction.request.turnId
     )
-  ).toBe(false);
+  ).toBe(true);
+  expect(
+    invoke("tasks:messages", task.id).some(
+      (item: any) => item.kind === "compact-checkpoint"
+    )
+  ).toBe(true);
   expect(
     invoke("workbench:write", target, {
       revision: 2,
@@ -1481,6 +1487,74 @@ it("压缩执行也复用宿主占位，不能在异步生成摘要期间移除�
     await compacting;
   }
   expect(invoke("tasks:execution", record.id).running).toBe(false);
+});
+
+it("手动压缩支持 focus 重点保留说明，期间提交普通消息进入输入队列并在压缩完成后自动发出", async () => {
+  const app = setup();
+  let entered!: () => void;
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const model = await provider(app, false, undefined, {
+    entered,
+    release: gate,
+  });
+  const project = invoke("projects:add", app.workspace);
+  const record = await invoke("tasks:start", {
+    requestId: "compact-focus-queue",
+    projectId: project.id,
+    text: "首轮排查记录：请记录当前项目发现的缺陷、对应文件位置、复现命令以及后续验证步骤。",
+  });
+  await waitFor(() =>
+    expect(invoke("tasks:execution", record.id).running).toBe(false)
+  );
+  for (let i = 0; i < 3; i++) {
+    await invoke("tasks:send", record.id, `后续${i}`, model.profile.id);
+    await waitFor(() =>
+      expect(invoke("tasks:execution", record.id).running).toBe(false)
+    );
+  }
+  const compacting = invoke(
+    "tasks:compact",
+    record.id,
+    model.profile.id,
+    undefined,
+    "重点保留复现命令"
+  );
+  await ready;
+  // 压缩进行中提交普通消息：进入输入队列而非抛错
+  await invoke("tasks:send", record.id, "压缩后排队消息", model.profile.id);
+  const viewDuringCompact = invoke("tasks:view", record.id);
+  expect(viewDuringCompact.queueState.queue.map((q: any) => q.text)).toEqual([
+    "压缩后排队消息",
+  ]);
+  release();
+  const compactResult = await compacting;
+  expect(compactResult.checkpoint).toMatchObject({
+    trigger: "manual",
+    focus: "重点保留复现命令",
+  });
+  expect(compactResult.checkpoint.contextTokensBefore).toBeGreaterThan(
+    compactResult.checkpoint.contextTokensAfter
+  );
+  // 压缩完成后排队消息自动发出并完成回复
+  await waitFor(() => {
+    const msgs = invoke("tasks:messages", record.id);
+    expect(
+      msgs.some(
+        (item: any) =>
+          item.kind === "message" &&
+          item.message.role === "user" &&
+          item.message.content === "压缩后排队消息"
+      )
+    ).toBe(true);
+    expect(invoke("tasks:execution", record.id).running).toBe(false);
+  });
+  expect(invoke("tasks:view", record.id).queueState.queue).toEqual([]);
 });
 
 it("SQLite移除中途失败整体回滚，历史现场与重试意图不出现半删除", async () => {

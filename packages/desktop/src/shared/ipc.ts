@@ -443,6 +443,8 @@ export interface TaskEventEnvelope {
 export interface TaskActivity {
   /** 仅活动期间用于恢复正确入口；省略表示普通消息执行或空闲。 */
   operation?: "compact";
+  /** 自动压缩模型阶段进行中（ADR 0047）：运行中回合内底部指示切换为「正在自动压缩上下文…」 */
+  autoCompacting?: boolean;
   /**
    * 目标模式（ADR 0035）的副状态：`verifying` = 完成判定在途（回合已收尾、
    * 结论未到）。只在任务呈现为执行中时出现；续跑轮进行中与两轮之间省略。
@@ -862,15 +864,17 @@ export interface TaskApi {
    */
   draftResources(workspacePath: string): Promise<TaskResourcesView>;
   /**
-   * /compact：用所选 Provider Profile 的模型压缩历史为摘要。
+   * /compact：用所选 Provider Profile 的模型压缩较早上下文并追加双坐标检查点（ADR 0047）。
    * model 为压缩所用具体模型（票 02 二元组）；缺省回退 Profile 列表第一项。
-   * 压缩失败（模型错误 / 历史过短 / 任务正忙）以异常抛回，原历史不受损，可重试。
+   * focus 为可选重点保留说明（`/compact <重点保留说明>`）。
+   * 压缩失败（模型错误 / 无可缩减空间 / 任务正忙）以异常抛回，原历史不受损，可重试。
    */
   compact(
     taskId: string,
     providerProfileId: string,
-    model?: string
-  ): Promise<Omit<CompactResult, "summaryMessage" | "keptMessages">>;
+    model?: string,
+    focus?: string
+  ): Promise<Omit<CompactResult, "keptMessages">>;
   compactedMessages(
     taskId: string,
     offset: number

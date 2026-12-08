@@ -184,7 +184,20 @@ function setup(options: SetupOptions = {}) {
       })),
       send: vi.fn(async () => {}),
       interrupt: vi.fn(async () => true),
-      compact: vi.fn(async () => ({
+      compact: vi.fn<CodexLikeApi["tasks"]["compact"]>(async (taskId) => ({
+        checkpoint: {
+          id: "cp-goal-1",
+          taskId,
+          trigger: "manual",
+          summary: "摘要",
+          retainedFrom: { boundary: "turn", messageId: null },
+          messagesCompacted: 2,
+          toolRoundsCompacted: 0,
+          keptRounds: 3,
+          contextTokensBefore: 120,
+          contextTokensAfter: 80,
+          createdAt: "2026-11-12T08:00:00.000Z",
+        },
         compactedMessages: 2,
         keptRounds: 3,
         historyTokensBefore: 120,
@@ -903,7 +916,7 @@ describe("WorkspacePage 目标模式接线（ADR 0035）", () => {
 
     await waitFor(() =>
       expect(feedback()).toContain(
-        "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
+        "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标（输入已保留）"
       )
     );
     expect(api.tasks.compact).not.toHaveBeenCalled();

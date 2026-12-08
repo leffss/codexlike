@@ -216,7 +216,8 @@ export function useComposerMenu(
 
   function selectItem(
     item: ComposerMenuState["items"][number],
-    caretIndex: number
+    caretIndex: number,
+    options?: { viaEnter?: boolean }
   ) {
     if (menu === null) return;
     if (menu.kind === "skills") {
@@ -246,10 +247,15 @@ export function useComposerMenu(
         expandComputerUseCommand(`/${command.name} ${args}`);
         return;
       }
-      if (command.argumentHint === null) {
-        // 无参命令选中即提交。输入先留作命令原文，由发送路径在受理后清空：
-        // 忙时（回复进行中）命令不入队不执行、提示「输入已保留」，这段输入必须
-        // 还在才能原样重发——不能在提交之前先行清空。
+      if (
+        command.argumentHint === null ||
+        (command.name === "compact" &&
+          (options?.viaEnter === true ||
+            inputValue.trim() === `/${command.name}`))
+      ) {
+        // 无参命令（及直接 Enter 确认的 /compact）选中即提交。输入先留作命令原文，
+        // 由发送路径在受理后清空：忙时（回复进行中）命令不入队不执行、提示
+        // 「输入已保留」，这段输入必须还在才能原样重发——不能在提交之前先行清空。
         const text = `/${command.name}`;
         onTextCommit(text);
         setMenu(null);
@@ -282,7 +288,8 @@ export function useComposerMenu(
       event.preventDefault();
       selectItem(
         result.item,
-        event.currentTarget.selectionStart ?? inputValue.length
+        event.currentTarget.selectionStart ?? inputValue.length,
+        { viaEnter: event.key === "Enter" }
       );
       return true;
     }

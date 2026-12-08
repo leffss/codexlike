@@ -132,6 +132,7 @@ export function receiveLiveEvent(
     state.activity.outcome === "interrupted" &&
     [
       "compact-finished",
+      "auto-compact-end",
       "task-auto-approve-changed",
       "assistant-aborted",
       "tool-result",
