@@ -481,7 +481,7 @@ async function main() {
     }
     await window.getByTestId("composer-input").fill("/compact");
     await window.getByTestId("composer-input").press("Enter");
-    await window.getByTestId("message-compact-summary").waitFor();
+    await window.getByTestId("compact-checkpoint").waitFor();
     await window.getByTestId("saved-question-draft").waitFor();
     assert(
       (await window.getByTestId("saved-question-draft").textContent()).includes(

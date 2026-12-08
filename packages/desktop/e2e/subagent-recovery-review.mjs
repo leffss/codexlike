@@ -275,9 +275,7 @@ async function main() {
     }
     await window.getByTestId("composer-input").fill("/compact");
     await window.getByTestId("composer-input").press("Enter");
-    await window
-      .getByTestId("message-compact-summary")
-      .waitFor({ timeout: 20_000 });
+    await window.getByTestId("compact-checkpoint").waitFor({ timeout: 20_000 });
     await panel
       .getByTestId("subagent-report")
       .filter({ hasText: REPORT_TEXT })
