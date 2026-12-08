@@ -519,5 +519,16 @@ export type TaskEvent =
    * 消息流标记行保持启动时身份、不跟随标题重写历史（live-task 闸门不放行）。
    */
   | { type: "terminal-title-changed"; record: TerminalSessionRecord }
+  /** 自动压缩模型阶段开始（ADR 0047）：底部运行指示切换为「正在自动压缩上下文…」 */
+  | {
+      type: "auto-compact-start";
+      phase: "cross-turn" | "intra-turn";
+    }
+  /** 自动压缩模型阶段结束（ADR 0047）：无论落盘检查点、紧急瘦身降级或中断均成对收尾 */
+  | {
+      type: "auto-compact-end";
+      phase: "cross-turn" | "intra-turn";
+      outcome: "checkpoint" | "fallback" | "skipped" | "aborted";
+    }
   /** 压缩检查点落盘事件（ADR 0047）：跨轮或单回合中途新增检查点时实时下发 */
   | { type: "compact-checkpoint"; checkpoint: CompactCheckpointRecord };

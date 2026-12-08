@@ -181,3 +181,42 @@ export {
   projectToolResult,
   TOOL_RESULT_TEXT_BUDGET,
 } from "./tools/result-snapshot";
+
+// 单回合两级自动减负深模块（ADR 0047，与主任务 SQLite 持久表解耦，供主任务与票 04 子代理共用）
+export {
+  ContextOverflowError,
+  DEFAULT_SAFE_RECOVERY_MARGIN_PERCENT,
+  DEFAULT_TIER1_KEEP_RECENT_TOOL_ROUNDS,
+  DEFAULT_TIER1_STUB_MIN_BYTES,
+  DEFAULT_TIER2_COOLDOWN_DELTA_RATIO,
+  DEFAULT_TIER2_COOLDOWN_ROUNDS,
+  DEFAULT_TIER2_KEEP_RECENT_TOOL_ROUNDS,
+  buildFoldedToolResultStub,
+  composeAutoCompactSummaryPayload,
+  createTurnAutoCompactController,
+  deterministicEmergencySlim,
+  flattenTurnMessages,
+  foldToolRoundOutputs,
+  formatTurnToolRoundsForCompactor,
+  selectRetainedToolRounds,
+} from "./task/turn-auto-compact";
+export type {
+  AutoCompactPhaseOutcome,
+  EmergencySlimOptions,
+  EmergencySlimResult,
+  Tier1FoldOptions,
+  Tier1FoldResult,
+  Tier2CommitPayload,
+  TurnAutoCompactController,
+  TurnAutoCompactOptions,
+  TurnAutoCompactOutcome,
+  TurnAutoCompactRelieveInput,
+  TurnContextState,
+  TurnToolRound,
+  TurnToolRoundCallMeta,
+} from "./task/turn-auto-compact";
+export {
+  formatPriorHistoryForCompactor,
+  generateStructuredCompactSummary,
+} from "./task/compact";
+export type { GenerateCompactSummaryOptions } from "./task/compact";

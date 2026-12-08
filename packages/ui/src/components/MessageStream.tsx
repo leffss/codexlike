@@ -223,6 +223,8 @@ export function MessageStream(props: {
   runStartedAt?: number | null;
   /** /compact 压缩进行中提示（不可重复触发期间显示在消息流底部） */
   compacting?: boolean;
+  /** 回合内/跨轮自动压缩模型阶段进行中（ADR 0047：底部运行指示切换为「正在自动压缩上下文…」） */
+  autoCompacting?: boolean;
   /**
    * 只看正文（ADR 0041 二期票 06）：开启后每轮过程段收成一行摘要，
    * 默认收起、展开恢复完整过程序列；失败卡/交互/错误/compact 摘要与
@@ -658,13 +660,20 @@ export function MessageStream(props: {
             {props.streaming === true && props.compacting !== true && (
               <div
                 data-testid="running-indicator"
+                data-phase={
+                  props.autoCompacting === true ? "auto-compacting" : "running"
+                }
                 className={`${contentWidthClass} mt-2 flex items-center gap-2 text-xs text-fg-muted`}
               >
                 <span
                   className="generating-spinner shrink-0"
                   aria-hidden="true"
                 />
-                <span data-testid="running-label">运行中</span>
+                <span data-testid="running-label">
+                  {props.autoCompacting === true
+                    ? "正在自动压缩上下文…"
+                    : "运行中"}
+                </span>
                 <RunningElapsed startedAt={props.runStartedAt} />
               </div>
             )}

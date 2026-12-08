@@ -443,6 +443,8 @@ export interface TaskEventEnvelope {
 export interface TaskActivity {
   /** 仅活动期间用于恢复正确入口；省略表示普通消息执行或空闲。 */
   operation?: "compact";
+  /** 自动压缩模型阶段进行中（ADR 0047）：运行中回合内底部指示切换为「正在自动压缩上下文…」 */
+  autoCompacting?: boolean;
   /**
    * 目标模式（ADR 0035）的副状态：`verifying` = 完成判定在途（回合已收尾、
    * 结论未到）。只在任务呈现为执行中时出现；续跑轮进行中与两轮之间省略。
