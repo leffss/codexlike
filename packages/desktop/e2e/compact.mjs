@@ -8,7 +8,7 @@
 // → 侧栏任务搜索仍能命中检查点之前的第 1 轮独家线索
 // → 挂起二次 /compact 触发退出屏障（取消保留 / 确认排空退出）→ 重启应用验证检查点与全部原始轮次零重放恢复。
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:compact（先全仓 pnpm build）。
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
@@ -62,6 +62,7 @@ async function sendAndAwait(window, composer, text, targetAssistantCount) {
 async function main() {
   let holdCompact = true;
   let heldSummary;
+  let firstRoundToolSent = false;
   const finishSummary = (ctx) =>
     ctx.respondJson({
       id: "chatcmpl-e2e-compact",
@@ -81,6 +82,11 @@ async function main() {
       const isStream =
         body.includes('"stream":true') || body.includes('"stream": true');
       if (isStream) {
+        if (!firstRoundToolSent && body.includes(SEARCH_CLUE)) {
+          firstRoundToolSent = true;
+          ctx.toolCallRound("call-clue-1", "read_file", { path: "clue.txt" });
+          return;
+        }
         ctx.textRound("收到。");
         return;
       }
@@ -89,7 +95,13 @@ async function main() {
     }
   );
   const homeDir = mkdtempSync(join(tmpdir(), "codexlike-e2e-compact-"));
-  mkdirSync(join(homeDir, "workspace"), { recursive: true });
+  const workspaceDir = join(homeDir, "workspace");
+  mkdirSync(workspaceDir, { recursive: true });
+  writeFileSync(
+    join(workspaceDir, "clue.txt"),
+    "401_CLUE_FILE: GET /api/profile returned HTTP 401 Unauthorized\n",
+    "utf8"
+  );
 
   let app;
   try {
@@ -218,10 +230,14 @@ async function main() {
     assert(!compactBody.includes("第2轮问题"), "压缩请求不应携带保留的第 2 轮");
     assert(!compactBody.includes("第3轮问题"), "压缩请求不应携带保留的第 3 轮");
 
-    // 7) 非破坏性消息流结构：原始 4 轮 + 排队第 5 轮 = 5 条用户消息全部保留
+    // 7) 非破坏性消息流结构：原始 4 轮 + 排队第 5 轮 = 5 条用户消息与第 1 轮工具调用卡全部保留
     assert(
       (await window.getByTestId("message-user").count()) === 5,
       "非破坏性压缩后消息流应完整保留全部 5 条用户消息"
+    );
+    assert(
+      (await window.getByTestId("tool-call-card").count()) >= 1,
+      "非破坏性压缩后检查点上方的历史工具调用卡应原样保留"
     );
     // 检查点折叠态默认不显示正文；点击展开显示重点保留标签与摘要 Markdown，无旧版原文加载钮
     assert(
@@ -319,15 +335,32 @@ async function main() {
       ).includes("tokens"),
       "输入框容量指示器浮层未展示上下文用量明细"
     );
+    const oneClickBtn = window.getByTestId("composer-compact-button");
     assert(
-      (
-        (await window.getByTestId("composer-compact-button").textContent()) ??
-        ""
-      ).includes("立即压缩上下文"),
+      ((await oneClickBtn.textContent()) ?? "").includes("立即压缩上下文"),
       "输入框容量指示器浮层未展示一键压缩按钮"
     );
     await window.keyboard.press("Escape");
     console.log("[e2e] /status 与输入框上下文用量指示器可见且口径统一");
+
+    // 9.5) 输入框工具栏一键手动压缩端到端验证：先补充一轮较长对话，再点「立即压缩上下文」生成第 2 条检查点
+    await sendAndAwait(
+      window,
+      composer,
+      `第6轮补充详情：${"核对路由守卫、令牌续签窗口与缓存失效策略。".repeat(25)}`,
+      6
+    );
+    await contextIndicator.click();
+    await contextPopover.waitFor({ timeout: 5_000 });
+    await oneClickBtn.click();
+    await window.waitForFunction(
+      () =>
+        document.querySelectorAll('[data-testid="compact-checkpoint"]')
+          .length >= 2,
+      undefined,
+      { timeout: 20_000 }
+    );
+    console.log("[e2e] 输入框工具栏一键手动压缩触发并生成第 2 条检查点");
 
     // 10) 侧栏任务搜索：仍能命中检查点之前的第 1 轮独家线索
     await window.getByTestId("task-search-toggle").click();
@@ -341,7 +374,8 @@ async function main() {
     await window.keyboard.press("Escape");
     console.log("[e2e] 侧栏任务搜索命中检查点之前的第 1 轮历史消息");
 
-    // 11) 挂起二次 Compact 时退出：取消保留执行；确认等 flush 再停止，重启零重放
+    // 11) 挂起三次 Compact 时退出：先发第 7 轮使可压缩空间充足，取消保留执行；确认等 flush 再停止，重启零重放
+    await sendAndAwait(window, composer, "第7轮退出屏障前置消息", 7);
     holdCompact = true;
     await composer.fill("/compact");
     await composer.press("Enter");
@@ -373,29 +407,37 @@ async function main() {
     }
     app = null;
 
-    // 重启应用：原检查点卡片与全部 5 条用户消息完整恢复，中止的二次 Compact 未改写历史也未重放
+    // 重启应用：原检查点卡片与全部 6 条用户消息及工具卡完整恢复，中止的第三次 Compact 未改写历史也未重放
     const { app: relaunchedApp, window: relaunchedWindow } = await launchApp({
       homeDir,
     });
     app = relaunchedApp;
-    const restoredCheckpoint =
+    const restoredCheckpoints =
       relaunchedWindow.getByTestId("compact-checkpoint");
-    await restoredCheckpoint.waitFor({ timeout: 15_000 });
+    await restoredCheckpoints.first().waitFor({ timeout: 15_000 });
     assert(
-      (await relaunchedWindow.getByTestId("compact-checkpoint").count()) === 1,
-      "重启后应仅保留已完成的 1 条检查点"
+      (await restoredCheckpoints.count()) === 2,
+      "重启后应仅保留已完成的 2 条检查点"
     );
-    await restoredCheckpoint.getByTestId("compact-checkpoint-toggle").click();
-    await restoredCheckpoint
+    await restoredCheckpoints
+      .first()
+      .getByTestId("compact-checkpoint-toggle")
+      .click();
+    await restoredCheckpoints
+      .first()
       .getByTestId("compact-checkpoint-content")
       .waitFor({ timeout: 5_000, state: "visible" });
     assert(
-      (await relaunchedWindow.getByTestId("message-user").count()) === 5,
-      "重启后消息流应完整保留全部 5 条用户消息"
+      (await relaunchedWindow.getByTestId("message-user").count()) === 7,
+      "重启后消息流应完整保留全部 7 条用户消息"
     );
     assert(
-      (await relaunchedWindow.getByTestId("message-assistant").count()) === 5,
-      "重启后消息流应完整保留全部 5 条助手消息（无假中断消息）"
+      (await relaunchedWindow.getByTestId("message-assistant").count()) === 7,
+      "重启后消息流应完整保留全部 7 条助手消息（无假中断消息）"
+    );
+    assert(
+      (await relaunchedWindow.getByTestId("tool-call-card").count()) >= 1,
+      "重启后检查点上方的工具调用卡仍完整保留"
     );
     assert(
       seenBodies.length === requestsBeforeExit,

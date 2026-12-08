@@ -1789,11 +1789,13 @@ export function registerTaskHandlers(options: {
           } while (admission?.blocked(task.record.workspacePath));
           pendingSignal.throwIfAborted();
           assertOpen();
-          // 目标进行中（ADR 0035）：压缩会改写完成判定所依赖的完整历史，先暂停
-          // 目标——与渲染层的命令提示同一口径（规格故事 18）。目标循环期间任务
-          // 恒为执行中，这里给出的原因比通用的「任务正在执行」更贴近用户该做的事。
+          // 目标进行中（ADR 0035 + ADR 0047）：运行期由自动压缩管理上下文，如需手动压缩
+          // 请先暂停目标——与渲染层的忙时命令提示同一口径。目标循环期间任务恒为执行中，
+          // 这里给出的原因比通用的「任务正在执行」更贴近用户该做的事。
           if (goals.isRunning(taskId))
-            throw new Error("目标进行中，请先暂停目标再压缩历史");
+            throw new Error(
+              "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标"
+            );
           const { executionId, controller, end } = beginExecution(taskId);
           emit({ taskId, executionId, event: { type: "compact-start" } });
           try {

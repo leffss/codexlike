@@ -5,6 +5,10 @@ import {
   type ModelMessage,
 } from "ai";
 
+import {
+  groupMessageExchanges,
+  sliceRetainedMessagesFromCheckpoint,
+} from "../context/checkpoint-context";
 import { composeStoredMessageContent } from "../context/stored-message";
 import type { ToolCallRecord } from "../tools/types";
 import type { ToolResultSnapshot } from "../tools/types";
@@ -14,7 +18,7 @@ import {
   projectToolResult,
 } from "../tools/result-snapshot";
 import { describeModelError, isAbortLike } from "../task/errors";
-import type { StoredMessage } from "../task/types";
+import type { CompactCheckpointRecord, StoredMessage } from "../task/types";
 import {
   GOAL_UNAVAILABLE_REASON_PREFIX,
   type GoalRecord,
@@ -55,25 +59,109 @@ export const GOAL_VERIFICATION_SYSTEM_PROMPT = [
   '{"passed": true 或 false, "reason": "判定理由", "nextAction": "下一步方向或空字符串"}',
 ].join("\n");
 
-/** 完成判定的输入：目标文本 + 任务开始以来的全部消息与工具调用记录 */
+function filterIntraTurnCallsFromCheckpoint(
+  calls: readonly ToolCallRecord[],
+  checkpoint: CompactCheckpointRecord
+): ToolCallRecord[] {
+  if (checkpoint.retainedFrom.boundary !== "intra-turn") return [...calls];
+  const { fromToolRoundId } = checkpoint.retainedFrom;
+  if (fromToolRoundId !== null) {
+    const startIdx = calls.findIndex(
+      (call) => call.toolRoundId === fromToolRoundId
+    );
+    return startIdx >= 0 ? calls.slice(startIdx) : [];
+  }
+  if (checkpoint.afterToolRoundId) {
+    let lastBeforeIdx = -1;
+    for (let i = 0; i < calls.length; i += 1) {
+      if (calls[i]!.toolRoundId === checkpoint.afterToolRoundId) {
+        lastBeforeIdx = i;
+      }
+    }
+    if (lastBeforeIdx >= 0) return calls.slice(lastBeforeIdx + 1);
+  }
+  return calls.filter((call) => call.createdAt > checkpoint.createdAt);
+}
+
+function filterToolCallsFromCheckpoint(
+  messages: readonly StoredMessage[],
+  toolCalls: readonly ToolCallRecord[],
+  checkpoint: CompactCheckpointRecord,
+  retainedMessages: readonly StoredMessage[]
+): ToolCallRecord[] {
+  if (toolCalls.length === 0) return [];
+  const { toolCallsByStartId } = groupMessageExchanges(messages, toolCalls);
+  if (toolCallsByStartId.size === 0) {
+    return checkpoint.retainedFrom.boundary === "intra-turn"
+      ? filterIntraTurnCallsFromCheckpoint(toolCalls, checkpoint)
+      : toolCalls.filter((call) => call.createdAt > checkpoint.createdAt);
+  }
+  const retainedStartIds = retainedMessages
+    .filter(
+      (message) =>
+        message.role === "user" || message.role === "goal-continuation"
+    )
+    .map((message) => message.id);
+  if (retainedStartIds.length === 0) {
+    return toolCalls.filter((call) => call.createdAt > checkpoint.createdAt);
+  }
+  const selected: ToolCallRecord[] = [];
+  for (const startId of retainedStartIds) {
+    const calls = toolCallsByStartId.get(startId);
+    if (!calls || calls.length === 0) continue;
+    if (
+      checkpoint.retainedFrom.boundary === "intra-turn" &&
+      startId === checkpoint.retainedFrom.turnMessageId
+    ) {
+      selected.push(...filterIntraTurnCallsFromCheckpoint(calls, checkpoint));
+    } else {
+      selected.push(...calls);
+    }
+  }
+  return selected;
+}
+
+/**
+ * 完成判定的输入（ADR 0035 + ADR 0047）：
+ * - 无压缩检查点时：目标文本 + 自任务开始的全部非 error 消息与有界工具证据；
+ * - 存在压缩检查点时：目标文本 + 最新检查点结构化交接摘要（标明为此前已执行阶段归纳）
+ *   + 该检查点 retainedFrom 保留起点之后的完整消息（含续跑指令）与有界工具证据。
+ */
 export function buildGoalVerificationPrompt(
   goal: Pick<GoalRecord, "text">,
   history: {
     messages: StoredMessage[];
     toolCalls: ToolCallRecord[];
     snapshotForCall?: (call: ToolCallRecord) => ToolResultSnapshot | null;
+    latestCheckpoint?: CompactCheckpointRecord | null;
+    liveSnapshotText?: string;
   }
 ): { system: string; prompt: ModelMessage[] } {
+  const checkpoint = history.latestCheckpoint ?? null;
+  const scopedMessages =
+    checkpoint === null
+      ? history.messages
+      : sliceRetainedMessagesFromCheckpoint(history.messages, checkpoint);
+  const scopedToolCalls =
+    checkpoint === null
+      ? history.toolCalls
+      : filterToolCallsFromCheckpoint(
+          history.messages,
+          history.toolCalls,
+          checkpoint,
+          scopedMessages
+        );
+
   // 按发生时刻合并消息与工具调用（同刻消息在前）：与任务时间线同序
   const timeline: { at: string; line: string }[] = [
-    ...history.messages
+    ...scopedMessages
       // error 提示是对用户的故障说明，不是对话事实（与模型上下文同口径不进判定）
       .filter((message) => message.role !== "error")
       .map((message) => ({
         at: message.createdAt,
         line: `[${message.role}]\n${composeStoredMessageContent(message)}`,
       })),
-    ...history.toolCalls.map((call) => {
+    ...scopedToolCalls.map((call) => {
       const available = call.snapshot?.captureState !== "pending";
       const snapshot =
         call.snapshot && available ? history.snapshotForCall?.(call) : null;
@@ -102,18 +190,49 @@ export function buildGoalVerificationPrompt(
       };
     }),
   ].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+
+  if (checkpoint === null) {
+    return {
+      system: GOAL_VERIFICATION_SYSTEM_PROMPT,
+      prompt: [
+        {
+          role: "user",
+          content: [
+            "【目标】",
+            goal.text,
+            "",
+            "【完整消息历史】（自任务开始，按时间顺序）",
+            ...timeline.map((item) => item.line),
+          ].join("\n\n"),
+        },
+      ],
+    };
+  }
+
+  const sections: string[] = [
+    "【目标】",
+    goal.text,
+    "",
+    "【此前已执行阶段的历史归纳】（最新压缩检查点摘要）",
+    `以下为本任务在最新压缩检查点之前已执行阶段的结构化归纳（供核对前期阶段已完成的工作与约束，后续直接操作与结果见下方时间线）：\n${checkpoint.summary}`,
+  ];
+  if (history.liveSnapshotText && history.liveSnapshotText.trim() !== "") {
+    sections.push("", "【当前活跃现场快照】", history.liveSnapshotText.trim());
+  }
+  sections.push(
+    "",
+    "【检查点保留起点之后的消息与工具证据】（按时间顺序）",
+    ...(timeline.length > 0
+      ? timeline.map((item) => item.line)
+      : ["（检查点之后暂无新增消息或工具调用）"])
+  );
+
   return {
-    system: GOAL_VERIFICATION_SYSTEM_PROMPT,
+    system: `${GOAL_VERIFICATION_SYSTEM_PROMPT}\n- 当提供「此前已执行阶段的历史归纳」时，请结合该阶段摘要与检查点之后的消息和工具证据综合判定；不得臆测摘要与证据中未体现的工作。`,
     prompt: [
       {
         role: "user",
-        content: [
-          "【目标】",
-          goal.text,
-          "",
-          "【完整消息历史】（自任务开始，按时间顺序）",
-          ...timeline.map((item) => item.line),
-        ].join("\n\n"),
+        content: sections.join("\n\n"),
       },
     ],
   };

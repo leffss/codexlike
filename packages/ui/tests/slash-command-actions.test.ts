@@ -490,10 +490,10 @@ describe("busyCommandFeedback（忙时斜杠命令的本地命令反馈）", () 
     );
   });
 
-  it("目标进行中执行 /compact：专门提示先暂停目标（完成判定依赖完整历史），不执行压缩", () => {
+  it("目标进行中执行 /compact：提示目标进行中会自动压缩上下文、如需手动压缩请先暂停目标，不执行压缩", () => {
     const text = busyCommandFeedback("compact", { goalRunning: true });
     expect(text).toBe(
-      "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
+      "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标（输入已保留）"
     );
   });
 
