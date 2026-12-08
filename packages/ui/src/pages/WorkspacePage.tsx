@@ -91,11 +91,13 @@ import { useWorkspaceSharing } from "../lib/workspace-sharing";
 import { terminalNameIndex } from "../lib/terminal-read-view";
 import {
   appendLocalSegment,
+  initialTranscript,
   mergeInteractions,
   type MessageSegment,
   type SubagentSegment,
   type UserSegment,
 } from "../lib/task-view";
+import { taskExportFileName, taskExportMarkdown } from "../lib/task-export";
 import {
   busyCommandFeedback,
   clearsCommandInput,
@@ -1285,21 +1287,23 @@ export function WorkspacePage(props: {
   }
 
   async function send(text: string, mentionPaths: string[]) {
-    // 回复进行中不再拦截（票 01 输入队列）：主进程忙时入队、空闲时直接发送；
-    // 等待用户交互（pending）期间仍禁用（spec 用户故事 17）。
+    // 回复或手动压缩进行中不再拦截（输入队列 ADR 0013 / ADR 0047）：
+    // 主进程忙时入队、空闲时直接发送；等待用户交互（pending）期间仍禁用。
     if (
       currentId === null ||
       selectedProfileId === "" ||
-      compacting ||
       loading ||
       workspaceState.pending(currentId).length > 0
     ) {
       return;
     }
-    setStreaming(true);
-    // 运行起点记账（消息流底部「运行中」工时）：发送瞬间即起算，
-    // 模型尚无输出的间隙也开始显示
-    setRunStartedAt(Date.now());
+    const enqueuingDuringCompact = compacting;
+    if (!enqueuingDuringCompact) {
+      setStreaming(true);
+      // 运行起点记账（消息流底部「运行中」工时）：发送瞬间即起算，
+      // 模型尚无输出的间隙也开始显示
+      setRunStartedAt(Date.now());
+    }
     const composerSnapshot = workspaceState.composer(currentId);
     try {
       await workspaceState.flush();
@@ -1318,8 +1322,10 @@ export function WorkspacePage(props: {
     } catch (error) {
       // 启动失败（含显式技能解析/加载错误）：只在发起任务仍打开时提示。
       if (currentIdRef.current !== currentId) return;
-      setStreaming(false);
-      setRunStartedAt(null);
+      if (!enqueuingDuringCompact) {
+        setStreaming(false);
+        setRunStartedAt(null);
+      }
       void refreshResources(currentId);
       setMessages((prev) =>
         appendLocalSegment(prev, {
@@ -1880,7 +1886,7 @@ export function WorkspacePage(props: {
       case "compact": {
         // /compact：压缩进行中不可重复触发；模型在主进程解析（apiKey 不入渲染层）
         if (compacting) {
-          pushCommandFeedback("info", "正在压缩历史，请等待完成…");
+          pushCommandFeedback("info", "正在压缩上下文，请等待完成…");
           return;
         }
         if (selectedProfileId === "") {
@@ -1894,23 +1900,40 @@ export function WorkspacePage(props: {
           taskRequestRef.current === compactGeneration;
         setCompacting(true);
         try {
-          const result = await window.codexlike.tasks.compact(
-            current!.id,
-            selectedProfileId,
-            selectedModel || undefined
-          );
+          const result =
+            action.focus !== undefined
+              ? await window.codexlike.tasks.compact(
+                  current!.id,
+                  selectedProfileId,
+                  selectedModel || undefined,
+                  action.focus
+                )
+              : await window.codexlike.tasks.compact(
+                  current!.id,
+                  selectedProfileId,
+                  selectedModel || undefined
+                );
           // 历史与运行状态由同序号终态事件更新；IPC回包只提供本地命令反馈。
           if (!compactIsCurrent()) return;
           pushCommandFeedback(
             "info",
-            `已压缩 ${result.compactedMessages} 条历史消息，保留最近 ${result.keptRounds} 轮。对话历史估算 ${result.historyTokensBefore.toLocaleString()} → ${result.historyTokensAfter.toLocaleString()} tokens。`
+            `已压缩 ${result.compactedMessages} 条历史消息，保留最近 ${result.keptRounds} 轮。上下文估算 ${result.historyTokensBefore.toLocaleString()} → ${result.historyTokensAfter.toLocaleString()} tokens。`
           );
         } catch (error) {
           if (!compactIsCurrent()) return;
-          pushCommandFeedback(
-            "error",
-            `压缩失败：${error instanceof Error ? error.message : String(error)}（历史未受影响，可重试 /compact）`
-          );
+          const message =
+            error instanceof Error ? error.message : String(error);
+          const wasInterrupted =
+            liveRef.current?.activity.outcome === "interrupted" ||
+            /abort|已中断|已取消/i.test(message);
+          if (wasInterrupted) {
+            pushCommandFeedback("info", "已取消上下文压缩，原历史保持不变");
+          } else {
+            pushCommandFeedback(
+              "error",
+              `压缩失败：${message}（历史未受影响，可重试 /compact）`
+            );
+          }
         } finally {
           if (compactIsCurrent()) setCompacting(false);
         }
@@ -2022,11 +2045,12 @@ export function WorkspacePage(props: {
       // 延迟执行没有意义；提示后保留输入，回复结束后原样重发即可执行。
       // 目标进行中（ADR 0035）时任务恒为执行中，同一条规则照常生效——文案按
       // 目标状态说准（/compact 提示先暂停目标，见 busyCommandFeedback）。
-      if (streaming && submission.name !== "plan") {
+      if ((streaming || compacting) && submission.name !== "plan") {
         pushCommandFeedback(
           "info",
           busyCommandFeedback(submission.name, {
             goalRunning: goal?.status === "active",
+            compacting,
           })
         );
         return;
@@ -2112,7 +2136,7 @@ export function WorkspacePage(props: {
       : profiles.length === 0
         ? "尚未配置模型，请先前往设置页添加模型"
         : compacting
-          ? "正在压缩历史，请稍候…"
+          ? "正在压缩上下文… 发送的消息将加入队列，压缩完成后自动发出"
           : currentId === null && !draft
             ? "新建或选择一个任务后开始对话"
             : "输入消息，Enter 发送（Shift+Enter 换行）；/ 命令、@ 文件引用、$ 技能";
@@ -2343,6 +2367,39 @@ export function WorkspacePage(props: {
         onCreate={() => void startCreateTask()}
         creating={creating}
         onRename={(id, title) => void renameTask(id, title)}
+        onExport={(id) => {
+          void (async () => {
+            const target = tasks.find((item) => item.id === id);
+            try {
+              let exportItems: readonly MessageSegment[] | null =
+                id === currentIdRef.current ? messages : null;
+              if (exportItems === null) {
+                const view = await window.codexlike.tasks.view(id);
+                if (!view) {
+                  pushCommandFeedback("error", "导出失败：任务不存在或已移除");
+                  return;
+                }
+                exportItems = initialTranscript(view.history, view.subagents);
+              }
+              const content = taskExportMarkdown({
+                title: target?.title ?? "未命名任务",
+                items: exportItems,
+              });
+              const saved = await window.codexlike.files.saveText({
+                defaultFileName: taskExportFileName(target?.title),
+                content,
+              });
+              if (saved.saved) {
+                pushCommandFeedback("info", "已导出完整任务记录");
+              }
+            } catch (error) {
+              pushCommandFeedback(
+                "error",
+                `导出任务记录失败：${error instanceof Error ? error.message : String(error)}`
+              );
+            }
+          })();
+        }}
         onArchive={(id, archived) => void archiveTask(id, archived)}
         onDelete={(id) => {
           const task = tasks.find((item) => item.id === id);
@@ -2728,13 +2785,12 @@ export function WorkspacePage(props: {
                         currentId === null ||
                         current?.archivedAt != null ||
                         profiles.length === 0 ||
-                        // streaming 不再禁用（票 01 输入队列）：忙时 Enter 直接入队；
-                        // 等待用户交互（pending）期间维持禁用（spec 用户故事 17）。
-                        compacting ||
+                        // streaming 与 compacting 均不再禁用（输入队列 ADR 0013 / ADR 0047）：
+                        // 忙时 Enter 直接入队；等待用户交互（pending）期间维持禁用。
                         loading ||
                         pending.length > 0
                       }
-                      streaming={streaming}
+                      streaming={streaming || compacting}
                       queueState={
                         currentId === null ? EMPTY_QUEUE_STATE : queueState
                       }

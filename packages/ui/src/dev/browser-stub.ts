@@ -176,7 +176,27 @@ function installBrowserStub(): void {
       resources: async () => RESOURCES,
       // draft 态资源预览（tasks:draft-resources）：与 resources 的 preview 同构
       draftResources: async () => RESOURCES,
-      compact: async () => ({
+      compact: async (
+        taskId: string,
+        _profileId: string,
+        _model?: string,
+        focus?: string
+      ) => ({
+        checkpoint: {
+          id: "stub-checkpoint-1",
+          taskId,
+          trigger: "manual" as const,
+          ...(focus?.trim() ? { focus: focus.trim() } : {}),
+          summary:
+            "## 目标与用户约束\n- 预览模式占位摘要\n\n## 已完成工作与关键产物\n- 无\n\n## 关键决策与已排除路径\n- 无\n\n## 未决事项与下一步\n- 无",
+          retainedFrom: { boundary: "turn" as const, messageId: null },
+          messagesCompacted: 0,
+          toolRoundsCompacted: 0,
+          keptRounds: 0,
+          contextTokensBefore: 0,
+          contextTokensAfter: 0,
+          createdAt: new Date().toISOString(),
+        },
         compactedMessages: 0,
         keptRounds: 0,
         historyTokensBefore: 0,

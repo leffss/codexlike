@@ -2134,7 +2134,7 @@ describe("用户交互公开 seam", () => {
     expect(compacted.keptMessages.map((message) => message.id)).toEqual(
       before.slice(2).map((message) => message.id)
     );
-    expect(compacted.summaryMessage.questionAnswers).toBeUndefined();
+    expect(compacted.checkpoint.trigger).toBe("manual");
     expect(compacted.keptMessages.at(-2)?.questionAnswers).toEqual(
       before.at(-2)?.questionAnswers
     );
@@ -2158,7 +2158,7 @@ describe("用户交互公开 seam", () => {
     );
     expect(
       manager.transcript(task.id).filter((item) => item.kind === "interaction")
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     persistence.close();
   });
   it("问答先落库再通知，等待用户提交，响应与触发消息快照原子可见", async () => {

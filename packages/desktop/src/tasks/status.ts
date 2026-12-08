@@ -1,12 +1,17 @@
 import {
+  assembleCheckpointModelContext,
   composeStoredMessageContent,
+  estimateAssembledHistoryTokens,
   estimateTokens,
   type AgentsMdDiscovery,
   type ApprovalMode,
+  type CompactCheckpointRecord,
   type CompactRecord,
+  type LiveContextSnapshotInput,
   type TaskRecord,
   type StoredMessage,
   type ResourceSnapshotSummary,
+  type ToolCallRecord,
 } from "@codexlike/agent-core/node";
 
 /** /status 展示的任务状态（工单 07；审批模式自工单 04 起显示真实档位） */
@@ -61,6 +66,12 @@ export interface TaskStatusInfo {
 export function buildTaskStatus(input: {
   record: TaskRecord;
   messages: StoredMessage[];
+  /** 双坐标压缩检查点列表（ADR 0047）；存在时按最新检查点组装有效上下文口径 */
+  checkpoints?: CompactCheckpointRecord[];
+  /** 工具调用记录（存在检查点时用于保留轮次工具轨迹简表与工作计划快照） */
+  toolCalls?: ToolCallRecord[];
+  /** 宿主活跃现场快照输入（存在检查点时计入有效上下文估算） */
+  liveSnapshot?: LiveContextSnapshotInput;
   agentsMd?: AgentsMdDiscovery;
   resources?: ResourceSnapshotSummary;
   resourcePhase?: "active" | "preview";
@@ -72,7 +83,13 @@ export function buildTaskStatus(input: {
   /** 最近一次 compact 记录（listCompacts 末条）；未压缩传 null */
   latestCompact: CompactRecord | null;
 }): TaskStatusInfo {
-  const { record, messages, resources } = input;
+  const {
+    record,
+    messages,
+    resources,
+    checkpoints = [],
+    toolCalls = [],
+  } = input;
   const agentsMd = input.agentsMd ?? {
     sections: [],
     combined: "",
@@ -81,25 +98,41 @@ export function buildTaskStatus(input: {
   const sources =
     resources?.catalog.agents.sources.map((source) => source.path) ??
     agentsMd.sections.map((section) => section.path);
+  const resourceTokens =
+    resources?.estimatedTokens ?? estimateTokens(agentsMd.combined);
   /**
-   * 进入上下文估算的消息：user / assistant / compact-summary，以及目标模式的
-   * 续跑指令（goal-continuation 以 user 角色进入模型上下文，ADR 0035）；
-   * error 提示不进模型上下文，也不计入。
+   * 进入上下文估算的消息：存在双坐标检查点时从最新检查点组装（检查点摘要 +
+   * 活跃现场快照 + 保留区间及其工具轨迹简表）；无检查点时兼容旧库
+   * compact-summary 与普通对话（error 提示不进模型上下文，也不计入）。
    */
-  const contextMessages = messages.filter(
-    (message) =>
-      message.role === "user" ||
-      message.role === "assistant" ||
-      message.role === "compact-summary" ||
-      message.role === "goal-continuation"
-  );
-  const estimated =
-    (resources?.estimatedTokens ?? estimateTokens(agentsMd.combined)) +
-    contextMessages.reduce(
-      (sum, message) =>
-        sum + estimateTokens(composeStoredMessageContent(message)),
-      0
+  let estimated: number;
+  let messageCount: number;
+  if (checkpoints.length > 0) {
+    const assembled = assembleCheckpointModelContext({
+      messages,
+      checkpoints,
+      toolCalls,
+      liveSnapshot: input.liveSnapshot,
+    });
+    estimated = resourceTokens + estimateAssembledHistoryTokens(assembled);
+    messageCount = assembled.retainedMessages.length + 1;
+  } else {
+    const contextMessages = messages.filter(
+      (message) =>
+        message.role === "user" ||
+        message.role === "assistant" ||
+        message.role === "compact-summary" ||
+        message.role === "goal-continuation"
     );
+    estimated =
+      resourceTokens +
+      contextMessages.reduce(
+        (sum, message) =>
+          sum + estimateTokens(composeStoredMessageContent(message)),
+        0
+      );
+    messageCount = contextMessages.length;
+  }
 
   const mainInputTokens = record.mainInputTokens ?? 0;
   const mainOutputTokens = record.mainOutputTokens ?? 0;
@@ -111,7 +144,7 @@ export function buildTaskStatus(input: {
     providerProfileName: input.providerProfileName,
     estimatedContextTokens: estimated,
     contextWindowTokens: input.contextWindowTokens ?? null,
-    messageCount: contextMessages.length,
+    messageCount,
     usage: {
       inputTokens: mainInputTokens + subagentInputTokens,
       outputTokens: mainOutputTokens + subagentOutputTokens,

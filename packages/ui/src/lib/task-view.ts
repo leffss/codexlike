@@ -1,4 +1,5 @@
 import type {
+  CompactCheckpointRecord,
   GoalVerificationRecord,
   InteractionRecord,
   SubagentSnapshot,
@@ -88,11 +89,17 @@ export interface StatusSegment extends SegmentBase {
   content: string;
 }
 
-/** compact 摘要段（GLOSSARY「Compact」）：被压缩历史展开后的摘要卡片 */
+/** compact 摘要段（旧版 ADR 0039 只读兼容）：历史归档消息展开卡片 */
 export interface CompactSummarySegment extends SegmentBase {
   kind: "compact-summary";
   content: string;
   taskId: string;
+}
+
+/** 双坐标压缩检查点段（GLOSSARY「压缩检查点」，ADR 0047）：按真实时序内联落位 */
+export interface CompactCheckpointSegment extends SegmentBase {
+  kind: "compact-checkpoint";
+  checkpoint: CompactCheckpointRecord;
 }
 
 /** 工具调用卡段：tool-call 事件已到、tool-result 未到时显示运行中 */
@@ -276,6 +283,7 @@ export type MessageSegment =
   | ErrorSegment
   | StatusSegment
   | CompactSummarySegment
+  | CompactCheckpointSegment
   | ToolCallSegment
   | SubagentSegment
   | TerminalSegment
@@ -361,6 +369,22 @@ function append(
   segment: MessageSegment
 ): MessageSegment[] {
   return [...items, segment];
+}
+
+/** 双坐标压缩检查点 → 消息段：跨轮独立成段位于两轮之间，回合内归属当前轮位于工具轮次之后 */
+function compactCheckpointSegmentOf(
+  checkpoint: CompactCheckpointRecord,
+  segments: MessageSegment[]
+): CompactCheckpointSegment {
+  return {
+    kind: "compact-checkpoint",
+    id: `compact-checkpoint-${checkpoint.id}`,
+    seq: nextSeq(segments),
+    turnId: checkpoint.turnId ?? `compact-checkpoint-${checkpoint.id}`,
+    responseId: null,
+    at: parseIso(checkpoint.createdAt),
+    checkpoint,
+  };
 }
 
 /** 验证记录 → 标记行段（恢复与运行期同一映射：段建立时刻 = 判定时刻，归当前轮） */
@@ -555,6 +579,11 @@ export function initialTranscript(
     // 完成判定结论（ADR 0035）：按判定时刻并入时间线，重建为标记行段
     if (item.kind === "goal-verification") {
       segments.push(goalVerificationSegmentOf(item.verification, segments));
+      continue;
+    }
+    // 双坐标压缩检查点（ADR 0047）：按真实发生时序内联落位，上方原始轮次与过程段完整保留
+    if (item.kind === "compact-checkpoint") {
+      segments.push(compactCheckpointSegmentOf(item.checkpoint, segments));
       continue;
     }
     const message = item.message;
@@ -1112,6 +1141,17 @@ export function applyTaskEvent(
     case "terminal-title-changed":
       return items;
 
+    case "compact-checkpoint":
+      if (
+        items.some(
+          (item) =>
+            item.kind === "compact-checkpoint" &&
+            item.checkpoint.id === event.checkpoint.id
+        )
+      )
+        return items;
+      return append(items, compactCheckpointSegmentOf(event.checkpoint, items));
+
     case "error":
       // 出错即本轮终止：全部流态段收敛（打 endedAt），尾部追加错误段
       return append(settleStreamingSegments(items, nowEpoch()), {
@@ -1504,6 +1544,7 @@ export function mergeSubagentsAfterCompact(
       index = next.findIndex(
         (item) =>
           item.kind !== "compact-summary" &&
+          item.kind !== "compact-checkpoint" &&
           before.at !== undefined &&
           item.at !== undefined &&
           item.at > before.at

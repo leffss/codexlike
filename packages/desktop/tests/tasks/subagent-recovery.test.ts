@@ -271,9 +271,11 @@ it("重启恢复：子代理骨架/逐轮消息/工具调用随初始 view 一�
     compactedMessages: expect.any(Number),
   });
 
-  // compact 整体替换 history 后：并行 subagents 字段保留且为完整过程数据
+  // compact 追加检查点后：原始历史与并行 subagents 字段均完整保留
   const compacted = invoke("tasks:view", started.id);
-  expect(JSON.stringify(compacted.history)).toContain("compact-summary");
+  expect(
+    compacted.history.some((item: any) => item.kind === "compact-checkpoint")
+  ).toBe(true);
   expect(compacted.subagents).toHaveLength(1);
   const finished = compacted.subagents[0];
   expect(finished.record).toMatchObject({
@@ -337,5 +339,7 @@ it("重启恢复：子代理骨架/逐轮消息/工具调用随初始 view 一�
   ]);
   // 恢复载荷与初始 history 同一次读出（并行字段不走按需拉取）
   expect(view.history.length).toBeGreaterThan(0);
-  expect(JSON.stringify(view.history)).toContain("compact-summary");
+  expect(
+    view.history.some((item: any) => item.kind === "compact-checkpoint")
+  ).toBe(true);
 });

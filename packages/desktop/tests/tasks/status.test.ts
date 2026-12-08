@@ -323,6 +323,86 @@ describe("buildTaskStatus 已压缩标记（工单 08）", () => {
     });
     expect(status.compacted).toBeNull();
   });
+
+  it("双坐标压缩检查点（ADR 0047）：按检查点保留起点估算上下文用量与消息数，而非累加被压入摘要的旧消息", () => {
+    const history: StoredMessage[] = [
+      {
+        id: "m1",
+        taskId: "s1",
+        role: "user",
+        content: "早期超大排查背景：".repeat(80),
+        createdAt: "2026-11-11T08:00:01.000Z",
+      },
+      {
+        id: "m2",
+        taskId: "s1",
+        role: "assistant",
+        content: "早期长回复内容：".repeat(80),
+        createdAt: "2026-11-11T08:00:02.000Z",
+      },
+      {
+        id: "m3",
+        taskId: "s1",
+        role: "user",
+        content: "保留轮问题",
+        createdAt: "2026-11-11T08:00:03.000Z",
+      },
+      {
+        id: "m4",
+        taskId: "s1",
+        role: "assistant",
+        content: "保留轮回复",
+        createdAt: "2026-11-11T08:00:04.000Z",
+      },
+    ];
+    const withoutCheckpoint = buildTaskStatus({
+      record: record(),
+      messages: history,
+      agentsMd: emptyDiscovery,
+      providerProfileName: null,
+      latestCompact: null,
+    });
+    const withCheckpoint = buildTaskStatus({
+      record: record(),
+      messages: history,
+      checkpoints: [
+        {
+          id: "cp-1",
+          taskId: "s1",
+          trigger: "manual",
+          summary: "简洁四栏摘要",
+          retainedFrom: { boundary: "turn", messageId: "m3" },
+          afterMessageId: "m4",
+          messagesCompacted: 2,
+          toolRoundsCompacted: 0,
+          keptRounds: 1,
+          contextTokensBefore: withoutCheckpoint.estimatedContextTokens,
+          contextTokensAfter: 40,
+          createdAt: "2026-11-11T08:00:05.000Z",
+        },
+      ],
+      agentsMd: emptyDiscovery,
+      providerProfileName: null,
+      latestCompact: {
+        id: "cp-1",
+        taskId: "s1",
+        summary: "简洁四栏摘要",
+        messagesCompacted: 2,
+        stats: {
+          keptRounds: 1,
+          historyTokensBefore: withoutCheckpoint.estimatedContextTokens,
+          historyTokensAfter: 40,
+        },
+        createdAt: "2026-11-11T08:00:05.000Z",
+      },
+    });
+    expect(withCheckpoint.estimatedContextTokens).toBeLessThan(
+      withoutCheckpoint.estimatedContextTokens
+    );
+    // 1 条检查点摘要载荷 + 保留的 2 条消息（m3, m4）
+    expect(withCheckpoint.messageCount).toBe(3);
+    expect(withCheckpoint.compacted?.messagesCompacted).toBe(2);
+  });
 });
 
 describe("buildTaskStatus 目标模式续跑指令（ADR 0035 票 03）", () => {

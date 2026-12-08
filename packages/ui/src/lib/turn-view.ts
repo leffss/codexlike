@@ -585,6 +585,7 @@ function isHideableSegment(
     case "error":
     case "interaction":
     case "compact-summary":
+    case "compact-checkpoint":
     case "user":
       return false;
   }

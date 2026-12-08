@@ -646,7 +646,7 @@ export function MessageStream(props: {
                     className="flex items-center gap-2 rounded-lg bg-info-bg px-3 py-2 text-xs text-info-fg"
                   >
                     <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-info-fg" />
-                    正在压缩历史为摘要…（压缩期间输入已暂停）
+                    正在压缩上下文为检查点摘要…（期间发送的消息将加入队列）
                   </li>
                 )}
               </ol>
@@ -948,6 +948,9 @@ function SegmentView(props: {
     // 未完成 / 判定不可用」——验证中的占位与结论是同一行
     return <GoalVerificationMarker segment={segment} />;
   }
+  if (segment.kind === "compact-checkpoint") {
+    return <CompactCheckpointBlock segment={segment} />;
+  }
   if (segment.kind === "thinking") {
     return <ThinkingBlock segment={segment} />;
   }
@@ -1213,6 +1216,82 @@ function ProcessTextBlock(props: { segment: AssistantSegment }) {
           </div>
         )}
       </details>
+    </li>
+  );
+}
+
+/**
+ * 双坐标非破坏性压缩检查点卡片（ADR 0047，GLOSSARY「压缩检查点」）：
+ * 按真实发生时序内联落位（跨轮位于两轮之间，回合内位于对应工具轮次之后），
+ * 上方原始轮次与过程段完整保留，绝不展示旧版「查看压缩前原文」归档按钮；
+ * 默认单行收起，点击展开四栏结构化摘要（手动开合状态按检查点 id 记忆）。
+ */
+function CompactCheckpointBlock(props: {
+  segment: Extract<MessageSegment, { kind: "compact-checkpoint" }>;
+}) {
+  const { checkpoint } = props.segment;
+  const { open, toggle } = useCollapseState(
+    `checkpoint-${checkpoint.id}`,
+    false
+  );
+  const triggerLabel = checkpoint.trigger === "auto" ? "自动压缩" : "手动压缩";
+  const scopeLabel = checkpoint.turnId
+    ? `回合内压缩 · 归纳 ${checkpoint.toolRoundsCompacted} 轮工具`
+    : `已归纳 ${checkpoint.messagesCompacted} 条消息 · 保留最近 ${checkpoint.keptRounds} 轮`;
+  const tokensLabel = `${checkpoint.contextTokensBefore.toLocaleString()} → ${checkpoint.contextTokensAfter.toLocaleString()} tokens`;
+
+  return (
+    <li
+      data-testid="compact-checkpoint"
+      data-checkpoint-id={checkpoint.id}
+      data-trigger={checkpoint.trigger}
+      className="rounded-lg border border-line bg-surface-muted text-xs text-fg-muted"
+    >
+      <button
+        type="button"
+        data-testid="compact-checkpoint-toggle"
+        aria-expanded={open}
+        onClick={toggle}
+        className={`${COLLAPSE_SUMMARY_CLASS} w-full text-left hover:bg-hover rounded-lg`}
+      >
+        <DisclosureArrow open={open} />
+        <span
+          data-testid="compact-checkpoint-trigger"
+          className="shrink-0 font-medium text-fg"
+        >
+          {triggerLabel}
+        </span>
+        <span
+          data-testid="compact-checkpoint-scope"
+          className="min-w-0 flex-1 truncate text-fg-muted"
+        >
+          · {scopeLabel}
+        </span>
+        <span
+          data-testid="compact-checkpoint-tokens"
+          className="shrink-0 font-mono text-fg-subtle"
+        >
+          {tokensLabel}
+        </span>
+      </button>
+      {open && (
+        <div
+          data-testid="compact-checkpoint-content"
+          className={`${COLLAPSE_BODY_CLASS} rounded-b-lg bg-surface text-sm text-fg`}
+        >
+          {checkpoint.focus && (
+            <p
+              data-testid="compact-checkpoint-focus"
+              className="mb-2 inline-block rounded bg-info-bg px-2 py-0.5 text-xs text-info-fg"
+            >
+              重点保留：{checkpoint.focus}
+            </p>
+          )}
+          <div className="markdown">
+            <MarkdownContent content={checkpoint.summary} />
+          </div>
+        </div>
+      )}
     </li>
   );
 }

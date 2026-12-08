@@ -693,6 +693,7 @@ void app.whenReady().then(async () => {
       persistence,
       tools: () => (computerUse ? [...taskTools(), computerUse] : taskTools()),
       resourcesFor,
+      terminalSessions,
       attachToolImages,
       // 主任务工具轮次上限（执行设置 ADR 0017）：resolver 逐次解析内存缓存，
       // agent-core 在回合开始时快照——设置改动即时落盘，下一个回合按新值执行

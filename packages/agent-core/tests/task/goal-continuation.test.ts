@@ -964,12 +964,18 @@ describe("续跑指令（goal-continuation 角色）在其他按角色分列的�
     const result = await task.compact({ profile });
 
     expect(result.compactedMessages).toBe(2);
+    expect(result.checkpoint.summary).toBe("（第一轮的摘要）");
+    // 非破坏性检查点：原始第一轮消息保留在 messages 表，检查点落入 compact_checkpoints
     expect(
       manager
         .messages(task.id)
         .map((message) => [message.role, message.content])
     ).toEqual([
-      ["compact-summary", "（第一轮的摘要）"],
+      [
+        "user",
+        "可压缩的旧消息。记录登录失败的复现步骤、关键决策、测试命令以及完整报错。",
+      ],
+      ["assistant", "第一轮回复"],
       ["user", GOAL_TEXT],
       ["assistant", "目标开始回复"],
       ["goal-continuation", "续跑指令甲"],

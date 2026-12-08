@@ -40,8 +40,8 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   },
   {
     name: "compact",
-    description: "压缩历史为摘要（保留最近 3 轮）",
-    argumentHint: null,
+    description: "压缩较早上下文为检查点摘要（原消息流完整保留）",
+    argumentHint: "重点保留说明（可选）",
   },
   {
     name: "rename",
