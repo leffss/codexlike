@@ -97,7 +97,6 @@ import { useWorkspaceSharing } from "../lib/workspace-sharing";
 import { terminalNameIndex } from "../lib/terminal-read-view";
 import {
   appendLocalSegment,
-  initialTranscript,
   mergeInteractions,
   type MessageSegment,
   type SubagentSegment,
@@ -403,6 +402,13 @@ export function WorkspacePage(props: {
   const [resources, setResources] = useState<TaskResourcesView | null>(null);
   const resourceRequestRef = useRef(0);
   const taskRequestRef = useRef(0);
+  const contextWarningRequestRef = useRef(0);
+  /**
+   * 压缩后高水位追踪（ADR 0047）：记录刚完成压缩的 taskId，使同一回合后续的
+   * tool-result / assistant-done 刷新在用量仍高于水位时保持「压缩后仍高水位」
+   * 告警不被立即冲掉；用量回落至水位以内、新用户回合开始、任务切换或手动关闭即清除。
+   */
+  const postCompactWarningTaskRef = useRef<string | null>(null);
   /** 切换到「完全访问」的风险确认弹窗打开中（ADR 0004） */
   const [fullAccessPending, setFullAccessPending] = useState(false);
   /**
@@ -693,6 +699,36 @@ export function WorkspacePage(props: {
     setMessages((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  /** 任务视图瞬态重置（openTask / startCreateTask / projectRemoved / taskDeleted 单一来源） */
+  const resetTaskViewState = useCallback(
+    (options?: { loading?: boolean }) => {
+      setMessages([]);
+      queueSequenceRef.current = -1;
+      setQueueState(EMPTY_QUEUE_STATE);
+      setQueuedStart(null);
+      setGoal(null);
+      setGoalVerifying(false);
+      setGoalPauseNote(null);
+      setGoalBusy(false);
+      setRestoredTerminals([]);
+      setWorkspaceFiles([]);
+      setResources(null);
+      setContextStatus(null);
+      postCompactWarningTaskRef.current = null;
+      contextWarningRequestRef.current += 1;
+      toastState.retract("context-warning");
+      setCompacting(false);
+      setAutoCompacting(false);
+      setFullAccessPending(false);
+      setStreaming(false);
+      setRunStartedAt(null);
+      if (options?.loading !== undefined) {
+        setLoading(options.loading);
+      }
+    },
+    [toastState]
+  );
+
   /**
    * 上下文用量与高水位告警刷新（ADR 0017 / ADR 0047）：
    * 同步读取 /status 单一口径上下文用量与执行设置（autoCompactEnabled / 触发水位），
@@ -703,9 +739,17 @@ export function WorkspacePage(props: {
   const refreshContextWarning = useCallback(
     async (taskId: string, options?: { postCompact?: boolean }) => {
       const taskRequest = taskRequestRef.current;
+      const explicitPostCompact = options?.postCompact === true;
+      if (explicitPostCompact) {
+        postCompactWarningTaskRef.current = taskId;
+      }
+      const effectivePostCompact =
+        explicitPostCompact || postCompactWarningTaskRef.current === taskId;
+      const warningRequest = ++contextWarningRequestRef.current;
       const isCurrent = () =>
         currentIdRef.current === taskId &&
-        taskRequestRef.current === taskRequest;
+        taskRequestRef.current === taskRequest &&
+        contextWarningRequestRef.current === warningRequest;
       try {
         const [status, settings] = await Promise.all([
           window.codexlike.tasks.status(taskId),
@@ -720,6 +764,18 @@ export function WorkspacePage(props: {
         };
         setContextStatus(status);
         setAutoCompactConfig(nextConfig);
+        if (postCompactWarningTaskRef.current === taskId) {
+          const windowTokens =
+            status?.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+          const thresholdRatio = nextConfig.thresholdPercent / 100;
+          const stillAboveThreshold =
+            status !== null &&
+            windowTokens > 0 &&
+            status.estimatedContextTokens / windowTokens > thresholdRatio;
+          if (!stillAboveThreshold) {
+            postCompactWarningTaskRef.current = null;
+          }
+        }
         const message =
           status === null
             ? null
@@ -729,7 +785,7 @@ export function WorkspacePage(props: {
                 nextConfig.thresholdPercent / 100,
                 {
                   autoCompactEnabled: nextConfig.enabled,
-                  postCompact: options?.postCompact,
+                  postCompact: effectivePostCompact,
                 }
               )?.message ?? null);
         syncToast(
@@ -770,29 +826,8 @@ export function WorkspacePage(props: {
         currentIdRef.current === id &&
         taskRequestRef.current === request &&
         (options?.notificationActive?.() ?? true);
-      setMessages([]);
-      queueSequenceRef.current = -1;
-      setQueueState(EMPTY_QUEUE_STATE);
-      // 排队首条（票 03）：随快照恢复，加载期间先清空防上个任务的值闪现
-      setQueuedStart(null);
-      // 目标（ADR 0035）：加载期间先清空，随快照恢复
-      setGoal(null);
-      setGoalVerifying(false);
-      setGoalPauseNote(null);
-      setGoalBusy(false);
-      // 终端恢复快照（票 08）：加载期间先清空防上个任务的已退出组闪现
-      setRestoredTerminals([]);
-      setWorkspaceFiles([]);
-      setResources(null);
-      setContextStatus(null);
-      toastState.retract("context-warning");
-      setCompacting(false);
-      setAutoCompacting(false);
-      setFullAccessPending(false);
+      resetTaskViewState({ loading: true });
       void refreshResources(id);
-      setLoading(true);
-      setStreaming(false);
-      setRunStartedAt(null);
       const buffer = {
         taskId: id,
         generation: request,
@@ -902,6 +937,7 @@ export function WorkspacePage(props: {
       refreshResources,
       refreshTasks,
       reportWorkbenchTarget,
+      resetTaskViewState,
       restoreQueueEditDraft,
       workspaceState,
       toastState,
@@ -1102,6 +1138,11 @@ export function WorkspacePage(props: {
         ) {
           void refreshResources(taskId);
         }
+        if (event.type === "user-message") {
+          if (postCompactWarningTaskRef.current === taskId) {
+            postCompactWarningTaskRef.current = null;
+          }
+        }
         if (event.type === "compact-finished") {
           void refreshContextWarning(taskId, {
             postCompact: event.outcome === "completed",
@@ -1214,23 +1255,7 @@ export function WorkspacePage(props: {
     // 任务态右栏（可能停在「改动」tab）随任务上下文失效，进入草稿即关闭
     resetRail();
     clearRailSelection();
-    setMessages([]);
-    setQueuedStart(null);
-    // 新建草稿没有任务，也就没有目标
-    setGoal(null);
-    setGoalVerifying(false);
-    setGoalPauseNote(null);
-    setGoalBusy(false);
-    setWorkspaceFiles([]);
-    setResources(null);
-    setContextStatus(null);
-    setLoading(false);
-    setStreaming(false);
-    setRunStartedAt(null);
-    setCompacting(false);
-    setAutoCompacting(false);
-    toastState.retract("context-warning");
-    setFullAccessPending(false);
+    resetTaskViewState({ loading: false });
   }
 
   /**
@@ -1670,21 +1695,7 @@ export function WorkspacePage(props: {
       setDraftProjectId(undefined);
       loadingRef.current = null;
       liveRef.current = null;
-      setMessages([]);
-      setQueuedStart(null);
-      setGoal(null);
-      setGoalVerifying(false);
-      setGoalPauseNote(null);
-      setGoalBusy(false);
-      setWorkspaceFiles([]);
-      setResources(null);
-      setContextStatus(null);
-      setStreaming(false);
-      setRunStartedAt(null);
-      setLoading(false);
-      setCompacting(false);
-      toastState.retract("context-warning");
-      setFullAccessPending(false);
+      resetTaskViewState({ loading: false });
     }
     const generation = taskRequestRef.current;
     try {
@@ -1726,21 +1737,7 @@ export function WorkspacePage(props: {
       setCurrentId(null);
       loadingRef.current = null;
       liveRef.current = null;
-      setMessages([]);
-      setQueuedStart(null);
-      setGoal(null);
-      setGoalVerifying(false);
-      setGoalPauseNote(null);
-      setGoalBusy(false);
-      setWorkspaceFiles([]);
-      setResources(null);
-      setContextStatus(null);
-      setStreaming(false);
-      setRunStartedAt(null);
-      setLoading(false);
-      setCompacting(false);
-      toastState.retract("context-warning");
-      setFullAccessPending(false);
+      resetTaskViewState({ loading: false });
     }
     const generation = taskRequestRef.current;
     try {
@@ -2484,14 +2481,14 @@ export function WorkspacePage(props: {
             const target = tasks.find((item) => item.id === id);
             try {
               let exportItems: readonly MessageSegment[] | null =
-                id === currentIdRef.current ? messages : null;
+                id === currentIdRef.current ? displayMessages : null;
               if (exportItems === null) {
                 const view = await window.codexlike.tasks.view(id);
                 if (!view) {
                   pushCommandFeedback("error", "导出失败：任务不存在或已移除");
                   return;
                 }
-                exportItems = initialTranscript(view.history, view.subagents);
+                exportItems = hydrateLiveTask(view).items;
               }
               const content = taskExportMarkdown({
                 title: target?.title ?? "未命名任务",
@@ -2974,7 +2971,12 @@ export function WorkspacePage(props: {
       {/* 票02：五类提示的右下角浮层，fixed 定位不占布局行 */}
       <ToastHost
         toasts={toastState.toasts()}
-        onDismiss={(id) => toastState.dismiss(id)}
+        onDismiss={(id) => {
+          if (id === "context-warning") {
+            postCompactWarningTaskRef.current = null;
+          }
+          toastState.dismiss(id);
+        }}
       />
     </div>
   );

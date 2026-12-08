@@ -6,6 +6,7 @@ import {
 } from "ai";
 
 import {
+  filterIntraTurnRetainedToolCalls,
   groupMessageExchanges,
   sliceRetainedMessagesFromCheckpoint,
 } from "../context/checkpoint-context";
@@ -59,30 +60,6 @@ export const GOAL_VERIFICATION_SYSTEM_PROMPT = [
   '{"passed": true 或 false, "reason": "判定理由", "nextAction": "下一步方向或空字符串"}',
 ].join("\n");
 
-function filterIntraTurnCallsFromCheckpoint(
-  calls: readonly ToolCallRecord[],
-  checkpoint: CompactCheckpointRecord
-): ToolCallRecord[] {
-  if (checkpoint.retainedFrom.boundary !== "intra-turn") return [...calls];
-  const { fromToolRoundId } = checkpoint.retainedFrom;
-  if (fromToolRoundId !== null) {
-    const startIdx = calls.findIndex(
-      (call) => call.toolRoundId === fromToolRoundId
-    );
-    return startIdx >= 0 ? calls.slice(startIdx) : [];
-  }
-  if (checkpoint.afterToolRoundId) {
-    let lastBeforeIdx = -1;
-    for (let i = 0; i < calls.length; i += 1) {
-      if (calls[i]!.toolRoundId === checkpoint.afterToolRoundId) {
-        lastBeforeIdx = i;
-      }
-    }
-    if (lastBeforeIdx >= 0) return calls.slice(lastBeforeIdx + 1);
-  }
-  return calls.filter((call) => call.createdAt > checkpoint.createdAt);
-}
-
 function filterToolCallsFromCheckpoint(
   messages: readonly StoredMessage[],
   toolCalls: readonly ToolCallRecord[],
@@ -93,7 +70,7 @@ function filterToolCallsFromCheckpoint(
   const { toolCallsByStartId } = groupMessageExchanges(messages, toolCalls);
   if (toolCallsByStartId.size === 0) {
     return checkpoint.retainedFrom.boundary === "intra-turn"
-      ? filterIntraTurnCallsFromCheckpoint(toolCalls, checkpoint)
+      ? filterIntraTurnRetainedToolCalls(toolCalls, checkpoint)
       : toolCalls.filter((call) => call.createdAt > checkpoint.createdAt);
   }
   const retainedStartIds = retainedMessages
@@ -113,7 +90,7 @@ function filterToolCallsFromCheckpoint(
       checkpoint.retainedFrom.boundary === "intra-turn" &&
       startId === checkpoint.retainedFrom.turnMessageId
     ) {
-      selected.push(...filterIntraTurnCallsFromCheckpoint(calls, checkpoint));
+      selected.push(...filterIntraTurnRetainedToolCalls(calls, checkpoint));
     } else {
       selected.push(...calls);
     }

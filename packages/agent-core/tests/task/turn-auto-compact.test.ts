@@ -535,4 +535,220 @@ describe("turn-auto-compact 深模块（单回合两级减负 + 冷却 + 确定�
     );
     expect(impossible.exceedsWindow).toBe(true);
   });
+
+  it("第一级严格保留最近 3 轮工具结果不动；折叠后降至触发水位以下（即使高于安全恢复线）即直接跳过第二级", async () => {
+    const model = summaryModel("## 目标与用户约束\n- 不应调用");
+    const tracker = createContextUsageTracker();
+    // 窗口 4000，触发水位 80% = 3200，安全恢复线 70% = 2800
+    const controller = createTurnAutoCompactController({
+      contextWindowTokens: 4000,
+      model: () => model,
+      maxRetries: 0,
+    });
+
+    const bigOld = "export const oldPayload = 'abcdefghij1234567890';\n".repeat(
+      60
+    ); // ~750 tokens
+    const bigRecent =
+      "export const recentPayload = '0987654321zyxwvutsrq';\n".repeat(55); // ~720 tokens
+    // overhead(1550) + r1(750) + r2(720) + r3(250) + r4(250) ≈ 3520 >= 3200
+    // 折叠 r1（~750 → ~70）后 ≈ 2840：严格低于触发水位 3200，但高于安全恢复线 2800！
+    const state: TurnContextState = {
+      prefixMessages: [],
+      triggerMessage: { role: "user", content: "检查最近三轮" },
+      toolRounds: [
+        makeToolRound({
+          roundId: "r1",
+          providerCallId: "p1",
+          output: bigOld,
+          snapshotRef: "s1",
+          resultSaveStatus: "saved",
+        }),
+        makeToolRound({
+          roundId: "r2",
+          providerCallId: "p2",
+          output: bigRecent,
+          snapshotRef: "s2",
+          resultSaveStatus: "saved",
+        }),
+        makeToolRound({
+          roundId: "r3",
+          providerCallId: "p3",
+          output: "RECENT_ROUND_3_RAW ".repeat(40),
+          snapshotRef: "s3",
+          resultSaveStatus: "saved",
+        }),
+        makeToolRound({
+          roundId: "r4",
+          providerCallId: "p4",
+          output: "RECENT_ROUND_4_RAW ".repeat(40),
+          snapshotRef: "s4",
+          resultSaveStatus: "saved",
+        }),
+      ],
+    };
+
+    const outcome = await controller.relieveMidTurn({
+      state,
+      roundNumber: 4,
+      enabled: true,
+      thresholdPercent: 80,
+      overheadTokens: 1550,
+      measureUsage: (candidate) =>
+        tracker.measure({
+          overheadTokens: 1550,
+          overheadSignature: "sig",
+          messagesTokens: estimateModelMessagesTokens(
+            flattenTurnMessages(candidate)
+          ),
+          checkpointId: null,
+        }),
+    });
+
+    expect(outcome.kind).toBe("tier1");
+    expect(model.doGenerateCalls).toHaveLength(0);
+    if (outcome.kind === "tier1") {
+      // 仅折叠更早的 r1，最近 3 轮（r2/r3/r4）保持原样未折叠
+      expect(outcome.foldedCalls).toBe(1);
+      expect(outcome.usageAfter.tokens).toBeLessThan(3200);
+      expect(outcome.usageAfter.tokens).toBeGreaterThanOrEqual(2800);
+      const r1Part = outcome.state.toolRounds[0]!.toolMessage.content[0]!;
+      const r2Part = outcome.state.toolRounds[1]!.toolMessage.content[0]!;
+      const r3Part = outcome.state.toolRounds[2]!.toolMessage.content[0]!;
+      const r4Part = outcome.state.toolRounds[3]!.toolMessage.content[0]!;
+      expect(
+        r1Part.type === "tool-result" &&
+          r1Part.output.type === "text" &&
+          r1Part.output.value
+      ).toContain("[已折叠旧工具输出]");
+      expect(
+        r2Part.type === "tool-result" &&
+          r2Part.output.type === "text" &&
+          r2Part.output.value
+      ).toBe(bigRecent);
+      expect(
+        r3Part.type === "tool-result" &&
+          r3Part.output.type === "text" &&
+          r3Part.output.value
+      ).toContain("RECENT_ROUND_3_RAW");
+      expect(
+        r4Part.type === "tool-result" &&
+          r4Part.output.type === "text" &&
+          r4Part.output.value
+      ).toContain("RECENT_ROUND_4_RAW");
+    }
+  });
+
+  it("前序检查点 keptRounds=0（仅有 priorSummary 无新前序历史）且本轮工具轮次不足切分时，不调用摘要模型且不落盘 0-compacted 检查点", async () => {
+    const model = summaryModel("## 目标与用户约束\n- 融合摘要");
+    const tracker = createContextUsageTracker();
+    const committed: unknown[] = [];
+    const controller = createTurnAutoCompactController({
+      contextWindowTokens: 3000,
+      model: () => model,
+      maxRetries: 0,
+      tier2KeepRecentRounds: 2,
+    });
+
+    const priorSummary =
+      "## 目标与用户约束\n- 前序 keptRounds=0 摘要\n## 已完成工作与关键产物\n- 无\n## 关键决策与已排除路径\n- 无\n## 未决事项与下一步\n- 继续";
+    // 仅有 1 轮工具且无 priorTimelineItems：无可归纳的新内容，绝不调用 LLM 或提交 0-compacted 检查点
+    const singleRoundState: TurnContextState = {
+      prefixMessages: [
+        {
+          role: "user",
+          content: `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${priorSummary}\n</compact-summary>`,
+        },
+      ],
+      triggerMessage: { role: "user", content: "继续执行" },
+      toolRounds: [
+        makeToolRound({
+          roundId: "r1",
+          providerCallId: "p1",
+          output: "大输出数据内容\n".repeat(120),
+          snapshotRef: "s1",
+          resultSaveStatus: "saved",
+        }),
+      ],
+      priorSummary,
+    };
+
+    const singleOutcome = await controller.relieveMidTurn({
+      state: singleRoundState,
+      roundNumber: 1,
+      enabled: true,
+      thresholdPercent: 80,
+      overheadTokens: 1850,
+      measureUsage: (candidate) =>
+        tracker.measure({
+          overheadTokens: 1850,
+          overheadSignature: "sig",
+          messagesTokens: estimateModelMessagesTokens(
+            flattenTurnMessages(candidate)
+          ),
+          checkpointId: "cp-prev-zero",
+        }),
+      buildPriorTimelineItems: () => [],
+      onCommitTier2: (payload) => {
+        committed.push(payload);
+      },
+    });
+
+    expect(model.doGenerateCalls).toHaveLength(0);
+    expect(committed).toHaveLength(0);
+    expect(singleOutcome.kind).toBe("tier1");
+
+    // 推进至 2 轮工具（仍 <= tier2KeepRecentRounds=2）：应切分出 r1 作为 olderRounds 融合 priorSummary，而非提交空 timelineItems
+    controller.resetCooldown();
+    const twoRoundsState: TurnContextState = {
+      ...singleRoundState,
+      toolRounds: [
+        makeToolRound({
+          roundId: "r1",
+          providerCallId: "p1",
+          output: "第一轮较大工具输出内容\n".repeat(90),
+          snapshotRef: "s1",
+          resultSaveStatus: "saved",
+        }),
+        makeToolRound({
+          roundId: "r2",
+          providerCallId: "p2",
+          output: "第二轮输出",
+          snapshotRef: "s2",
+          resultSaveStatus: "saved",
+        }),
+      ],
+    };
+
+    const twoOutcome = await controller.relieveMidTurn({
+      state: twoRoundsState,
+      roundNumber: 2,
+      enabled: true,
+      thresholdPercent: 80,
+      overheadTokens: 1700,
+      measureUsage: (candidate) =>
+        tracker.measure({
+          overheadTokens: 1700,
+          overheadSignature: "sig",
+          messagesTokens: estimateModelMessagesTokens(
+            flattenTurnMessages(candidate)
+          ),
+          checkpointId: "cp-prev-zero",
+        }),
+      buildPriorTimelineItems: () => [],
+      onCommitTier2: (payload) => {
+        committed.push(payload);
+      },
+    });
+
+    expect(twoOutcome.kind).toBe("tier2");
+    expect(model.doGenerateCalls).toHaveLength(1);
+    expect(committed).toHaveLength(1);
+    if (twoOutcome.kind === "tier2") {
+      expect(twoOutcome.olderRounds).toHaveLength(1);
+      expect(twoOutcome.olderRounds[0]?.toolRoundId).toBe("r1");
+      expect(twoOutcome.keptRounds).toHaveLength(1);
+      expect(twoOutcome.keptRounds[0]?.toolRoundId).toBe("r2");
+    }
+  });
 });

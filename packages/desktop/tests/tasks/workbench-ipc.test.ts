@@ -705,7 +705,7 @@ it("普通草稿、阅读位置、问答文本和偏好独立持久，拒绝迟�
   ).toBe("ask");
 });
 
-it("Compact裁去问答所在轮次后仍能保存只读草稿与新输入，重开不复活授权且拒绝跨任务请求", async () => {
+it("Compact追加检查点后原问答所在轮次保留，仍能保存只读草稿与新输入，重开不复活授权且拒绝跨任务请求", async () => {
   const app = setup();
   const model = await provider(app, true);
   const task = await invoke("tasks:start", {

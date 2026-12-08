@@ -522,4 +522,50 @@ describe("统一上下文用量（Context Usage 锚点校准与全量兜底）",
       })
     ).toMatchObject({ tokens: 200, source: "estimated" });
   });
+
+  it("冷态与热态上下文用量同口径一致：计划模式与子代理配置下 overhead 零漂移", async () => {
+    const persistence = memoryStore();
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: streamWithUsage("方案已制定", 0, 10),
+      }),
+    });
+    const resourceSnapshot = fakeResourceSnapshot("团队架构规范与目录说明");
+    const subagents = {
+      tools: [],
+      settings: () => ({ maxConcurrent: 2 }),
+      resolveModel: async () => null,
+    };
+
+    const manager1 = createTaskManager({
+      persistence,
+      subagents,
+      resourcesFor: () => resourceSnapshot,
+      languageModelFor: () => model,
+    });
+    const task = manager1.create({ workspacePath: "C:\\work\\plan-parity" });
+    for await (const _e of task.sendMessage({
+      text: "请制定重构方案",
+      profile,
+      collaborationMode: "plan",
+    })) {
+      // consume
+    }
+    const warmUsage = task.contextUsage({ resourceSnapshot });
+
+    // 等价重启后的冷态 TaskManager（未调用 get 实例化）：应与热态完全一致（含 PLAN_MODE_POLICY 与 spawn_subagent schema）
+    const manager2 = createTaskManager({
+      persistence,
+      subagents,
+      resourcesFor: () => resourceSnapshot,
+      languageModelFor: () => model,
+    });
+    const coldUsage = manager2.contextUsage(task.id, { resourceSnapshot });
+    expect(coldUsage).toEqual(warmUsage);
+    // 实例化后的热态空闲估算也与冷态完全一致
+    const restoredWarmUsage = manager2
+      .get(task.id)!
+      .contextUsage({ resourceSnapshot });
+    expect(restoredWarmUsage).toEqual(coldUsage);
+  });
 });

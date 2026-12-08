@@ -1661,10 +1661,6 @@ export function registerTaskHandlers(options: {
       const messages = manager.messages(taskId);
       const checkpoints = manager.compactCheckpoints(taskId);
       const toolCalls = manager.toolCalls(taskId);
-      const runningTerminals = (
-        terminalSessions?.sessionsFor(taskId) ??
-        manager.terminalSessions(taskId)
-      ).filter((session) => session.status === "running");
       const contextUsage = manager.contextUsage(
         taskId,
         previewSnapshot === undefined
@@ -1680,13 +1676,11 @@ export function registerTaskHandlers(options: {
         liveSnapshot:
           checkpoints.length === 0
             ? undefined
-            : {
+            : manager.liveContextSnapshot(taskId, {
+                messages,
                 toolCalls,
-                runningTerminals,
-                goal: manager.goal(taskId),
-                goalVerifications: manager.goalVerifications(taskId),
-                priorMessagesForPlan: messages,
-              },
+                runningTerminals: terminalSessions?.sessionsFor(taskId),
+              }),
         resources: active ?? previewSnapshot!.summary(),
         resourcePhase: active === null ? "preview" : "active",
         lastResources: last,

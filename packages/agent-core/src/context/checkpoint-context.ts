@@ -315,16 +315,30 @@ export function sliceRetainedMessagesFromCheckpoint(
   return nonError.filter((m) => m.createdAt > checkpoint.createdAt);
 }
 
+/** 构造宿主确定性活跃现场快照 XML 块（无非空内容时返回空串）。 */
+export function composeActiveContextSnapshotBlock(
+  liveSnapshotText = ""
+): string {
+  if (liveSnapshotText.trim() === "") return "";
+  return `<active-context-snapshot>\n以下是宿主从当前任务权威状态提取的活跃现场快照：\n${liveSnapshotText}\n</active-context-snapshot>`;
+}
+
+/** 构造压缩摘要 + 活跃现场快照的统一模型载荷（检查点组装、回合内压缩与子代理共用）。 */
+export function composeCompactSummaryPayload(
+  summary: string,
+  liveSnapshotText = ""
+): string {
+  const summaryBlock = `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${summary}\n</compact-summary>`;
+  const snapshotBlock = composeActiveContextSnapshotBlock(liveSnapshotText);
+  return snapshotBlock ? `${summaryBlock}\n\n${snapshotBlock}` : summaryBlock;
+}
+
 /** 构造检查点注入模型的首条 user 载荷（结构化四栏摘要 + 非空活跃现场快照）。 */
 export function composeCheckpointModelPayload(
   checkpoint: CompactCheckpointRecord,
   liveSnapshotText = ""
 ): string {
-  let content = `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${checkpoint.summary}\n</compact-summary>`;
-  if (liveSnapshotText.trim() !== "") {
-    content += `\n\n<active-context-snapshot>\n以下是宿主从当前任务权威状态提取的活跃现场快照：\n${liveSnapshotText}\n</active-context-snapshot>`;
-  }
-  return content;
+  return composeCompactSummaryPayload(checkpoint.summary, liveSnapshotText);
 }
 
 export interface AssembleCheckpointContextOptions {
@@ -391,19 +405,11 @@ export function assembleCheckpointModelContext(
   const retainedModelMessages: ModelMessage[] = [];
   for (const exchange of retainedExchanges) {
     const startMsg = exchange[0];
-    const exchangeCalls =
-      startMsg &&
-      (startMsg.role === "user" || startMsg.role === "goal-continuation")
-        ? (toolCallsByStartId.get(startMsg.id) ?? [])
-        : [];
-    const filteredCalls =
-      latestCheckpoint.retainedFrom.boundary === "intra-turn" &&
-      startMsg?.id === latestCheckpoint.retainedFrom.turnMessageId
-        ? filterIntraTurnRetainedToolCalls(
-            exchangeCalls,
-            latestCheckpoint.retainedFrom.fromToolRoundId
-          )
-        : exchangeCalls;
+    const filteredCalls = retainedToolCallsForExchange(
+      startMsg,
+      toolCallsByStartId,
+      latestCheckpoint
+    );
     const trajectory = formatTurnToolTrajectory(filteredCalls);
 
     let trajectoryAttached = false;
@@ -427,6 +433,13 @@ export function assembleCheckpointModelContext(
         retainedModelMessages.push(modelMsg);
       }
     }
+    // 回合内检查点发生后若进程崩溃、尚未落盘 assistant 消息，仍补挂保留工具轨迹简表，避免丢失检查点后已执行的工具记录
+    if (trajectory !== "" && !trajectoryAttached) {
+      retainedModelMessages.push({
+        role: "assistant",
+        content: trajectory,
+      });
+    }
   }
 
   return {
@@ -436,15 +449,52 @@ export function assembleCheckpointModelContext(
   };
 }
 
-function filterIntraTurnRetainedToolCalls(
+/** 按回合内检查点的保留起点（fromToolRoundId / afterToolRoundId）截取尚未被归纳的尾部工具调用。 */
+export function filterIntraTurnRetainedToolCalls(
   calls: readonly ToolCallRecord[],
-  fromToolRoundId: string | null
+  checkpoint: CompactCheckpointRecord
 ): ToolCallRecord[] {
-  if (fromToolRoundId === null) return [];
-  const startIdx = calls.findIndex(
-    (call) => call.toolRoundId === fromToolRoundId
-  );
-  return startIdx >= 0 ? calls.slice(startIdx) : [];
+  if (checkpoint.retainedFrom.boundary !== "intra-turn") return [...calls];
+  const { fromToolRoundId } = checkpoint.retainedFrom;
+  if (fromToolRoundId !== null) {
+    const startIdx = calls.findIndex(
+      (call) => call.toolRoundId === fromToolRoundId
+    );
+    return startIdx >= 0 ? calls.slice(startIdx) : [];
+  }
+  if (checkpoint.afterToolRoundId) {
+    let lastBeforeIdx = -1;
+    for (let i = 0; i < calls.length; i += 1) {
+      if (calls[i]!.toolRoundId === checkpoint.afterToolRoundId) {
+        lastBeforeIdx = i;
+      }
+    }
+    if (lastBeforeIdx >= 0) return calls.slice(lastBeforeIdx + 1);
+  }
+  return calls.filter((call) => call.createdAt > checkpoint.createdAt);
+}
+
+/** 读取某个交换单元在最新检查点之后仍保留（未被压入检查点摘要）的工具调用序列。 */
+export function retainedToolCallsForExchange(
+  head: StoredMessage | undefined,
+  toolCallsByStartId: ReadonlyMap<string, ToolCallRecord[]>,
+  latestCheckpoint: CompactCheckpointRecord | null
+): ToolCallRecord[] {
+  if (
+    head === undefined ||
+    (head.role !== "user" && head.role !== "goal-continuation")
+  ) {
+    return [];
+  }
+  const exchangeCalls = toolCallsByStartId.get(head.id) ?? [];
+  if (
+    latestCheckpoint !== null &&
+    latestCheckpoint.retainedFrom.boundary === "intra-turn" &&
+    head.id === latestCheckpoint.retainedFrom.turnMessageId
+  ) {
+    return filterIntraTurnRetainedToolCalls(exchangeCalls, latestCheckpoint);
+  }
+  return exchangeCalls;
 }
 
 /** 估算当前组装后的有效历史上下文 token 数（不含 system prompt，供压缩前后与 /status 统一消费）。 */

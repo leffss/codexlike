@@ -5,9 +5,14 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProviderProfile } from "../../src/provider/provider-profile";
 import {
+  assembleCheckpointModelContext,
   createLanguageModelFromProfile,
   latestProposedPlan,
 } from "../../src/index";
+import {
+  formatPriorHistoryForCompactor,
+  prepareCompactHistory,
+} from "../../src/task/compact";
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createAgentTask } from "../../src/task/agent-task";
 import type { TaskEvent, TaskRecord } from "../../src/task/types";
@@ -1451,5 +1456,178 @@ describe("非破坏性检查点：工具轨迹、/compact <要求>、中断零�
       model.doStreamCalls.at(-1)!.prompt[1]!.content
     );
     expect(nextCheckpointText).not.toContain(verbatimPlanBody);
+  });
+
+  it("冷启动恢复后手动 /compact 纳入 resources 快照开销，压缩前用量与冷态 contextUsage 完全一致", async () => {
+    const persistence = memoryStore();
+    const resourceSnapshot = fakeResourceSnapshot(
+      "项目核心架构规范与安全约束说明。".repeat(40)
+    );
+    const model = compactableModel("冷态手动压缩四栏摘要");
+
+    const manager1 = createTaskManager({
+      persistence,
+      languageModelFor: () => model,
+      resourcesFor: () => resourceSnapshot,
+      compactKeepRounds: () => 1,
+      now: fakeClock(),
+    });
+    const task = manager1.create({ workspacePath: "C:\\work\\cold-compact" });
+    await talkRounds(task, 4);
+
+    // 等价重启：新 manager 冷态先测 contextUsage，再恢复任务直接执行手动 /compact
+    const manager2 = createTaskManager({
+      persistence,
+      languageModelFor: () => model,
+      resourcesFor: () => resourceSnapshot,
+      compactKeepRounds: () => 1,
+      now: fakeClock(),
+    });
+    const coldBefore = manager2.contextUsage(task.id, { resourceSnapshot });
+    const restored = manager2.get(task.id)!;
+    const compactRes = await restored.compact({ profile });
+    expect(compactRes.checkpoint.contextTokensBefore).toBe(coldBefore.tokens);
+    expect(compactRes.checkpoint.contextTokensAfter).toBeLessThan(
+      compactRes.checkpoint.contextTokensBefore
+    );
+    expect(manager2.contextUsage(task.id, { resourceSnapshot }).tokens).toBe(
+      compactRes.checkpoint.contextTokensAfter
+    );
+  });
+
+  it("回合内检查点（fromToolRoundId）后续再次压缩不重复统计旧工具轮次，且回合崩溃无 assistant 时仍保留检查点后工具轨迹", () => {
+    const messages = [
+      {
+        id: "u1",
+        taskId: "task-intra",
+        role: "user" as const,
+        content: `第一轮多工具排查任务 ${"详细描述背景信息。".repeat(40)}`,
+        createdAt: "2026-11-11T08:00:01.000Z",
+      },
+      {
+        id: "a1",
+        taskId: "task-intra",
+        role: "assistant" as const,
+        content: "第一轮最终答复",
+        createdAt: "2026-11-11T08:00:10.000Z",
+      },
+      {
+        id: "u2",
+        taskId: "task-intra",
+        role: "user" as const,
+        content: "第二轮问题",
+        createdAt: "2026-11-11T08:00:11.000Z",
+      },
+      {
+        id: "a2",
+        taskId: "task-intra",
+        role: "assistant" as const,
+        content: "第二轮答复",
+        createdAt: "2026-11-11T08:00:12.000Z",
+      },
+    ];
+    const toolCalls = [
+      {
+        id: "tc-1",
+        taskId: "task-intra",
+        toolName: "read_file",
+        arguments: '{"path":"src/old-r1.ts"}',
+        output: "OLD_ROUND1_CONTENT",
+        toolRoundId: "round-1",
+        isError: false,
+        createdAt: "2026-11-11T08:00:02.000Z",
+      },
+      {
+        id: "tc-2",
+        taskId: "task-intra",
+        toolName: "read_file",
+        arguments: '{"path":"src/old-r2.ts"}',
+        output: "OLD_ROUND2_CONTENT",
+        toolRoundId: "round-2",
+        isError: false,
+        createdAt: "2026-11-11T08:00:03.000Z",
+      },
+      {
+        id: "tc-3",
+        taskId: "task-intra",
+        toolName: "read_file",
+        arguments: '{"path":"src/kept-r3.ts"}',
+        output: "KEPT_ROUND3_CONTENT",
+        toolRoundId: "round-3",
+        isError: false,
+        createdAt: "2026-11-11T08:00:05.000Z",
+      },
+      {
+        id: "tc-4",
+        taskId: "task-intra",
+        toolName: "read_file",
+        arguments: '{"path":"src/kept-r4.ts"}',
+        output: "KEPT_ROUND4_CONTENT",
+        toolRoundId: "round-4",
+        isError: false,
+        createdAt: "2026-11-11T08:00:06.000Z",
+      },
+    ];
+    const intraCheckpoint = {
+      id: "cp-intra-1",
+      taskId: "task-intra",
+      trigger: "auto" as const,
+      summary: "## 目标与用户约束\n- 已归纳 r1 与 r2",
+      retainedFrom: {
+        boundary: "intra-turn" as const,
+        turnMessageId: "u1",
+        fromToolRoundId: "round-3",
+      },
+      turnId: "u1",
+      afterToolRoundId: "round-2",
+      messagesCompacted: 0,
+      toolRoundsCompacted: 2,
+      keptRounds: 1,
+      contextTokensBefore: 3000,
+      contextTokensAfter: 1200,
+      createdAt: "2026-11-11T08:00:04.000Z",
+    };
+
+    // 1) 后续跨轮准备压缩与回合内前序历史格式化：只统计 round-3 / round-4，不重复计入已归纳的 round-1 / round-2
+    const prepared = prepareCompactHistory({
+      messages,
+      checkpoints: [intraCheckpoint],
+      toolCalls,
+      keepRounds: 1,
+    });
+    expect(prepared.olderToolCalls.map((c) => c.id)).toEqual(["tc-3", "tc-4"]);
+    expect(prepared.toolRoundsCompacted).toBe(2);
+    const preparedTimeline = prepared.timelineItems.join("\n");
+    expect(preparedTimeline).toContain("src/kept-r3.ts");
+    expect(preparedTimeline).toContain("src/kept-r4.ts");
+    expect(preparedTimeline).not.toContain("src/old-r1.ts");
+    expect(preparedTimeline).not.toContain("src/old-r2.ts");
+
+    const priorFormatted = formatPriorHistoryForCompactor({
+      messages,
+      checkpoints: [intraCheckpoint],
+      toolCalls,
+    });
+    expect(priorFormatted.olderToolCalls.map((c) => c.id)).toEqual([
+      "tc-3",
+      "tc-4",
+    ]);
+    expect(priorFormatted.toolRoundsCompacted).toBe(2);
+    expect(priorFormatted.timelineItems.join("\n")).not.toContain(
+      "src/old-r1.ts"
+    );
+
+    // 2) 回合内崩溃恢复（u1 尚未落盘 assistant 消息）：检查点后的保留工具轨迹简表仍应挂入模型上下文，不得丢失
+    const crashedAssembled = assembleCheckpointModelContext({
+      messages: [messages[0]!],
+      checkpoints: [intraCheckpoint],
+      toolCalls,
+    });
+    const crashedText = JSON.stringify(crashedAssembled.modelMessages);
+    expect(crashedText).toContain("<turn-tool-trajectory>");
+    expect(crashedText).toContain("src/kept-r3.ts");
+    expect(crashedText).toContain("src/kept-r4.ts");
+    expect(crashedText).not.toContain("src/old-r1.ts");
+    expect(crashedText).not.toContain("src/old-r2.ts");
   });
 });

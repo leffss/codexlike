@@ -1,6 +1,5 @@
 import {
   parseCollaborationMode,
-  PLAN_MODE_POLICY,
   type CollaborationMode,
 } from "./collaboration-mode";
 import { randomUUID } from "node:crypto";
@@ -19,11 +18,9 @@ import {
   type LiveContextSnapshotInput,
 } from "../context/checkpoint-context";
 import {
-  buildOverheadSignature,
   createContextUsageTracker,
   estimateModelMessageTokens,
   estimateModelMessagesTokens,
-  estimateToolsSchemaTokens,
   normalizeAutoCompactThresholdPercent,
   resolveAutoCompactThresholdTokens,
   shouldTriggerAutoCompact,
@@ -34,7 +31,6 @@ import {
   composeStoredMessageContent,
   toModelMessage,
 } from "../context/stored-message";
-import { estimateTokens } from "../context/tokens";
 import type { TerminalSessionRecord } from "../terminal/types";
 import { createInteractionController } from "../interaction/controller";
 import { createEventBuffer } from "../interaction/event-buffer";
@@ -67,20 +63,12 @@ import {
   startToolResultCapture,
   previewToolArguments,
 } from "../tools/result-snapshot";
-import {
-  SPAWN_TERMINAL,
-  TERMINAL_USAGE_POLICY,
-} from "../tools/terminal-sessions";
 import type {
   ToolCallRecord,
   ToolDefinition,
   ToolResult,
 } from "../tools/types";
-import {
-  createUpdatePlanTool,
-  PLAN_USAGE_POLICY,
-  TOOL_STYLE_POLICY,
-} from "../tools/update-plan";
+import { createUpdatePlanTool } from "../tools/update-plan";
 
 import {
   decideApproval,
@@ -108,11 +96,15 @@ import type { TaskPersistence } from "./persistence";
 import { settleTaskUsage } from "./usage";
 import {
   createSubagentOrchestrator,
-  SUBAGENT_DELEGATION_POLICY,
-  SUBAGENT_TOOL_NAME,
   type SubagentOrchestrator,
   type SubagentsConfig,
 } from "./subagent";
+import {
+  assembleMainTaskTools,
+  buildTaskLiveSnapshot,
+  computeMainTaskOverhead,
+  resolveTaskCollaborationMode,
+} from "./task-context-assembly";
 import {
   DEFAULT_AUTO_COMPACT_ENABLED,
   DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT,
@@ -371,30 +363,13 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     priorMessagesForPlan: readonly StoredMessage[],
     toolCalls: readonly ToolCallRecord[]
   ): LiveContextSnapshotInput {
-    const runningTerminals =
-      options.runningTerminals?.() ??
-      persistence
-        .listTerminalSessions(record.id)
-        .filter((session) => session.status === "running");
-    const goal = persistence.listGoals(record.id).at(-1) ?? null;
-    const goalVerifications =
-      goal === null
-        ? []
-        : persistence
-            .listGoalVerifications(record.id)
-            .filter((item) => item.goalId === goal.id);
-    return {
+    return buildTaskLiveSnapshot({
+      taskId: record.id,
+      persistence,
+      messages: priorMessagesForPlan,
       toolCalls,
-      resolveFullToolArguments: (call) =>
-        call.snapshot?.ref
-          ? persistence.toolResultSnapshot(record.id, call.snapshot.ref)
-              ?.arguments
-          : undefined,
-      runningTerminals,
-      goal,
-      goalVerifications,
-      priorMessagesForPlan,
-    };
+      runningTerminals: options.runningTerminals?.(),
+    });
   }
 
   // 审批状态（GLOSSARY「审批模式」）：模式随时可切（只对下一次发送生效）。
@@ -407,7 +382,11 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   let activeSignal: AbortSignal | undefined;
   let currentResources: AgentResourceSnapshot | undefined;
   let lastResources: ResourceSnapshotSummary | null = null;
-  let lastCollaborationMode: CollaborationMode = "default";
+  let lastCollaborationMode: CollaborationMode = resolveTaskCollaborationMode(
+    persistence,
+    record.id,
+    allMessages
+  );
   let lastResourceSystemPrompt = "";
   let lastResourceTools: ToolDefinition[] = [];
   const contextUsageTracker = createContextUsageTracker();
@@ -538,53 +517,28 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     });
   }
 
-  // 工具表：宿主工具（工单 12 逐条消息解析）+ spawn_subagent（工单 13，见 sendMessage）
-  function resolveTaskTools(): ToolDefinition[] {
-    const resolved =
-      typeof options.tools === "function"
-        ? options.tools()
-        : (options.tools ?? []);
-    if (resolved.some((tool) => tool.name === questionsTool.name))
-      throw new Error(`工具名称冲突：${questionsTool.name}`);
-    if (resolved.some((tool) => tool.name === planTool.name))
-      throw new Error(`工具名称冲突：${planTool.name}`);
-    return [
-      ...resolved,
-      questionsTool,
-      planTool,
-      ...(orchestrator === null ? [] : [orchestrator.tool]),
-    ];
-  }
-
   const readToolResultTool = createReadToolResultTool(persistence, record.id);
 
-  function composeTurnSystemPrompt(params: {
-    resourceSystemPrompt: string;
-    explicitBody?: string;
-    collaborationMode: CollaborationMode;
-    toolsByName: ReadonlyMap<string, ToolDefinition>;
-  }): string {
-    return [
-      systemPrompt,
-      params.resourceSystemPrompt,
-      params.explicitBody ?? "",
-      // 工作计划策略（ADR 0016）：update_plan 无条件并入工具表，
-      // 策略随之常驻主任务每轮提示；子代理侧由 subagent.ts 静态注入（ADR 0023）
-      params.collaborationMode === "plan"
-        ? PLAN_MODE_POLICY
-        : PLAN_USAGE_POLICY,
-      // 终端会话策略（ADR 0033）：条件注入——宿主注入 manager（终端工具
-      // 在表）才有；子代理侧由 subagent.ts 按其工具表同口径静态注入
-      params.toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
-      orchestrator !== null &&
-      params.toolsByName.get(SUBAGENT_TOOL_NAME) === orchestrator.tool
-        ? SUBAGENT_DELEGATION_POLICY
-        : "",
-      // 通用风格条款殿后：统摄前面所有策略段的表达方式（不做、不说规则本身）
-      TOOL_STYLE_POLICY,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+  // 工具表：宿主工具（工单 12 逐条消息解析）+ 内置/子代理/资源工具（与冷态估算共享同一装配）
+  function resolveBaseTools(): ToolDefinition[] {
+    return typeof options.tools === "function"
+      ? options.tools()
+      : (options.tools ?? []);
+  }
+
+  function buildToolsMap(
+    resourceTools: readonly ToolDefinition[],
+    strictConflicts: boolean
+  ): Map<string, ToolDefinition> {
+    return assembleMainTaskTools({
+      baseTools: resolveBaseTools(),
+      questionsTool,
+      planTool,
+      readToolResultTool,
+      subagentTool: orchestrator?.tool,
+      resourceTools,
+      strictConflicts,
+    });
   }
 
   function computeOverhead(params: {
@@ -593,21 +547,14 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     collaborationMode: CollaborationMode;
     toolsByName: ReadonlyMap<string, ToolDefinition>;
   }) {
-    const turnSystemPrompt = composeTurnSystemPrompt(params);
-    const toolsList = [...params.toolsByName.values()];
-    const systemTokens = estimateTokens(turnSystemPrompt);
-    const toolsTokens = estimateToolsSchemaTokens(toolsList);
-    return {
-      turnSystemPrompt,
-      systemTokens,
-      toolsTokens,
-      overheadTokens: systemTokens + toolsTokens,
-      overheadSignature: buildOverheadSignature({
-        systemTokens,
-        tools: toolsList,
-        toolsTokens,
-      }),
-    };
+    return computeMainTaskOverhead({
+      baseSystemPrompt: systemPrompt,
+      resourceSystemPrompt: params.resourceSystemPrompt,
+      explicitBody: params.explicitBody,
+      collaborationMode: params.collaborationMode,
+      toolsByName: params.toolsByName,
+      subagentTool: orchestrator?.tool,
+    });
   }
 
   function measureContextUsage(query?: {
@@ -630,15 +577,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     const resourceTools = query?.resourceSnapshot
       ? query.resourceSnapshot.createExecution("main").tools
       : lastResourceTools;
-    const toolsByName = new Map(
-      resolveTaskTools().map((tool) => [tool.name, tool])
-    );
-    toolsByName.set("read_tool_result", readToolResultTool);
-    for (const tool of resourceTools) {
-      if (!toolsByName.has(tool.name)) {
-        toolsByName.set(tool.name, tool);
-      }
-    }
+    const toolsByName = buildToolsMap(resourceTools, false);
     const overhead = computeOverhead({
       resourceSystemPrompt,
       collaborationMode: lastCollaborationMode,
@@ -779,16 +718,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         const explicitBody =
           execution?.loadExplicit(extractSkillNames(text)) ?? "";
         // 工具逐条消息解析（MCP 启停即时生效），资源工具重名必须显式拒绝。
-        const toolsByName = new Map(
-          resolveTaskTools().map((tool) => [tool.name, tool])
-        );
-        toolsByName.set("read_tool_result", readToolResultTool);
-        for (const tool of execution?.tools ?? []) {
-          if (toolsByName.has(tool.name)) {
-            throw new Error(`工具名称冲突：${tool.name}`);
-          }
-          toolsByName.set(tool.name, tool);
-        }
+        const toolsByName = buildToolsMap(execution?.tools ?? [], true);
         const turnOverhead = computeOverhead({
           resourceSystemPrompt: snapshot?.systemPrompt ?? "",
           explicitBody,
@@ -957,6 +887,16 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               prepared = null;
             }
             if (prepared !== null) {
+              // 压缩前/后用量严格同口径（均针对本回合新输入之前的 priorMessages + overhead），
+              // 避免把尚未归纳的本轮新用户消息算进 contextTokensBefore 造成虚假缩减差值。
+              const priorContextUsage = contextUsageTracker.measure({
+                overheadTokens: turnOverhead.overheadTokens,
+                overheadSignature: turnOverhead.overheadSignature,
+                messagesTokens: estimateModelMessagesTokens(
+                  assembledPrior.modelMessages
+                ),
+                checkpointId: assembledPrior.latestCheckpoint?.id ?? null,
+              });
               yield { type: "auto-compact-start", phase: "cross-turn" };
               try {
                 const compactResult = await compactHistory({
@@ -970,7 +910,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                     currentToolCalls
                   ),
                   overheadTokens: turnOverhead.overheadTokens,
-                  contextTokensBefore: crossTurnUsage.tokens,
+                  contextTokensBefore: priorContextUsage.tokens,
                   trigger: "auto",
                   persistence,
                   model: () => modelFor(profile, { model }),
@@ -1676,7 +1616,12 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         keepRounds,
         contextWindowTokens,
       });
-      const beforeUsage = measureContextUsage();
+      const compactResourceSnapshot = options.resources?.();
+      const beforeUsage = measureContextUsage(
+        compactResourceSnapshot
+          ? { resourceSnapshot: compactResourceSnapshot }
+          : undefined
+      );
       signal?.throwIfAborted();
       busy = true;
       record.status = "streaming";
