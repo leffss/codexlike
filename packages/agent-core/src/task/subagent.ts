@@ -135,6 +135,17 @@ export interface SubagentsConfig {
    */
   modelMaxRetries?: () => number;
   /**
+   * 自动压缩开关的逐次解析取值函数（ADR 0047，局部修订 ADR 0017）：
+   * 每次模型轮次前低开销查询（不跨 IPC），供票 04 子代理静默两级自动压缩消费；
+   * 未注入用 DEFAULT_AUTO_COMPACT_ENABLED（true）。
+   */
+  autoCompactEnabled?: () => boolean;
+  /**
+   * 自动压缩触发水位的逐次解析取值函数（百分比整数 50–95，默认 80）：
+   * 每次模型轮次前低开销查询，供票 04 子代理静默两级自动压缩消费。
+   */
+  autoCompactThresholdPercent?: () => number;
+  /**
    * 子代理模型解析（票 02，ADR 0024 模型级）：设置页选到具体 (Profile, 模型)
    * 时返回 ResolvedModel 二元组（model 已由宿主用 resolveModelOf 归一）；
    * null = 同主模型——跟随主任务当前所用模型（同 Profile 同模型，取本次

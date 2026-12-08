@@ -543,19 +543,41 @@ describe("/compact（手动压缩）ui 分发", () => {
     expect(compactDef?.description).not.toContain("保留最近 3 轮");
   });
 
-  it("formatTaskStatus：已压缩时显示「已压缩」标记与压缩后用量", () => {
+  it("formatTaskStatus：已压缩时显示「已压缩」标记、触发方式、前后上下文用量变化与口径来源", () => {
     const text = formatTaskStatus(
       statusInfo({
         model: "glm-4.7",
         providerProfileName: "GLM",
         estimatedContextTokens: 210,
+        contextWindowTokens: 100_000,
+        contextUsage: {
+          tokens: 210,
+          source: "calibrated",
+          anchorInputTokens: 200,
+          estimatedTokens: 195,
+          overheadTokens: 50,
+          messagesTokens: 145,
+        },
         messageCount: 7,
-        compacted: { at: "2026-11-11T09:00:00.000Z", messagesCompacted: 8 },
+        compacted: {
+          at: "2026-11-11T09:00:00.000Z",
+          trigger: "auto",
+          messagesCompacted: 8,
+          stats: {
+            keptRounds: 2,
+            historyTokensBefore: 82_000,
+            historyTokensAfter: 12_500,
+          },
+        },
       })
     );
     expect(text).toContain("已压缩");
+    expect(text).toContain("自动压缩");
+    expect(text).toContain("2026-11-11 09:00:00");
     expect(text).toContain("8");
     expect(text).toContain("210");
+    expect(text).toContain("真实输入校准");
+    expect(text).toContain("82000 → 12500 tokens");
   });
 
   it("formatTaskStatus：未压缩时不显示压缩标记", () => {

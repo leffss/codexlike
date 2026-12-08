@@ -705,6 +705,11 @@ void app.whenReady().then(async () => {
       // 缓存，对话回合开始快照、compact 逐次读取——改动对后续执行生效，进行中
       // 执行不受影响
       modelMaxRetries: () => agentSettings.modelMaxRetries,
+      // 自动压缩开关与触发水位（ADR 0047）：低开销内存 resolver，供主任务跨轮与
+      // 单回合工具循环在每次模型调用前直接查询（不跨 IPC）
+      autoCompactEnabled: () => agentSettings.autoCompactEnabled,
+      autoCompactThresholdPercent: () =>
+        agentSettings.contextWarningThresholdPercent,
       subagents: {
         // 子代理工具集 = 完整任务工具（内置 + MCP + 浏览器，同一工厂逐次解析；
         // 编排器剔除 spawn_subagent 防递归）
@@ -716,6 +721,10 @@ void app.whenReady().then(async () => {
         // 子代理模型请求重试（模型请求重试票 03，ADR 0024）：与主任务同一全局
         // 设置，子代理开始运行时快照（与轮次上限同一快照点）
         modelMaxRetries: () => agentSettings.modelMaxRetries,
+        // 子代理静默自动压缩开关与触发水位（ADR 0047，供票 04 消费）
+        autoCompactEnabled: () => agentSettings.autoCompactEnabled,
+        autoCompactThresholdPercent: () =>
+          agentSettings.contextWarningThresholdPercent,
         // 子代理模型（票 02 模型级）：设置页选到的 (Profile, 具体模型)；
         // null = 同主模型（跟随主任务当前所用模型，同 Profile 同模型）。
         // model 未配置或已从列表删除时回退该 Profile 列表第一项（resolveModelOf）

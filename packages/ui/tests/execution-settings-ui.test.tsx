@@ -103,6 +103,7 @@ describe("执行设置分区渲染", () => {
     maxToolRounds?: string;
     maxSubagentToolRounds?: string;
     compactKeepRounds?: string;
+    autoCompactEnabled?: boolean;
     contextWarningThresholdPercent?: string;
     taskConcurrencyLimit?: string;
     modelMaxRetries?: string;
@@ -112,6 +113,7 @@ describe("执行设置分区渲染", () => {
         maxToolRounds: overrides?.maxToolRounds ?? "500",
         maxSubagentToolRounds: overrides?.maxSubagentToolRounds ?? "300",
         compactKeepRounds: overrides?.compactKeepRounds ?? "7",
+        autoCompactEnabled: overrides?.autoCompactEnabled ?? true,
         contextWarningThresholdPercent:
           overrides?.contextWarningThresholdPercent ?? "65",
         taskConcurrencyLimit: overrides?.taskConcurrencyLimit ?? "6",
@@ -119,6 +121,7 @@ describe("执行设置分区渲染", () => {
         onInput: () => {},
         onSubagentInput: () => {},
         onCompactKeepInput: () => {},
+        onAutoCompactChange: () => {},
         onContextWarningInput: () => {},
         onTaskConcurrencyInput: () => {},
         onModelRetriesInput: () => {},
@@ -171,9 +174,16 @@ describe("执行设置分区渲染", () => {
     expect(html).toContain("/compact");
   });
 
-  it("表单体：上下文告警阈值项（票 03）以百分比呈现，范围 50–95 与当前值", () => {
-    const html = renderBody({ contextWarningThresholdPercent: "65" });
-    expect(html).toContain("上下文告警阈值");
+  it("表单体：自动压缩开关（ADR 0047）与自动压缩触发水位（50–95%）", () => {
+    const html = renderBody({
+      autoCompactEnabled: true,
+      contextWarningThresholdPercent: "65",
+    });
+    expect(html).toContain('data-testid="execution-auto-compact-toggle"');
+    expect(html).toContain('id="setting-execution-auto-compact"');
+    expect(html).toContain("checked");
+    expect(html).toContain("自动压缩");
+    expect(html).toContain("自动压缩触发水位");
     expect(html).toContain('data-testid="execution-context-warning-input"');
     expect(html).toContain('value="65"');
     expect(html).toContain('min="50"');
@@ -208,12 +218,13 @@ describe("执行设置分区渲染", () => {
     expect(html).toContain("快速失败");
   });
 
-  it("表单体：六项并存各一个输入（执行设置票 01/02/03 + 任务并发上限票 01 + 模型请求重试票 03 累计）", () => {
+  it("表单体：七项并存各一个控件（含自动压缩开关与触发水位）", () => {
     const html = renderBody();
     for (const testid of [
       "execution-tool-rounds-input",
       "execution-subagent-tool-rounds-input",
       "execution-compact-keep-input",
+      "execution-auto-compact-toggle",
       "execution-context-warning-input",
       "execution-task-concurrency-input",
       "execution-model-retries-input",
@@ -228,12 +239,14 @@ describe("执行设置分区渲染", () => {
         maxToolRounds: "200",
         maxSubagentToolRounds: "200",
         compactKeepRounds: "3",
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: "80",
         taskConcurrencyLimit: "3",
         modelMaxRetries: "2",
         onInput: () => {},
         onSubagentInput: () => {},
         onCompactKeepInput: () => {},
+        onAutoCompactChange: () => {},
         onContextWarningInput: () => {},
         onTaskConcurrencyInput: () => {},
         onModelRetriesInput: () => {},
@@ -252,12 +265,14 @@ describe("执行设置分区渲染", () => {
         maxToolRounds: "200",
         maxSubagentToolRounds: "200",
         compactKeepRounds: "3",
+        autoCompactEnabled: true,
         contextWarningThresholdPercent: "80",
         taskConcurrencyLimit: "3",
         modelMaxRetries: "2",
         onInput: () => {},
         onSubagentInput: () => {},
         onCompactKeepInput: () => {},
+        onAutoCompactChange: () => {},
         onContextWarningInput: () => {},
         onTaskConcurrencyInput: () => {},
         onModelRetriesInput: () => {},

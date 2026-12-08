@@ -375,6 +375,16 @@ export interface CompactHistoryOptions {
   existingCheckpoints?: readonly CompactCheckpointRecord[];
   toolCalls?: readonly ToolCallRecord[];
   liveSnapshot?: LiveContextSnapshotInput;
+  /**
+   * 系统提示词 + 规范与技能目录 + 工具定义 schema 的估算开销（tokens，ADR 0047）。
+   * 纳入压缩前后统一上下文用量统计，使检查点记录与 /status、输入框指示器口径一致。
+   */
+  overheadTokens?: number;
+  /**
+   * 压缩前单一口径上下文用量（例如由真实主模型 inputTokens 锚点校准得到）。
+   * 若存在且大于压缩后用量，记录为 checkpoint.contextTokensBefore，保证与压缩前 /status 一致。
+   */
+  contextTokensBefore?: number;
   trigger?: CompactTrigger;
   focus?: string;
   persistence: Pick<
@@ -404,6 +414,8 @@ export async function compactHistory({
   existingCheckpoints = [],
   toolCalls = [],
   liveSnapshot,
+  overheadTokens = 0,
+  contextTokensBefore: calibratedBeforeTokens,
   trigger = "manual",
   focus,
   persistence,
@@ -538,16 +550,18 @@ export async function compactHistory({
     toolCalls,
     liveSnapshot,
   });
-  const contextTokensAfter = estimateAssembledHistoryTokens(afterAssembled);
+  const safeOverheadTokens = Math.max(0, Math.round(overheadTokens));
+  const afterHistoryTokens = estimateAssembledHistoryTokens(afterAssembled);
+  const contextTokensAfter = safeOverheadTokens + afterHistoryTokens;
 
-  // 同口径对比压缩前后：保留轮次（含其工具轨迹简表）与宿主活跃现场快照在前后两侧保持同一基线，
+  // 同口径校验是否真正释放空间：保留轮次（含其工具轨迹简表）与宿主活跃现场快照在前后两侧保持同一基线，
   // 差异严格对应「被归纳区间的旧摘要 + 消息 + 原始工具输出」被替换为「新四栏摘要」的净变化。
   const summaryOnlyPayloadTokens = estimateTokens(
     `<compact-summary>\n以下是本任务此前对话历史的压缩摘要：\n${summary}\n</compact-summary>`
   );
   const nonSummaryAfterTokens = Math.max(
     0,
-    contextTokensAfter - summaryOnlyPayloadTokens
+    afterHistoryTokens - summaryOnlyPayloadTokens
   );
   const olderMessagesTokens = history.older.reduce(
     (sum, msg) => sum + estimateTokens(composeStoredMessageContent(msg)),
@@ -565,14 +579,23 @@ export async function compactHistory({
   );
   const compactedRangeTokensBefore =
     priorSummaryTokens + olderMessagesTokens + olderToolRawTokens;
-  const contextTokensBefore =
-    nonSummaryAfterTokens + compactedRangeTokensBefore;
+  const estimatedContextTokensBefore =
+    safeOverheadTokens + nonSummaryAfterTokens + compactedRangeTokensBefore;
 
-  if (contextTokensAfter >= contextTokensBefore) {
+  if (contextTokensAfter >= estimatedContextTokensBefore) {
     throw new Error(
       "压缩未释放上下文空间。可减少保留轮数后重试，或继续积累历史。"
     );
   }
+
+  // 压缩前记录值优先采用统一口径的校准前值（与压缩前 /status、底栏指示器一致）；
+  // 若外部返回异常偏小值（例如测试 stub 固定 inputTokens=1 且小于压缩后全量估算），回退同口径估算值。
+  const contextTokensBefore =
+    calibratedBeforeTokens !== undefined &&
+    Number.isFinite(calibratedBeforeTokens) &&
+    calibratedBeforeTokens > contextTokensAfter
+      ? Math.round(calibratedBeforeTokens)
+      : estimatedContextTokensBefore;
 
   const checkpoint: CompactCheckpointRecord = {
     ...provisionalCheckpoint,
