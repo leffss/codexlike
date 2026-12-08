@@ -306,6 +306,8 @@ export function WorkspacePage(props: {
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
   /** /compact 压缩进行中（不可重复触发） */
   const [compacting, setCompacting] = useState(false);
+  /** 回合内或跨轮自动压缩模型阶段进行中（底部运行指示切换为「正在自动压缩上下文…」） */
+  const [autoCompacting, setAutoCompacting] = useState(false);
   /** 当前任务的最新 /status 上下文用量快照（驱动输入框工具栏容量指示器与告警联动） */
   const [contextStatus, setContextStatus] = useState<TaskStatusInfo | null>(
     null
@@ -785,6 +787,7 @@ export function WorkspacePage(props: {
       setContextStatus(null);
       toastState.retract("context-warning");
       setCompacting(false);
+      setAutoCompacting(false);
       setFullAccessPending(false);
       void refreshResources(id);
       setLoading(true);
@@ -861,6 +864,9 @@ export function WorkspacePage(props: {
         );
         setCompacting(
           live.activity.running && live.activity.operation === "compact"
+        );
+        setAutoCompacting(
+          live.activity.running && live.activity.autoCompacting === true
         );
         if (options?.countAsViewed !== false)
           void window.codexlike.tasks
@@ -1077,6 +1083,9 @@ export function WorkspacePage(props: {
           setCompacting(
             live.activity.running && live.activity.operation === "compact"
           );
+          setAutoCompacting(
+            live.activity.running && live.activity.autoCompacting === true
+          );
           if (!live.activity.running)
             void window.codexlike.tasks
               .markViewed(taskId, live.sequence)
@@ -1099,6 +1108,11 @@ export function WorkspacePage(props: {
           });
         } else if (event.type === "compact-checkpoint") {
           void refreshContextWarning(taskId, { postCompact: true });
+        } else if (
+          event.type === "auto-compact-end" &&
+          event.outcome === "fallback"
+        ) {
+          void refreshContextWarning(taskId);
         } else if (
           event.type === "tool-result" ||
           event.type === "assistant-done" ||
@@ -1214,6 +1228,7 @@ export function WorkspacePage(props: {
     setStreaming(false);
     setRunStartedAt(null);
     setCompacting(false);
+    setAutoCompacting(false);
     toastState.retract("context-warning");
     setFullAccessPending(false);
   }
@@ -2683,6 +2698,7 @@ export function WorkspacePage(props: {
                     streaming={streaming}
                     runStartedAt={runStartedAt}
                     compacting={compacting}
+                    autoCompacting={autoCompacting}
                     finalTextOnly={finalTextOnly}
                     contentWidthClass={contentWidthClass}
                     followSignal={followSignal}

@@ -1,4 +1,4 @@
-import { generateText, type LanguageModel } from "ai";
+import { generateText, type LanguageModel, type LanguageModelUsage } from "ai";
 
 import {
   assembleCheckpointModelContext,
@@ -12,7 +12,7 @@ import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../context/context-warning";
 import { composeStoredMessageContent } from "../context/stored-message";
 import { estimateTokens } from "../context/tokens";
 import type { ToolCallRecord } from "../tools/types";
-import { describeModelError } from "./errors";
+import { describeModelError, isAbortLike } from "./errors";
 import type { TaskPersistence } from "./persistence";
 import type {
   CompactCheckpointRecord,
@@ -64,6 +64,11 @@ export interface PrepareCompactHistoryOptions {
   toolCalls?: readonly ToolCallRecord[];
   keepRounds: number;
   contextWindowTokens?: number;
+  /**
+   * 可选的保留轮次 token 上限覆盖（跨轮自动压缩时扣除系统提示、工具表与本轮新输入后传入），
+   * 保证压缩后「摘要 + 保留轮次 + 本轮新输入 + 系统/工具」整体留出充足工作余量。
+   */
+  targetRetainedBudgetTokens?: number;
 }
 
 function projectToolOutput(output: string, maxChars = 480): string {
@@ -154,6 +159,7 @@ export function prepareCompactHistory(
     toolCalls = [],
     keepRounds,
     contextWindowTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+    targetRetainedBudgetTokens,
   } = normalized;
 
   const latestCheckpoint =
@@ -208,11 +214,22 @@ export function prepareCompactHistory(
     turnReducibleTokens.push(msgTokens + rawToolTokens);
   }
 
-  // 压缩后保留轮次目标安全预算（窗口约 45%，即默认 80% 触发水位的 ~56% 以内）
-  const retainedSafetyBudget = Math.max(
+  // 压缩后保留轮次目标安全预算（窗口约 45%，即默认 80% 触发水位的 ~56% 以内）；
+  // 跨轮自动压缩传入 targetRetainedBudgetTokens 时取更严格约束，确保新输入也能装入安全水位。
+  const baseRetainedSafetyBudget = Math.max(
     256,
     Math.floor(contextWindowTokens * 0.45)
   );
+  const retainedSafetyBudget =
+    targetRetainedBudgetTokens !== undefined
+      ? Math.max(
+          0,
+          Math.min(
+            baseRetainedSafetyBudget,
+            Math.floor(targetRetainedBudgetTokens)
+          )
+        )
+      : baseRetainedSafetyBudget;
   // 短轮次自适应降级门槛：当总轮数 ≤ keepRounds 时，至少需有可观上下文体量才降级保留轮数
   const minReducibleTokens = Math.min(
     400,
@@ -407,25 +424,93 @@ export function computeCompactMaxOutputTokens(
     : Math.max(128, Math.floor(contextWindowTokens / 6));
 }
 
-export async function compactHistory({
-  taskId,
-  history,
-  allMessages,
-  existingCheckpoints = [],
-  toolCalls = [],
-  liveSnapshot,
-  overheadTokens = 0,
-  contextTokensBefore: calibratedBeforeTokens,
-  trigger = "manual",
+export function formatPriorHistoryForCompactor(options: {
+  messages: readonly StoredMessage[];
+  checkpoints?: readonly CompactCheckpointRecord[];
+  toolCalls?: readonly ToolCallRecord[];
+}): {
+  priorSummary?: string;
+  olderMessages: StoredMessage[];
+  olderToolCalls: ToolCallRecord[];
+  toolRoundsCompacted: number;
+  timelineItems: string[];
+} {
+  const { messages, checkpoints = [], toolCalls = [] } = options;
+  const latestCheckpoint =
+    checkpoints.length === 0 ? null : checkpoints[checkpoints.length - 1]!;
+  const activeSlice =
+    latestCheckpoint !== null
+      ? sliceRetainedMessagesFromCheckpoint(messages, latestCheckpoint)
+      : messages.filter((message) => message.role !== "error");
+
+  let priorSummary = latestCheckpoint?.summary;
+  const olderMessages: StoredMessage[] = [];
+  for (const msg of activeSlice) {
+    if (msg.role === "compact-summary") {
+      if (!priorSummary) priorSummary = msg.content;
+      continue;
+    }
+    olderMessages.push(msg);
+  }
+  const { toolCallsByStartId } = groupMessageExchanges(messages, toolCalls);
+  const { exchanges } = groupMessageExchanges(olderMessages, []);
+  const olderToolCalls: ToolCallRecord[] = [];
+  const timelineItems: string[] = [];
+  for (const exchange of exchanges) {
+    const head = exchange[0];
+    const exchangeCalls =
+      head && (head.role === "user" || head.role === "goal-continuation")
+        ? (toolCallsByStartId.get(head.id) ?? [])
+        : [];
+    olderToolCalls.push(...exchangeCalls);
+    if (head) {
+      timelineItems.push(formatMessageForCompactor(head));
+    }
+    for (const roundText of formatExchangeToolRoundsForCompactor(
+      exchangeCalls
+    )) {
+      timelineItems.push(roundText);
+    }
+    for (let i = 1; i < exchange.length; i += 1) {
+      timelineItems.push(formatMessageForCompactor(exchange[i]!));
+    }
+  }
+  return {
+    ...(priorSummary ? { priorSummary } : {}),
+    olderMessages,
+    olderToolCalls,
+    toolRoundsCompacted: countDistinctToolRounds(olderToolCalls),
+    timelineItems,
+  };
+}
+
+export interface GenerateCompactSummaryOptions {
+  timelineItems: readonly string[];
+  priorSummary?: string;
+  focus?: string;
+  model: () => LanguageModel;
+  contextWindowTokens?: number;
+  maxRetries: number;
+  signal?: AbortSignal;
+  onUsage?: (usage: LanguageModelUsage) => Promise<void> | void;
+}
+
+/**
+ * 复用型四栏结构化摘要生成器（ADR 0047）：
+ * 供手动/跨轮压缩、主任务回合内第二级自动压缩及子代理静默第二级压缩共同调用。
+ * 动态按模型窗口分配输出与输入预算（单次优先，超窗按完整条目边界滚动分块），
+ * 并保留用户中断信号（AbortError 不被改写成普通模型故障）。
+ */
+export async function generateStructuredCompactSummary({
+  timelineItems,
+  priorSummary,
   focus,
-  persistence,
   model,
   contextWindowTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
   maxRetries,
   signal,
-  now,
-  generateId,
-}: CompactHistoryOptions): Promise<CompactResult> {
+  onUsage,
+}: GenerateCompactSummaryOptions): Promise<string> {
   const trimmedFocus = focus?.trim() || undefined;
   const maxOutputTokens = computeCompactMaxOutputTokens(contextWindowTokens);
   const safetyMarginTokens = Math.max(
@@ -446,8 +531,8 @@ export async function compactHistory({
     estimateTokens(focusUserBlock + HISTORY_LABEL) +
     safetyMarginTokens +
     maxOutputTokens;
-  const initialPriorText = history.priorSummary
-    ? `${PRIOR_SUMMARY_LABEL}${history.priorSummary}\n\n`
+  const initialPriorText = priorSummary
+    ? `${PRIOR_SUMMARY_LABEL}${priorSummary}\n\n`
     : "";
   const singleCallBudget =
     contextWindowTokens - baseOverhead - estimateTokens(initialPriorText);
@@ -462,7 +547,7 @@ export async function compactHistory({
     throw new Error("压缩失败：当前模型配置的上下文窗口过小");
   }
 
-  const olderTokens = history.timelineItems.reduce(
+  const olderTokens = timelineItems.reduce(
     (sum, item) => sum + estimateTokens(item),
     0
   );
@@ -472,12 +557,12 @@ export async function compactHistory({
   );
 
   const batches = buildCompactBatches(
-    history.timelineItems,
+    timelineItems,
     Math.max(64, singleCallBudget),
     Math.max(64, rollingBatchBudget)
   );
 
-  let summary = history.priorSummary ?? "";
+  let summary = priorSummary ?? "";
   const languageModel = model();
   for (const batch of batches) {
     const prior = summary ? `${PRIOR_SUMMARY_LABEL}${summary}\n\n` : "";
@@ -495,13 +580,12 @@ export async function compactHistory({
         },
       ],
     }).catch((error: unknown) => {
+      if (isAbortLike(error, signal)) throw error;
       throw new Error(describeModelError(error, maxRetries), { cause: error });
     });
-    await settleTaskUsage(
-      result.usage,
-      (delta) => persistence.addTaskUsage(taskId, delta),
-      "main"
-    );
+    if (onUsage !== undefined) {
+      await onUsage(result.usage);
+    }
     signal?.throwIfAborted();
     if (result.finishReason === "length") {
       throw new Error("模型输出达到上限，摘要可能不完整");
@@ -520,6 +604,44 @@ export async function compactHistory({
       throw new Error("模型返回的摘要超出长度预算");
     }
   }
+  return summary;
+}
+
+export async function compactHistory({
+  taskId,
+  history,
+  allMessages,
+  existingCheckpoints = [],
+  toolCalls = [],
+  liveSnapshot,
+  overheadTokens = 0,
+  contextTokensBefore: calibratedBeforeTokens,
+  trigger = "manual",
+  focus,
+  persistence,
+  model,
+  contextWindowTokens = DEFAULT_CONTEXT_WINDOW_TOKENS,
+  maxRetries,
+  signal,
+  now,
+  generateId,
+}: CompactHistoryOptions): Promise<CompactResult> {
+  const trimmedFocus = focus?.trim() || undefined;
+  const summary = await generateStructuredCompactSummary({
+    timelineItems: history.timelineItems,
+    priorSummary: history.priorSummary,
+    focus: trimmedFocus,
+    model,
+    contextWindowTokens,
+    maxRetries,
+    signal,
+    onUsage: (usage) =>
+      settleTaskUsage(
+        usage,
+        (delta) => persistence.addTaskUsage(taskId, delta),
+        "main"
+      ),
+  });
 
   const createdAt = now();
   const compactedMessages = history.older.filter(

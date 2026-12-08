@@ -376,11 +376,18 @@ function compactCheckpointSegmentOf(
   checkpoint: CompactCheckpointRecord,
   segments: MessageSegment[]
 ): CompactCheckpointSegment {
+  const turnId = checkpoint.turnId
+    ? segments.some(
+        (segment) => segment.kind === "user" && segment.id === checkpoint.turnId
+      )
+      ? checkpoint.turnId
+      : deriveTurnId(segments, checkpoint.turnId)
+    : `compact-checkpoint-${checkpoint.id}`;
   return {
     kind: "compact-checkpoint",
     id: `compact-checkpoint-${checkpoint.id}`,
     seq: nextSeq(segments),
-    turnId: checkpoint.turnId ?? `compact-checkpoint-${checkpoint.id}`,
+    turnId,
     responseId: null,
     at: parseIso(checkpoint.createdAt),
     checkpoint,
@@ -1141,7 +1148,11 @@ export function applyTaskEvent(
     case "terminal-title-changed":
       return items;
 
-    case "compact-checkpoint":
+    case "auto-compact-start":
+    case "auto-compact-end":
+      return items;
+
+    case "compact-checkpoint": {
       if (
         items.some(
           (item) =>
@@ -1150,7 +1161,37 @@ export function applyTaskEvent(
         )
       )
         return items;
-      return append(items, compactCheckpointSegmentOf(event.checkpoint, items));
+      const segment = compactCheckpointSegmentOf(event.checkpoint, items);
+      // 跨轮自动压缩在 user-message 入流之后、首轮主模型请求之前落盘：
+      // 按 afterMessageId 插回上下两轮之间，与持久化 transcript 恢复顺序保持完全一致。
+      if (!event.checkpoint.turnId && event.checkpoint.afterMessageId) {
+        let anchorIdx = -1;
+        for (let i = 0; i < items.length; i += 1) {
+          const candidate = items[i]!;
+          if (
+            candidate.id === event.checkpoint.afterMessageId ||
+            candidate.responseId === event.checkpoint.afterMessageId
+          ) {
+            anchorIdx = i;
+          }
+        }
+        if (anchorIdx !== -1 && anchorIdx < items.length - 1) {
+          let insertAt = anchorIdx + 1;
+          while (
+            insertAt < items.length &&
+            items[insertAt]!.kind !== "user" &&
+            (items[insertAt]!.kind === "goal-verification" ||
+              items[insertAt]!.kind === "compact-checkpoint")
+          ) {
+            insertAt += 1;
+          }
+          const next = items.slice();
+          next.splice(insertAt, 0, segment);
+          return next;
+        }
+      }
+      return append(items, segment);
+    }
 
     case "error":
       // 出错即本轮终止：全部流态段收敛（打 endedAt），尾部追加错误段
