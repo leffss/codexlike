@@ -21,6 +21,7 @@ import { LEGACY_APPROVAL_MODE_MAP } from "./approval";
 import { createTaskSearch, type TaskSearchResult } from "./search";
 import { workbenchKey } from "./workbench-state";
 import type {
+  CompactCheckpointRecord,
   CompactRecord,
   CompactedMessagesPage,
   ProjectRecord,
@@ -102,8 +103,12 @@ export interface TaskPersistence {
   /** 指定任务的当前历史；未知任务返回空数组 */
   listMessages(taskId: string): StoredMessage[];
   compactedMessages(taskId: string, offset: number): CompactedMessagesPage;
-  /** 指定任务的 compact 记录，按时间正序（最后一条为当前生效摘要） */
+  /** 指定任务的旧版 compact 记录，按时间正序（旧库只读兼容） */
   listCompacts(taskId: string): CompactRecord[];
+  /** 追加一条双坐标非破坏性压缩检查点（ADR 0047，不修改 messages 与 tool_calls） */
+  insertCompactCheckpoint(checkpoint: CompactCheckpointRecord): void;
+  /** 指定任务的压缩检查点列表，按发生时间与创建顺序正序 */
+  listCompactCheckpoints(taskId: string): CompactCheckpointRecord[];
   /** 工具调用记录（一次调用完成时写入一条完整记录；toolRoundId 可缺失，旧库行为 NULL） */
   insertToolCall(call: ToolCallRecord): void;
   insertToolResultSnapshot(snapshot: ToolResultSnapshot): void;
@@ -286,6 +291,27 @@ CREATE TABLE IF NOT EXISTS compact_records (
   messages_compacted INTEGER NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS compact_checkpoints (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  trigger TEXT NOT NULL,
+  focus TEXT,
+  summary TEXT NOT NULL,
+  boundary TEXT NOT NULL,
+  retained_message_id TEXT,
+  retained_tool_round_id TEXT,
+  after_message_id TEXT,
+  turn_id TEXT,
+  after_tool_round_id TEXT,
+  messages_compacted INTEGER NOT NULL,
+  tool_rounds_compacted INTEGER NOT NULL DEFAULT 0,
+  kept_rounds INTEGER NOT NULL,
+  context_tokens_before INTEGER NOT NULL,
+  context_tokens_after INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_compact_checkpoints_task_created
+  ON compact_checkpoints(task_id, created_at);
 CREATE TABLE IF NOT EXISTS tool_result_snapshots (
   ref TEXT PRIMARY KEY,
   task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -488,6 +514,26 @@ interface CompactRow {
   history_tokens_after: number | null;
 }
 
+interface CompactCheckpointRow {
+  id: string;
+  task_id: string;
+  trigger: string;
+  focus: string | null;
+  summary: string;
+  boundary: string;
+  retained_message_id: string | null;
+  retained_tool_round_id: string | null;
+  after_message_id: string | null;
+  turn_id: string | null;
+  after_tool_round_id: string | null;
+  messages_compacted: number;
+  tool_rounds_compacted: number;
+  kept_rounds: number;
+  context_tokens_before: number;
+  context_tokens_after: number;
+  created_at: string;
+}
+
 interface ToolCallRow {
   id: string;
   task_id: string;
@@ -610,6 +656,7 @@ function verificationOutcomeOf(
 const TASK_RELATED_TABLES = [
   "messages",
   "compact_records",
+  "compact_checkpoints",
   "tool_calls",
   "tool_result_snapshots",
   "interactions",
@@ -847,6 +894,14 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   );
   const listCompactsStmt = db.prepare(
     "SELECT * FROM compact_records WHERE task_id = ? ORDER BY created_at, rowid"
+  );
+  const insertCompactCheckpointStmt = db.prepare(
+    `INSERT INTO compact_checkpoints
+     (id, task_id, trigger, focus, summary, boundary, retained_message_id, retained_tool_round_id, after_message_id, turn_id, after_tool_round_id, messages_compacted, tool_rounds_compacted, kept_rounds, context_tokens_before, context_tokens_after, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  const listCompactCheckpointsStmt = db.prepare(
+    "SELECT * FROM compact_checkpoints WHERE task_id = ? ORDER BY created_at, rowid"
   );
   const insertToolCallStmt = db.prepare(
     "INSERT INTO tool_calls (id, task_id, tool_name, arguments, output, is_error, reasoning, created_at, snapshot, result_save_status, tool_round_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -1400,6 +1455,75 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
               }),
         })
       );
+    },
+
+    insertCompactCheckpoint(checkpoint) {
+      const focus = checkpoint.focus?.trim();
+      const retainedMessageId =
+        checkpoint.retainedFrom.boundary === "intra-turn"
+          ? checkpoint.retainedFrom.turnMessageId
+          : checkpoint.retainedFrom.messageId;
+      const retainedToolRoundId =
+        checkpoint.retainedFrom.boundary === "intra-turn"
+          ? checkpoint.retainedFrom.fromToolRoundId
+          : null;
+      insertCompactCheckpointStmt.run(
+        checkpoint.id,
+        checkpoint.taskId,
+        checkpoint.trigger,
+        focus ? focus : null,
+        checkpoint.summary,
+        checkpoint.retainedFrom.boundary,
+        retainedMessageId ?? null,
+        retainedToolRoundId ?? null,
+        checkpoint.afterMessageId ?? null,
+        checkpoint.turnId ?? null,
+        checkpoint.afterToolRoundId ?? null,
+        checkpoint.messagesCompacted,
+        checkpoint.toolRoundsCompacted,
+        checkpoint.keptRounds,
+        checkpoint.contextTokensBefore,
+        checkpoint.contextTokensAfter,
+        checkpoint.createdAt
+      );
+    },
+
+    listCompactCheckpoints(taskId) {
+      return (
+        listCompactCheckpointsStmt.all(
+          taskId
+        ) as unknown as CompactCheckpointRow[]
+      ).map((row): CompactCheckpointRecord => ({
+        id: row.id,
+        taskId: row.task_id,
+        trigger: row.trigger === "auto" ? "auto" : "manual",
+        ...(row.focus ? { focus: row.focus } : {}),
+        summary: row.summary,
+        retainedFrom:
+          row.boundary === "intra-turn"
+            ? {
+                boundary: "intra-turn",
+                turnMessageId: row.retained_message_id ?? row.turn_id ?? "",
+                fromToolRoundId: row.retained_tool_round_id ?? null,
+              }
+            : {
+                boundary: "turn",
+                messageId: row.retained_message_id ?? null,
+              },
+        ...(row.after_message_id
+          ? { afterMessageId: row.after_message_id }
+          : {}),
+        ...(row.turn_id ? { turnId: row.turn_id } : {}),
+        ...(row.after_tool_round_id
+          ? { afterToolRoundId: row.after_tool_round_id }
+          : {}),
+        messagesCompacted: Number(row.messages_compacted),
+        toolRoundsCompacted: Number(row.tool_rounds_compacted ?? 0),
+        keptRounds: Number(row.kept_rounds),
+        contextTokensBefore: Number(row.context_tokens_before),
+        contextTokensAfter: Number(row.context_tokens_after),
+        createdAt: row.created_at,
+      }));
     },
 
     insertToolResultSnapshot(snapshot) {

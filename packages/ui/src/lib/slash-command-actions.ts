@@ -20,7 +20,7 @@ export type SlashCommandAction =
   | { type: "enter-plan-mode" }
   | { type: "plan-unexpected-argument" }
   | { type: "new-task" }
-  | { type: "compact" }
+  | { type: "compact"; focus?: string }
   | { type: "rename"; title: string }
   | { type: "rename-missing-argument" }
   | { type: "archive" }
@@ -59,8 +59,10 @@ export function planSlashCommand(
     return { type: "needs-task" };
   }
   switch (command.name) {
-    case "compact":
-      return { type: "compact" };
+    case "compact": {
+      const focus = command.argument.trim();
+      return focus === "" ? { type: "compact" } : { type: "compact", focus };
+    }
     case "rename":
       return command.argument === ""
         ? { type: "rename-missing-argument" }
@@ -112,12 +114,15 @@ export function clearsCommandInput(action: SlashCommandAction): boolean {
  */
 export function busyCommandFeedback(
   name: SlashCommandName,
-  context: { goalRunning: boolean }
+  context: { goalRunning: boolean; compacting?: boolean }
 ): string {
   if (context.goalRunning) {
     return name === "compact"
       ? "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
       : `命令 /${name} 不入队：目标暂停或结束后可用（输入已保留）`;
+  }
+  if (context.compacting) {
+    return `命令 /${name} 不入队：压缩结束后可用（输入已保留）`;
   }
   return `命令 /${name} 不入队：回复结束后可用（输入已保留）`;
 }

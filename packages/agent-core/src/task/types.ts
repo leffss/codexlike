@@ -169,7 +169,8 @@ export type TranscriptItem =
   | { kind: "message"; message: StoredMessage }
   | { kind: "tool-call"; call: ToolCallRecord }
   | { kind: "interaction"; interaction: InteractionRecord }
-  | { kind: "goal-verification"; verification: GoalVerificationRecord };
+  | { kind: "goal-verification"; verification: GoalVerificationRecord }
+  | { kind: "compact-checkpoint"; checkpoint: CompactCheckpointRecord };
 
 /**
  * @文件引用（GLOSSARY「@ Mention」）：随消息附加的工作区文件。
@@ -181,7 +182,56 @@ export interface MentionAttachment {
   content: string;
 }
 
-/** compact 记录（compact_records 表一行；/compact 的审计与 /status「已压缩」标记数据源） */
+/** 压缩触发来源（ADR 0047）：手动 /compact 或达水位自动触发 */
+export type CompactTrigger = "manual" | "auto";
+
+/**
+ * 双坐标压缩检查点的「模型上下文保留起点」（ADR 0047）：
+ * - `turn`：跨轮边界压缩，指向保留起始轮次的首条消息 id（保留 0 轮历史时为 null，
+ *   后续请求从 afterMessageId 之后的首条新消息起算）；
+ * - `intra-turn`：单回合工具循环中途压缩，指向所属回合起始消息与保留起始工具轮次 id。
+ */
+export type CompactRetainedAnchor =
+  | {
+      boundary: "turn";
+      messageId: string | null;
+    }
+  | {
+      boundary: "intra-turn";
+      turnMessageId: string;
+      fromToolRoundId: string | null;
+    };
+
+/**
+ * 双坐标非破坏性压缩检查点（compact_checkpoints 表一行，ADR 0047）：
+ * 分离决定消息流与导出落位的「时间线坐标」（createdAt + afterMessageId / turnId + afterToolRoundId）
+ * 与决定后续模型上下文截取位置的「保留起点」（retainedFrom）。
+ */
+export interface CompactCheckpointRecord {
+  id: string;
+  taskId: string;
+  trigger: CompactTrigger;
+  /** 手动 /compact <重点保留说明> 传入的定向保留偏好；无参时缺省 */
+  focus?: string;
+  /** 四栏结构化交接摘要 Markdown 正文 */
+  summary: string;
+  retainedFrom: CompactRetainedAnchor;
+  /** 跨轮检查点生成时任务时间线末尾的消息 id（同毫秒时钟下的稳定落位锚点） */
+  afterMessageId?: string;
+  /** 单回合中途检查点所属回合（起始用户/续跑消息 id）；跨轮检查点缺省 */
+  turnId?: string;
+  /** 单回合中途检查点紧随的工具轮次 id；跨轮检查点缺省 */
+  afterToolRoundId?: string;
+  messagesCompacted: number;
+  toolRoundsCompacted: number;
+  keptRounds: number;
+  contextTokensBefore: number;
+  contextTokensAfter: number;
+  /** ISO 8601 */
+  createdAt: string;
+}
+
+/** compact 记录（compact_records 表一行；旧版 /compact 兼容与 /status「已压缩」标记数据源） */
 export interface CompactRecord {
   id: string;
   taskId: string;
@@ -284,11 +334,11 @@ export interface SubagentSnapshot {
 
 /** /compact 的返回：压缩结果概要（IPC 转发渲染层展示用） */
 export interface CompactResult extends CompactStats {
-  /** 落库后的摘要消息（compact-summary 角色，消息流渲染为摘要卡片） */
-  summaryMessage: StoredMessage;
+  /** 落库后的双坐标压缩检查点（ADR 0047，消息流内联渲染为压缩检查点卡片） */
+  checkpoint: CompactCheckpointRecord;
   /** 保留的最近若干轮原始消息 */
   keptMessages: StoredMessage[];
-  /** 被压缩替换的历史消息条数 */
+  /** 被归纳进本次检查点的历史消息条数 */
   compactedMessages: number;
 }
 
@@ -468,4 +518,6 @@ export type TaskEvent =
    * 变化后完整副本。只进 rail 列表归并（useTerminalSessions 直连 onTaskEvent），
    * 消息流标记行保持启动时身份、不跟随标题重写历史（live-task 闸门不放行）。
    */
-  | { type: "terminal-title-changed"; record: TerminalSessionRecord };
+  | { type: "terminal-title-changed"; record: TerminalSessionRecord }
+  /** 压缩检查点落盘事件（ADR 0047）：跨轮或单回合中途新增检查点时实时下发 */
+  | { type: "compact-checkpoint"; checkpoint: CompactCheckpointRecord };

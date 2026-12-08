@@ -168,6 +168,8 @@ export function TaskSidebar(props: {
   onPinProject: (id: string, pinned: boolean) => void;
   onCollapseProject: (id: string, collapsed: boolean) => void;
   onRemoveProject?: (id: string) => void;
+  /** 导出完整任务时间线为 Markdown（ADR 0047） */
+  onExport?: (id: string) => void;
   /** 任务搜索结果的失效信号（任务列表变更时递增；头部搜索消费） */
   searchRecordsRevision: number;
 }) {
@@ -747,6 +749,15 @@ export function TaskSidebar(props: {
               label: menuTask.projectId === null ? "移入项目" : "移出项目",
               onSelect: () => props.onMembership(menuTask.id),
             },
+            ...(props.onExport
+              ? [
+                  {
+                    testId: "export-task-button",
+                    label: "导出记录",
+                    onSelect: () => props.onExport?.(menuTask.id),
+                  },
+                ]
+              : []),
             {
               testId: "rename-button",
               label: "重命名",

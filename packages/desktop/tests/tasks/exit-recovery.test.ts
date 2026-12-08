@@ -413,10 +413,9 @@ it("Compact也参与退出确认与中断，退出不替换未完成的压缩历
   app.exit.answer(id, true);
   await app.exit.flushed(id);
   expect(await compact).toBeInstanceOf(Error);
-  expect(app.manager.messages(task.id).slice(0, before.length)).toEqual(before);
-  expect(app.manager.messages(task.id).at(-1)).toMatchObject({
-    aborted: true,
-  });
+  // ADR 0047：中断手动压缩零写库、零假消息、零检查点
+  expect(app.manager.messages(task.id)).toEqual(before);
+  expect(app.manager.compactCheckpoints(task.id)).toEqual([]);
   expect(app.finished()).toBe(true);
 });
 

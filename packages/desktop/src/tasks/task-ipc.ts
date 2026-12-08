@@ -1656,9 +1656,28 @@ export function registerTaskHandlers(options: {
       const resolvedModel = profile
         ? resolveModelOf(profile, record.model)
         : null;
+      const messages = manager.messages(taskId);
+      const checkpoints = manager.compactCheckpoints(taskId);
+      const toolCalls = manager.toolCalls(taskId);
+      const runningTerminals = (
+        terminalSessions?.sessionsFor(taskId) ??
+        manager.terminalSessions(taskId)
+      ).filter((session) => session.status === "running");
       return buildTaskStatus({
         record,
-        messages: manager.messages(taskId),
+        messages,
+        checkpoints,
+        toolCalls,
+        liveSnapshot:
+          checkpoints.length === 0
+            ? undefined
+            : {
+                toolCalls,
+                runningTerminals,
+                goal: manager.goal(taskId),
+                goalVerifications: manager.goalVerifications(taskId),
+                priorMessagesForPlan: messages,
+              },
         resources: active ?? resourcesFor(record).summary(),
         resourcePhase: active === null ? "preview" : "active",
         lastResources: last,
@@ -1714,7 +1733,8 @@ export function registerTaskHandlers(options: {
       _e: IpcMainInvokeEvent,
       taskId: unknown,
       profileId: unknown,
-      model?: unknown
+      model?: unknown,
+      focus?: unknown
     ) =>
       track(
         (async () => {
@@ -1731,6 +1751,13 @@ export function registerTaskHandlers(options: {
             typeof model !== "string"
           ) {
             throw new Error("compact：model 必须是字符串");
+          }
+          if (
+            focus !== null &&
+            focus !== undefined &&
+            typeof focus !== "string"
+          ) {
+            throw new Error("compact：focus 必须是字符串");
           }
           const task = manager.get(taskId);
           if (task === null) {
@@ -1767,6 +1794,7 @@ export function registerTaskHandlers(options: {
               // compact 缺省形态落 undefined（sendMessage/compact 各自的
               // 可选参语义，归一后同为「回退 Profile 列表第一项」）
               model: normalizeModelInput(model) ?? undefined,
+              focus: typeof focus === "string" ? focus : undefined,
               signal: controller.signal,
             });
             emit({
@@ -1779,6 +1807,7 @@ export function registerTaskHandlers(options: {
               },
             });
             return {
+              checkpoint: result.checkpoint,
               compactedMessages: result.compactedMessages,
               keptRounds: result.keptRounds,
               historyTokensBefore: result.historyTokensBefore,

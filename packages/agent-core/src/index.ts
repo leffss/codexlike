@@ -92,9 +92,12 @@ export { workbenchKey } from "./task/workbench-state";
 // （ApprovalMode 定义在 ./task/approval，经下方审批域出口统一导出）
 export type {
   ApprovalDecisionRecord,
+  CompactCheckpointRecord,
   CompactRecord,
   CompactResult,
+  CompactRetainedAnchor,
   CompactStats,
+  CompactTrigger,
   CompactedMessagesPage,
   MentionAttachment,
   MessageRole,
@@ -241,6 +244,22 @@ export type {
 // 上下文用量估算（/status 与 compact 共用的稳定接口）
 export { estimateTokens } from "./context/tokens";
 export { composeStoredMessageContent } from "./context/stored-message";
+export {
+  TURN_TOOL_TRAJECTORY_MAX_BYTES,
+  assembleCheckpointModelContext,
+  composeCheckpointModelPayload,
+  estimateAssembledHistoryTokens,
+  formatLiveContextSnapshot,
+  formatTurnToolTrajectory,
+  groupMessageExchanges,
+  sliceRetainedMessagesFromCheckpoint,
+  summarizeToolCallArguments,
+} from "./context/checkpoint-context";
+export type {
+  AssembleCheckpointContextOptions,
+  AssembledCheckpointContext,
+  LiveContextSnapshotInput,
+} from "./context/checkpoint-context";
 export type {
   InteractionSource,
   QuestionOption,

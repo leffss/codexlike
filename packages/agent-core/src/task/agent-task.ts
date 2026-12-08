@@ -14,9 +14,15 @@ import {
 } from "ai";
 
 import {
+  assembleCheckpointModelContext,
+  type LiveContextSnapshotInput,
+} from "../context/checkpoint-context";
+import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../context/context-warning";
+import {
   composeStoredMessageContent,
   toModelMessage,
 } from "../context/stored-message";
+import type { TerminalSessionRecord } from "../terminal/types";
 import { createInteractionController } from "../interaction/controller";
 import { createEventBuffer } from "../interaction/event-buffer";
 import { createQuestionsTool } from "../interaction/questions";
@@ -190,6 +196,8 @@ export interface CreateAgentTaskOptions {
    * 合法值（设置层校验 0–10），agent-core 不重复校验。
    */
   modelMaxRetries?: () => number;
+  /** 宿主存活终端会话查询口（检查点活跃现场快照用；缺省回退持久层 terminal_sessions） */
+  runningTerminals?: () => TerminalSessionRecord[];
   /** 初始审批模式（缺省用 record.approvalMode） */
   approvalMode?: ApprovalMode;
   /** 时间与 id 生成注入（测试用固定值） */
@@ -235,17 +243,17 @@ export interface AgentTask {
    */
   sendMessage(options: SendMessageOptions): AsyncIterable<TaskEvent>;
   /**
-   * /compact 手动压缩（工单 08，GLOSSARY「Compact」）：
-   * 用当前模型把既有历史压成摘要 → 摘要替换旧历史、保留最近 N 轮原始对话
-   * （按用户发言划分轮次，N 逐次读取执行设置，默认 3）→
-   * 单事务落库（摘要消息 + 保留轮次 + compact 记录）。
-   * 生成有效摘要后才替换历史（失败可原样重试）；
-   * 与 sendMessage 共享互斥（回复中不可压缩、压缩中不可发送）。
+   * /compact 手动压缩（ADR 0047，GLOSSARY「Compact」「压缩检查点」）：
+   * 用当前模型把较早历史与工具轨迹归纳为四栏结构化交接摘要，追加写入双坐标压缩检查点
+   * （原始消息与工具调用零删除、零改标归档）；保留最近若干轮原始对话（按压缩后安全预算自适应降级）。
+   * 失败或中断不写入检查点、不插入伪造助手消息；与 sendMessage 共享互斥。
    */
   compact(options: {
     profile: ProviderProfile;
     /** 压缩所用模型（票 02 二元组）；缺省/失效回退 Profile 列表第一项 */
     model?: string;
+    /** 手动 /compact <重点保留说明> 传入的定向保留偏好 */
+    focus?: string;
     signal?: AbortSignal;
   }): Promise<CompactResult>;
 }
@@ -300,15 +308,45 @@ function commandOfToolInput(input: unknown): string | undefined {
 /** 创建任务对象（纯 agent-core，不依赖 Electron；持久化经接口注入） */
 export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   const { record, persistence } = options;
-  // 任务按消息进入上下文的顺序保存原始角色与模型消息，以便发送和压缩使用同一轮次顺序。
-  let context = (options.history ?? [])
-    .filter((message) => message.role !== "error")
-    .map(toContextEntry);
+  // 任务按进入顺序保存完整消息历史（非破坏性，ADR 0047）；每次发送与压缩按持久层最新检查点组装上下文。
+  const allMessages: StoredMessage[] = (
+    options.history ?? persistence.listMessages(record.id)
+  ).map((message) => structuredClone(message));
   const systemPrompt = options.systemPrompt ?? "";
   const modelFor = options.languageModelFor ?? createLanguageModelFromProfile;
   const now = options.now ?? (() => new Date().toISOString());
   const generateId = options.generateId ?? randomUUID;
   const attachToolImages = options.attachToolImages ?? true;
+
+  function buildLiveSnapshot(
+    priorMessagesForPlan: readonly StoredMessage[],
+    toolCalls: readonly ToolCallRecord[]
+  ): LiveContextSnapshotInput {
+    const runningTerminals =
+      options.runningTerminals?.() ??
+      persistence
+        .listTerminalSessions(record.id)
+        .filter((session) => session.status === "running");
+    const goal = persistence.listGoals(record.id).at(-1) ?? null;
+    const goalVerifications =
+      goal === null
+        ? []
+        : persistence
+            .listGoalVerifications(record.id)
+            .filter((item) => item.goalId === goal.id);
+    return {
+      toolCalls,
+      resolveFullToolArguments: (call) =>
+        call.snapshot?.ref
+          ? persistence.toolResultSnapshot(record.id, call.snapshot.ref)
+              ?.arguments
+          : undefined,
+      runningTerminals,
+      goal,
+      goalVerifications,
+      priorMessagesForPlan,
+    };
+  }
 
   // 审批状态（GLOSSARY「审批模式」）：模式随时可切（只对下一次发送生效）。
   // autoApprove 独立实时读取；遗留 always 仅批准本次，任务授权必须来自有效 scope: task 响应。
@@ -613,6 +651,15 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           updatedAt: now(),
         });
 
+        const priorMessages = [...allMessages];
+        const persistedToolCalls = persistence.listToolCalls(record.id);
+        const assembledPrior = assembleCheckpointModelContext({
+          messages: priorMessages,
+          checkpoints: persistence.listCompactCheckpoints(record.id),
+          toolCalls: persistedToolCalls,
+          liveSnapshot: buildLiveSnapshot(priorMessages, persistedToolCalls),
+        });
+
         // 续跑轮是内部输入（ADR 0035）：落库为独立的 goal-continuation 角色、以 user
         // 角色进入上下文（重启恢复与压缩同构），但不发 user-message——消息流里
         // 没有用户气泡，「谁在说话」得以诚实呈现
@@ -633,7 +680,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         const userEntry = toContextEntry(userMessage);
         activeUser = userEntry.stored;
         activeUserContext = userEntry.model;
-        context.push(userEntry);
+        allMessages.push(userEntry.stored);
         yield goalContinuation
           ? { type: "goal-continuation", message: userMessage }
           : { type: "user-message", message: userMessage };
@@ -652,8 +699,11 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         let aborted = false;
         try {
           // 工具循环：模型调工具 → 执行 → 结果回填 → 继续生成，直到最终文本（或中断/上限）
-          // 初始上下文 = 历史消息 + 本条用户消息（原文 + @引用 内容）；system 为 AGENTS.md 注入
-          const pending: ModelMessage[] = context.map((entry) => entry.model);
+          // 初始上下文 = 最新检查点组装后的历史消息 + 本条用户消息；system 为 AGENTS.md 注入
+          const pending: ModelMessage[] = [
+            ...assembledPrior.modelMessages,
+            userEntry.model,
+          ];
           let round = 0;
 
           while (true) {
@@ -1019,6 +1069,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               createdAt: now(),
             };
             persistence.insertMessage(errorMessage);
+            allMessages.push(structuredClone(errorMessage));
             yield { type: "error", message: errorMessage };
             return;
           }
@@ -1039,7 +1090,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           createdAt: now(),
         };
         persistence.insertMessage(assistantMessage);
-        context.push(toContextEntry(assistantMessage));
+        allMessages.push(structuredClone(assistantMessage));
         yield aborted
           ? { type: "assistant-aborted", message: assistantMessage }
           : { type: "assistant-done", message: assistantMessage };
@@ -1077,68 +1128,64 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       }
     },
 
-    async compact({ profile, model: requestedModel, signal }) {
+    async compact({ profile, model: requestedModel, focus, signal }) {
       if (busy) {
         throw new Error("任务正在回复或压缩中，请等待完成后再操作");
       }
       // 任务级模型解析（票 02）：与 sendMessage 同一归一语义（缺省/失效回退
       // 列表第一项）；压缩用任务当前所选模型，落库记录与 sendMessage 一致
       const model = resolveModelOf(profile, requestedModel);
-      // 每次压缩读取一次保留轮数，设置保存后对下一次 /compact 生效（ADR 0017）。
+      // 每次压缩读取一次保留轮数，作为目标上限按预算自适应降级（ADR 0017 / ADR 0047）。
       const keepRounds =
         options.compactKeepRounds?.() ?? DEFAULT_COMPACT_KEEP_ROUNDS;
       // 重试次数同样逐次读取（GLOSSARY「执行设置」，ADR 0024）：本次压缩的
       // generateText 与失败提示共用；下一次压缩按当时值重新解析
       const modelMaxRetries =
         options.modelMaxRetries?.() ?? DEFAULT_MODEL_MAX_RETRIES;
-      const history = prepareCompactHistory(
-        context.map((entry) => entry.stored),
-        keepRounds
-      );
+      const contextWindowTokens =
+        resolveContextWindowOf(profile, model) ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+      const existingCheckpoints = persistence.listCompactCheckpoints(record.id);
+      const toolCalls = persistence.listToolCalls(record.id);
+      const history = prepareCompactHistory({
+        messages: allMessages,
+        checkpoints: existingCheckpoints,
+        toolCalls,
+        keepRounds,
+        contextWindowTokens,
+      });
       signal?.throwIfAborted();
       busy = true;
+      record.status = "streaming";
       try {
-        record.status = "streaming";
-        persistence.updateTask(record.id, { status: "streaming" });
         const result = await compactHistory({
           taskId: record.id,
           history,
+          allMessages,
+          existingCheckpoints,
+          toolCalls,
+          liveSnapshot: buildLiveSnapshot(allMessages, toolCalls),
+          trigger: "manual",
+          focus,
           persistence,
           // 辅助调用使用任务选择的模型和服务端默认思考档位。
           model: () => modelFor(profile, { model }),
-          contextWindowTokens: resolveContextWindowOf(profile, model),
+          contextWindowTokens,
           maxRetries: modelMaxRetries,
           signal,
           now,
           generateId,
         });
-        context = [result.summaryMessage, ...result.keptMessages].map(
-          toContextEntry
-        );
+        record.providerProfileId = profile.id;
+        record.model = model;
         persistence.updateTask(record.id, {
           providerProfileId: profile.id,
           model,
           updatedAt: now(),
         });
         return result;
-      } catch (error) {
-        if (signal?.aborted) {
-          const message: StoredMessage = {
-            id: generateId(),
-            taskId: record.id,
-            role: "assistant",
-            content: "压缩已中断，原有历史已保留。",
-            aborted: true,
-            createdAt: now(),
-          };
-          persistence.insertMessage(message);
-          context.push(toContextEntry(message));
-        }
-        throw error;
       } finally {
         busy = false;
         record.status = "idle";
-        persistence.updateTask(record.id, { status: "idle" });
       }
     },
   };

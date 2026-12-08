@@ -13,6 +13,7 @@ import {
 } from "../../src/tools/result-snapshot";
 import type { GoalRecord, GoalVerificationRecord } from "../../src/goal/types";
 import type {
+  CompactCheckpointRecord,
   SubagentMessageRecord,
   SubagentRecord,
   SubagentToolCallRecord,
@@ -1851,6 +1852,396 @@ describe("TaskPersistence 单任务永久删除（ADR 0040）", () => {
     verify.close();
     // 重复删除幂等：记录已不存在时返回空数组
     expect(store.removeTasks(["task-1"])).toEqual([]);
+    store.close();
+  });
+});
+
+describe("TaskPersistence 双坐标压缩检查点与全量历史检索（ADR 0047，票 01）", () => {
+  function checkpointRow(
+    overrides: Partial<CompactCheckpointRecord> = {}
+  ): CompactCheckpointRecord {
+    return {
+      id: "cp-1",
+      taskId: "task-1",
+      trigger: "manual",
+      focus: "重点保留登录排查结论",
+      summary:
+        "## 目标与用户约束\n- 修复登录\n\n## 已完成工作与关键产物\n- 定位 401\n\n## 关键决策与已排除路径\n- 排除 cookie 过期\n\n## 未决事项与下一步\n- 补回归测试",
+      retainedFrom: {
+        boundary: "turn",
+        messageId: "m-3",
+      },
+      afterMessageId: "m-4",
+      messagesCompacted: 2,
+      toolRoundsCompacted: 1,
+      keptRounds: 1,
+      contextTokensBefore: 12_000,
+      contextTokensAfter: 3_200,
+      createdAt: "2026-11-10T08:05:00.000Z",
+      ...overrides,
+    };
+  }
+
+  it("跨轮与单回合中途双坐标检查点原样往返，原始消息与工具调用零删除零归档", () => {
+    const dbPath = tempDbPath();
+    const store = createSqliteTaskStore(dbPath);
+    store.insertTask(taskRecord());
+    store.insertMessage(
+      message({
+        id: "m-1",
+        role: "user",
+        content: "早期问题：排查登录 401",
+        createdAt: "2026-11-10T08:00:01.000Z",
+      })
+    );
+    store.insertToolCall({
+      id: "tc-1",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"src/auth.ts"}',
+      output: "401 token expired",
+      toolRoundId: "round-1",
+      isError: false,
+      createdAt: "2026-11-10T08:00:02.000Z",
+    });
+    store.insertMessage(
+      message({
+        id: "m-2",
+        role: "assistant",
+        content: "早期答复：已定位 src/auth.ts",
+        createdAt: "2026-11-10T08:00:03.000Z",
+      })
+    );
+    store.insertMessage(
+      message({
+        id: "m-3",
+        role: "user",
+        content: "保留轮问题",
+        createdAt: "2026-11-10T08:00:04.000Z",
+      })
+    );
+    store.insertMessage(
+      message({
+        id: "m-4",
+        role: "assistant",
+        content: "保留轮答复",
+        createdAt: "2026-11-10T08:00:05.000Z",
+      })
+    );
+
+    const crossTurn = checkpointRow();
+    const intraTurn = checkpointRow({
+      id: "cp-2",
+      trigger: "auto",
+      focus: undefined,
+      retainedFrom: {
+        boundary: "intra-turn",
+        turnMessageId: "m-5",
+        fromToolRoundId: "round-9",
+      },
+      afterMessageId: undefined,
+      turnId: "m-5",
+      afterToolRoundId: "round-8",
+      messagesCompacted: 4,
+      toolRoundsCompacted: 8,
+      keptRounds: 2,
+      contextTokensBefore: 98_000,
+      contextTokensAfter: 24_000,
+      createdAt: "2026-11-10T08:10:00.000Z",
+    });
+    store.insertCompactCheckpoint(crossTurn);
+    store.insertCompactCheckpoint(intraTurn);
+    store.close();
+
+    const reopened = createSqliteTaskStore(dbPath);
+    expect(reopened.listCompactCheckpoints("task-1")).toEqual([
+      crossTurn,
+      intraTurn,
+    ]);
+    expect(reopened.listCompactCheckpoints("unknown")).toEqual([]);
+    // 原始消息与工具记录零删除、零改标归档
+    expect(reopened.listMessages("task-1").map((m) => m.id)).toEqual([
+      "m-1",
+      "m-2",
+      "m-3",
+      "m-4",
+    ]);
+    expect(reopened.compactedMessages("task-1", 0).messages).toEqual([]);
+    expect(reopened.listToolCalls("task-1").map((c) => c.id)).toEqual(["tc-1"]);
+    reopened.close();
+  });
+
+  it("旧库迁移与只读兼容：无 compact_checkpoints 表的旧归档压缩库升级后仍可分页回看旧原文", () => {
+    const dbPath = tempDbPath();
+    const raw = new DatabaseSync(dbPath);
+    raw.exec(`
+      CREATE TABLE tasks (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        workspace_path TEXT NOT NULL,
+        provider_profile_id TEXT,
+        model TEXT,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE messages (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        compacted INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE compact_records (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        messages_compacted INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      INSERT INTO tasks VALUES ('legacy-compact', '旧压缩任务', 'C:\\work\\old', NULL, NULL, 'idle', '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z');
+      INSERT INTO messages VALUES ('old-1', 'legacy-compact', 'user', '升级前已归档的早期提问', '2026-11-01T00:00:01.000Z', 1);
+      INSERT INTO messages VALUES ('old-summary', 'legacy-compact', 'compact-summary', '旧版顶部摘要', '2026-11-01T00:00:02.000Z', 0);
+      INSERT INTO compact_records VALUES ('old-c1', 'legacy-compact', '旧版顶部摘要', 1, '2026-11-01T00:00:02.000Z');
+    `);
+    raw.close();
+
+    const store = createSqliteTaskStore(dbPath);
+    expect(store.compactedMessages("legacy-compact", 0)).toMatchObject({
+      messages: [{ id: "old-1", content: "升级前已归档的早期提问" }],
+      nextOffset: null,
+    });
+    expect(store.listCompacts("legacy-compact")).toHaveLength(1);
+    expect(store.listCompactCheckpoints("legacy-compact")).toEqual([]);
+    // 升级后可在同一任务上追加新式双坐标检查点
+    store.insertCompactCheckpoint(
+      checkpointRow({
+        id: "cp-new",
+        taskId: "legacy-compact",
+        retainedFrom: { boundary: "turn", messageId: null },
+        afterMessageId: "old-summary",
+      })
+    );
+    expect(store.listCompactCheckpoints("legacy-compact")).toHaveLength(1);
+    store.close();
+  });
+
+  it("removeTasks 与 removeProject 级联清理任务的全部 compact_checkpoints（ADR 0040）", () => {
+    const dbPath = tempDbPath();
+    const store = createSqliteTaskStore(dbPath);
+    store.insertProject({
+      id: "proj-1",
+      name: "项目A",
+      workspacePath: "C:\\work\\proj-a",
+      createdAt: "2026-11-10T08:00:00.000Z",
+    });
+    store.insertTask(taskRecord({ id: "task-single" }));
+    store.insertTask(
+      taskRecord({
+        id: "task-proj",
+        projectId: "proj-1",
+        workspacePath: "C:\\work\\proj-a",
+      })
+    );
+    store.insertTask(
+      taskRecord({ id: "task-survivor", workspacePath: "C:\\work\\keep" })
+    );
+    store.insertCompactCheckpoint(
+      checkpointRow({ id: "cp-single", taskId: "task-single" })
+    );
+    store.insertCompactCheckpoint(
+      checkpointRow({ id: "cp-proj", taskId: "task-proj" })
+    );
+    store.insertCompactCheckpoint(
+      checkpointRow({ id: "cp-survivor", taskId: "task-survivor" })
+    );
+
+    expect(store.removeTasks(["task-single"])).toEqual(["task-single"]);
+    expect(store.removeProject("proj-1")).toEqual(["task-proj"]);
+    expect(store.listCompactCheckpoints("task-single")).toEqual([]);
+    expect(store.listCompactCheckpoints("task-proj")).toEqual([]);
+    expect(
+      store.listCompactCheckpoints("task-survivor").map((c) => c.id)
+    ).toEqual(["cp-survivor"]);
+
+    const verify = new DatabaseSync(dbPath);
+    const remaining = verify
+      .prepare("SELECT id FROM compact_checkpoints")
+      .all() as { id: string }[];
+    expect(remaining).toEqual([{ id: "cp-survivor" }]);
+    verify.close();
+    store.close();
+  });
+
+  it("searchTasks 命中检查点之前的历史非错误对话消息，且排除 error 消息", () => {
+    const store = createSqliteTaskStore(":memory:");
+    store.insertTask(taskRecord({ id: "task-1", title: "日常标题" }));
+    store.insertMessage(
+      message({
+        id: "m-pre",
+        role: "user",
+        content: "检查点之前的独家线索：天枢令牌",
+        createdAt: "2026-11-10T08:00:01.000Z",
+      })
+    );
+    store.insertMessage(
+      message({
+        id: "m-err",
+        role: "error",
+        content: "模型请求失败：独家错误码 E_NEVER_MATCH",
+        createdAt: "2026-11-10T08:00:02.000Z",
+      })
+    );
+    store.insertCompactCheckpoint(
+      checkpointRow({
+        id: "cp-1",
+        retainedFrom: { boundary: "turn", messageId: null },
+        afterMessageId: "m-pre",
+        createdAt: "2026-11-10T08:05:00.000Z",
+      })
+    );
+    store.insertMessage(
+      message({
+        id: "m-post",
+        role: "assistant",
+        content: "检查点之后的回复：瑶光方案",
+        createdAt: "2026-11-10T08:06:00.000Z",
+      })
+    );
+
+    expect(store.searchTasks("天枢令牌").map((r) => r.id)).toEqual(["task-1"]);
+    expect(store.searchTasks("瑶光方案").map((r) => r.id)).toEqual(["task-1"]);
+    expect(store.searchTasks("E_NEVER_MATCH")).toEqual([]);
+    store.close();
+  });
+
+  it("TaskManager.transcript 按时间线与锚点顺序并入跨轮及回合内 compact-checkpoint（含同毫秒时钟）", () => {
+    const store = createSqliteTaskStore(":memory:");
+    const turn1EndAt = "2026-11-10T08:00:03.000Z";
+    const turn2ToolsAt = "2026-11-10T08:00:04.000Z";
+    store.insertTask(taskRecord());
+    store.insertMessage(
+      message({
+        id: "m-1",
+        role: "user",
+        content: "第一轮问",
+        createdAt: "2026-11-10T08:00:01.000Z",
+      })
+    );
+    store.insertToolCall({
+      id: "tc-1",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"a.ts"}',
+      output: "ok",
+      toolRoundId: "r-1",
+      isError: false,
+      createdAt: "2026-11-10T08:00:02.000Z",
+    });
+    store.insertMessage(
+      message({
+        id: "m-2",
+        role: "assistant",
+        content: "第一轮答",
+        createdAt: turn1EndAt,
+      })
+    );
+    const cpCross = checkpointRow({
+      id: "cp-1",
+      retainedFrom: { boundary: "turn", messageId: null },
+      afterMessageId: "m-2",
+      createdAt: turn1EndAt,
+    });
+    store.insertCompactCheckpoint(cpCross);
+    store.insertMessage(
+      message({
+        id: "m-3",
+        role: "user",
+        content: "检查点后新问题",
+        createdAt: turn1EndAt,
+      })
+    );
+    store.insertToolCall({
+      id: "tc-2",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"b.ts"}',
+      output: "ok",
+      toolRoundId: "r-2",
+      isError: false,
+      createdAt: turn2ToolsAt,
+    });
+    const cpIntra = checkpointRow({
+      id: "cp-2",
+      trigger: "auto",
+      focus: undefined,
+      retainedFrom: {
+        boundary: "intra-turn",
+        turnMessageId: "m-3",
+        fromToolRoundId: "r-3",
+      },
+      afterMessageId: undefined,
+      turnId: "m-3",
+      afterToolRoundId: "r-2",
+      createdAt: turn2ToolsAt,
+    });
+    store.insertCompactCheckpoint(cpIntra);
+    store.insertToolCall({
+      id: "tc-3",
+      taskId: "task-1",
+      toolName: "read_file",
+      arguments: '{"path":"c.ts"}',
+      output: "ok",
+      toolRoundId: "r-3",
+      isError: false,
+      createdAt: turn2ToolsAt,
+    });
+    store.insertMessage(
+      message({
+        id: "m-4",
+        role: "assistant",
+        content: "第二轮答",
+        createdAt: "2026-11-10T08:00:05.000Z",
+      })
+    );
+
+    const manager = createTaskManager({ persistence: store });
+    expect(manager.compactCheckpoints("task-1")).toEqual([cpCross, cpIntra]);
+    expect(manager.latestCompactCheckpoint("task-1")).toEqual(cpIntra);
+    expect(manager.latestCompact("task-1")).toMatchObject({
+      id: "cp-2",
+      summary: cpIntra.summary,
+      messagesCompacted: 2,
+      stats: {
+        keptRounds: 1,
+        historyTokensBefore: 12_000,
+        historyTokensAfter: 3_200,
+      },
+    });
+    expect(
+      manager
+        .transcript("task-1")
+        .map((item) =>
+          item.kind === "message"
+            ? `message:${item.message.id}`
+            : item.kind === "tool-call"
+              ? `tool:${item.call.id}`
+              : item.kind === "compact-checkpoint"
+                ? `checkpoint:${item.checkpoint.id}`
+                : item.kind
+        )
+    ).toEqual([
+      "message:m-1",
+      "tool:tc-1",
+      "message:m-2",
+      "checkpoint:cp-1",
+      "message:m-3",
+      "tool:tc-2",
+      "checkpoint:cp-2",
+      "tool:tc-3",
+      "message:m-4",
+    ]);
     store.close();
   });
 });

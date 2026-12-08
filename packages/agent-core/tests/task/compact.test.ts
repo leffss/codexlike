@@ -4,11 +4,15 @@ import { MockLanguageModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ProviderProfile } from "../../src/provider/provider-profile";
-import { createLanguageModelFromProfile } from "../../src/index";
+import {
+  createLanguageModelFromProfile,
+  latestProposedPlan,
+} from "../../src/index";
 import { createSqliteTaskStore } from "../../src/task/persistence";
 import { createAgentTask } from "../../src/task/agent-task";
 import type { TaskEvent, TaskRecord } from "../../src/task/types";
 import { createTaskManager } from "../../src/task/manager";
+import { captureToolResult } from "../../src/tools/result-snapshot";
 import { fakeResourceSnapshot } from "./resource-fixture";
 
 /**
@@ -179,10 +183,10 @@ describe("AgentTask.compact（手动压缩）", () => {
     await expect(task.compact({ profile })).rejects.toThrow("未释放上下文空间");
     expect(persistence.listMessages("task-1")).toEqual(before);
     expect(persistence.compactedMessages("task-1", 0).messages).toEqual([]);
-    expect(persistence.listCompacts("task-1")).toEqual([]);
+    expect(persistence.listCompactCheckpoints("task-1")).toEqual([]);
   });
 
-  it("跨多次受限请求压缩超长原文，后批接续前批摘要", async () => {
+  it("跨多次受限请求压缩超长原文，后批接续前批摘要，且原消息表零归档改动", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("保留关键决定");
@@ -212,9 +216,10 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(inputs.at(-1)).toContain("保留关键决定");
     expect(inputs.every((input) => input.length < 1600)).toBe(true);
     expect(result.historyTokensAfter).toBeLessThan(result.historyTokensBefore);
-    expect(
-      persistence.compactedMessages("task-1", 0).messages[0]?.content
-    ).toBe(longText);
+    // 非破坏性检查点：长消息仍在 messages 表，不写入旧归档列 compacted=1
+    expect(persistence.listMessages("task-1")[0]?.content).toBe(longText);
+    expect(persistence.compactedMessages("task-1", 0).messages).toEqual([]);
+    expect(persistence.listCompactCheckpoints("task-1")).toHaveLength(1);
   });
 
   it("同一 Profile 下不同模型配置不同上下文窗口时，compact 按所选模型窗口分批", async () => {
@@ -247,6 +252,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     }
     await taskLarge.compact({ profile: mixedProfile, model: "large-model" });
     expect(modelLarge.doGenerateCalls.length).toBe(1);
+    expect(modelLarge.doGenerateCalls[0]?.maxOutputTokens).toBe(8192);
 
     const persistence2 = memoryStore();
     persistence2.insertTask(taskRecord());
@@ -270,10 +276,10 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(modelSmall.doGenerateCalls.length).toBeGreaterThan(1);
   });
 
-  it("重复压缩后分页返回原文，每条消息只出现一次", async () => {
+  it("重复压缩融合先前检查点摘要，全部历史消息原样保留不重复不丢失", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
-    const model = compactableModel("旧进展");
+    const model = compactableModel("阶段融合摘要：保留旧进展与新结论");
     const task = createAgentTask({
       record: taskRecord(),
       persistence,
@@ -287,21 +293,16 @@ describe("AgentTask.compact（手动压缩）", () => {
     await talkRounds(task, 2);
     const second = await task.compact({ profile });
     expect(second.compactedMessages).toBe(4);
+    // 第二次压缩输入融合了第一次检查点的摘要，且只归纳新增退出保留窗口的第 6、7 轮
+    const secondPrompt = JSON.stringify(model.doGenerateCalls.at(-1)?.prompt);
+    expect(secondPrompt).toContain("阶段融合摘要：保留旧进展与新结论");
+    expect(secondPrompt).toContain("第6轮回复");
 
-    const page = persistence.compactedMessages("task-1", 0);
-    expect(page.nextOffset).toBe(10);
-    expect(page.messages.at(-1)?.content).toBe("第5轮回复");
-    const tail = persistence.compactedMessages("task-1", 10);
-    expect(tail.nextOffset).toBeNull();
-    expect(tail.messages.map(({ role }) => role)).toEqual([
-      "user",
-      "assistant",
-      "user",
-      "assistant",
-    ]);
-    expect(
-      new Set([...page.messages, ...tail.messages].map(({ id }) => id)).size
-    ).toBe(14);
+    const allStored = persistence.listMessages("task-1");
+    expect(allStored).toHaveLength(16);
+    expect(new Set(allStored.map(({ id }) => id)).size).toBe(16);
+    expect(persistence.compactedMessages("task-1", 0).messages).toEqual([]);
+    expect(persistence.listCompactCheckpoints("task-1")).toHaveLength(2);
   });
 
   it("兼容工厂的 compact HTTP 请求不附加思考控制字段", async () => {
@@ -432,7 +433,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(restored.resourceState.last?.loaded).toEqual([]);
   });
 
-  it("压缩后当前历史是摘要和最近 3 轮，前 2 轮原文可回查", async () => {
+  it("非破坏性检查点落盘：原 5 轮消息零改动保留，检查点锚定最近 3 轮保留起点", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("此前对话的压缩摘要：修复了登录 bug。");
@@ -449,6 +450,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     });
 
     await talkRounds(task, 5);
+    const allBefore = persistence.listMessages("task-1");
 
     const result = await task.compact({ profile });
 
@@ -459,44 +461,37 @@ describe("AgentTask.compact（手动压缩）", () => {
     expect(JSON.stringify(generateCall.prompt)).toContain("第2轮回复");
     expect(JSON.stringify(generateCall.prompt)).not.toContain("第4轮问题");
 
-    // 库中消息历史 = 1 条摘要 + 最近 3 轮（6 条原文，顺序在前的是更早轮次）
+    // 库中消息历史原样保留全部 10 条消息，不插入 compact-summary 消息、不改标归档
     const stored = persistence.listMessages("task-1");
-    expect(stored).toHaveLength(7);
-    expect(stored[0]).toMatchObject({
-      role: "compact-summary",
-      content: "此前对话的压缩摘要：修复了登录 bug。",
-    });
-    expect(stored.slice(1).map((m) => m.content)).toEqual([
-      "第3轮问题",
-      "第3轮回复",
-      "第4轮问题",
-      "第4轮回复",
-      "第5轮问题",
-      "第5轮回复",
-    ]);
+    expect(stored).toEqual(allBefore);
+    expect(persistence.compactedMessages("task-1", 0).messages).toEqual([]);
 
-    // compact 记录入库
-    const compacts = persistence.listCompacts("task-1");
-    expect(compacts).toHaveLength(1);
-    expect(compacts[0]).toMatchObject({
+    // 双坐标检查点入库
+    const checkpoints = persistence.listCompactCheckpoints("task-1");
+    expect(checkpoints).toHaveLength(1);
+    expect(checkpoints[0]).toMatchObject({
       taskId: "task-1",
+      trigger: "manual",
       summary: "此前对话的压缩摘要：修复了登录 bug。",
+      retainedFrom: {
+        boundary: "turn",
+        messageId: allBefore[4]!.id,
+      },
+      afterMessageId: allBefore[9]!.id,
       messagesCompacted: 4,
+      keptRounds: 3,
+      contextTokensBefore: result.historyTokensBefore,
+      contextTokensAfter: result.historyTokensAfter,
     });
+    expect(checkpoints[0]!.contextTokensBefore).toBeGreaterThan(
+      checkpoints[0]!.contextTokensAfter
+    );
+    expect(checkpoints[0]!.contextTokensAfter).toBeGreaterThan(0);
 
     // 返回值：被压缩条数与保留轮次
     expect(result.compactedMessages).toBe(4);
     expect(result.keptMessages).toHaveLength(6);
-    expect(result.summaryMessage.role).toBe("compact-summary");
-    expect(persistence.compactedMessages("task-1", 0)).toMatchObject({
-      messages: [
-        { content: roundQuestion(1) },
-        { content: "第1轮回复" },
-        { content: "第2轮问题" },
-        { content: "第2轮回复" },
-      ],
-      nextOffset: null,
-    });
+    expect(result.checkpoint).toEqual(checkpoints[0]);
   });
 
   it("压缩后继续对话：注入模型的消息序列 = 摘要（包装 user）+ 最近 3 轮 + 新消息", async () => {
@@ -611,15 +606,16 @@ describe("AgentTask.compact（手动压缩）", () => {
       "模型请求失败（HTTP 401）"
     );
 
-    // 原历史不受损：库与 compact 记录原样
+    // 原历史不受损：库与检查点记录原样
     expect(persistence.listMessages("task-1")).toEqual(before);
-    expect(persistence.listCompacts("task-1")).toEqual([]);
+    expect(persistence.listCompactCheckpoints("task-1")).toEqual([]);
 
-    // 可重试：第二次成功，替换生效
+    // 可重试：第二次成功，追加检查点且原消息不变
     await task.compact({ profile });
-    expect(persistence.listMessages("task-1")[0]).toMatchObject({
-      role: "compact-summary",
-      content: "重试后的摘要",
+    expect(persistence.listMessages("task-1")).toEqual(before);
+    expect(persistence.listCompactCheckpoints("task-1")[0]).toMatchObject({
+      trigger: "manual",
+      summary: "重试后的摘要",
     });
   });
 
@@ -687,7 +683,7 @@ describe("AgentTask.compact（手动压缩）", () => {
     }
   });
 
-  it("历史过短（≤3 轮）：中文提示且不动库", async () => {
+  it("短小历史无可缩减空间时：中文提示拒绝且不调模型、不写检查点", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("摘要");
@@ -704,8 +700,9 @@ describe("AgentTask.compact（手动压缩）", () => {
     });
 
     await talkRounds(task, 3);
-    await expect(task.compact({ profile })).rejects.toThrow("没有可压缩的内容");
+    await expect(task.compact({ profile })).rejects.toThrow(/可压缩|可缩减/);
     expect(persistence.listMessages("task-1")).toHaveLength(6);
+    expect(persistence.listCompactCheckpoints("task-1")).toEqual([]);
     expect(model.doGenerateCalls).toHaveLength(0);
   });
 
@@ -853,12 +850,13 @@ describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
     const prompt = JSON.stringify(model.doGenerateCalls[0]!.prompt);
     expect(prompt).toContain("第1轮问题");
     expect(prompt).not.toContain("回拨后的第四轮");
-    expect(persistence.listMessages(record.id)[0]).toEqual(
-      result.summaryMessage
-    );
+    expect(result.checkpoint.summary).toBe("第一轮的摘要");
+    expect(persistence.listCompactCheckpoints(record.id)).toEqual([
+      result.checkpoint,
+    ]);
   });
 
-  it("保留轮次用完可压缩的用户消息后，再次压缩不会仅重写旧摘要", async () => {
+  it("保留轮次用完可压缩的用户消息且体量较小时，再次压缩不会仅重写旧摘要", async () => {
     const persistence = memoryStore();
     const record = taskRecord();
     persistence.insertTask(record);
@@ -874,19 +872,18 @@ describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
     await task.compact({ profile });
     const history = persistence.listMessages(record.id);
 
-    await expect(task.compact({ profile })).rejects.toThrow(
-      "当前历史不超过最近 3 轮"
-    );
+    await expect(task.compact({ profile })).rejects.toThrow(/可压缩|可缩减/);
     const restoredTask = createAgentTask({ ...options, history });
     await expect(restoredTask.compact({ profile })).rejects.toThrow(
-      "当前历史不超过最近 3 轮"
+      /可压缩|可缩减/
     );
 
     expect(model.doGenerateCalls).toHaveLength(1);
     expect(persistence.listMessages(record.id)).toEqual(history);
+    expect(persistence.listCompactCheckpoints(record.id)).toHaveLength(1);
   });
 
-  it("注入低值保留轮数：当前历史只带指定轮数的原始对话", async () => {
+  it("注入低值保留轮数：后续模型上下文只保留指定轮数的原始对话，原消息表不删", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
     const model = compactableModel("压缩摘要。");
@@ -902,16 +899,14 @@ describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
     await talkRounds(task, 5);
     const result = await task.compact({ profile });
 
-    // 保留轮数 = 1：库中 = 摘要 + 第 5 轮（2 条原文）；被压缩的是前 4 轮
+    // 原消息表完整保留 10 条；检查点保留最近 1 轮（第 5 轮 2 条），归纳前 4 轮（8 条）
     const stored = persistence.listMessages("task-1");
-    expect(stored).toHaveLength(3);
-    expect(stored[0]).toMatchObject({ role: "compact-summary" });
-    expect(stored.slice(1).map((m) => m.content)).toEqual([
+    expect(stored).toHaveLength(10);
+    expect(result.compactedMessages).toBe(8);
+    expect(result.keptMessages.map((m) => m.content)).toEqual([
       "第5轮问题",
       "第5轮回复",
     ]);
-    expect(result.compactedMessages).toBe(8);
-    expect(result.keptMessages).toHaveLength(2);
     // 压缩请求包含被压缩的前 4 轮、不含保留的第 5 轮
     const generateCall = model.doGenerateCalls.at(-1)!;
     expect(JSON.stringify(generateCall.prompt)).toContain("第4轮回复");
@@ -947,32 +942,162 @@ describe("AgentTask.compact 保留轮数注入（执行设置票 03）", () => {
     expect(reads).toBe(2);
   });
 
-  it("历史不超过注入轮数：错误提示携带注入值（文案结构不变，数字动态化）", async () => {
-    const persistence = memoryStore();
-    persistence.insertTask(taskRecord());
-    const model = compactableModel("摘要");
-    const task = createAgentTask({
+  it("自适应保留轮数降级：仅有 1–2 个超大轮次或最近 N 轮超出安全预算时自动缩减保留轮数完成压缩", async () => {
+    // 场景 A：总轮数仅 2 轮（< 默认保留 3 轮），但第 1 轮含大体积内容 → 自动降级为保留 1 轮完成压缩
+    const persistenceA = memoryStore();
+    persistenceA.insertTask(taskRecord());
+    const modelA = compactableModel("大体积首轮摘要");
+    const taskA = createAgentTask({
       record: taskRecord(),
-      persistence,
-      history: [],
-      languageModelFor: () => model,
+      persistence: persistenceA,
+      languageModelFor: () => modelA,
       now: fakeClock(),
-      compactKeepRounds: () => 5,
+      compactKeepRounds: () => 3,
     });
+    for await (const _event of taskA.sendMessage({
+      text: `首轮大日志排查：\n${"报错堆栈与文件上下文 ".repeat(220)}`,
+      profile,
+    })) {
+      // wait
+    }
+    for await (const _event of taskA.sendMessage({
+      text: "第二轮短追问",
+      profile,
+    })) {
+      // wait
+    }
+    const resA = await taskA.compact({ profile });
+    expect(resA.keptRounds).toBe(1);
+    expect(resA.compactedMessages).toBe(2);
+    expect(resA.keptMessages.map((m) => m.content)).toEqual([
+      "第二轮短追问",
+      "第2轮回复",
+    ]);
 
-    await talkRounds(task, 5);
-    await expect(task.compact({ profile })).rejects.toThrow(
-      "当前历史不超过最近 5 轮"
+    // 场景 B：仅 1 个超大轮次 → 自动降级为保留 0 个历史轮次（retainedFrom.messageId = null）
+    const persistenceSingle = memoryStore();
+    persistenceSingle.insertTask(taskRecord());
+    const modelSingle = compactableModel("单轮超大历史摘要");
+    const taskSingle = createAgentTask({
+      record: taskRecord(),
+      persistence: persistenceSingle,
+      languageModelFor: () => modelSingle,
+      now: fakeClock(),
+      compactKeepRounds: () => 3,
+    });
+    for await (const _event of taskSingle.sendMessage({
+      text: `单轮超大排查：\n${"大型构建输出与诊断记录 ".repeat(220)}`,
+      profile,
+    })) {
+      // wait
+    }
+    const resSingle = await taskSingle.compact({ profile });
+    expect(resSingle.keptRounds).toBe(0);
+    expect(resSingle.checkpoint.retainedFrom).toEqual({
+      boundary: "turn",
+      messageId: null,
+    });
+    // 保留 0 轮后继续发新消息：模型只收到检查点摘要 + 新消息，不含已压缩的超长首轮原文
+    for await (const _event of taskSingle.sendMessage({
+      text: "单轮压缩后继续",
+      profile,
+    })) {
+      // wait
+    }
+    const postSinglePrompt = modelSingle.doStreamCalls.at(-1)!.prompt;
+    expect(postSinglePrompt.map((m) => m.role)).toEqual([
+      "system",
+      "user",
+      "user",
+    ]);
+    expect(textOf(postSinglePrompt[1]!.content)).toContain("单轮超大历史摘要");
+    expect(textOf(postSinglePrompt[2]!.content)).toBe("单轮压缩后继续");
+
+    // 场景 C：4 轮对话但最近 3 轮超出小窗口压缩后安全预算 → 自动缩减实际保留轮数
+    const persistenceC = memoryStore();
+    persistenceC.insertTask(taskRecord());
+    const constrainedProfile: ProviderProfile = {
+      ...profile,
+      models: [{ id: "glm-4.7", contextWindowTokens: 4096 }],
+    };
+    const modelC = compactableModel("小窗预算降级摘要");
+    const taskC = createAgentTask({
+      record: taskRecord(),
+      persistence: persistenceC,
+      languageModelFor: () => modelC,
+      now: fakeClock(),
+      compactKeepRounds: () => 3,
+    });
+    for (const text of [
+      "第1轮短消息",
+      `第2轮超大消息：${"超长配置与分析结果 ".repeat(350)}`,
+      "第3轮短消息",
+      "第4轮短消息",
+    ]) {
+      for await (const _event of taskC.sendMessage({
+        text,
+        profile: constrainedProfile,
+      })) {
+        // wait
+      }
+    }
+    const resC = await taskC.compact({ profile: constrainedProfile });
+    expect(resC.keptRounds).toBeLessThan(3);
+    expect(
+      resC.keptMessages.some((m) => m.content.includes("第2轮超大消息"))
+    ).toBe(false);
+
+    // 场景 D：总轮数 3 轮（≤ 默认保留 3 轮），第 1/3 轮极短、第 2 轮极大 → 自动降级为保留第 3 轮（归纳前 2 轮）
+    const persistenceD = memoryStore();
+    persistenceD.insertTask(taskRecord());
+    const modelD = compactableModel("中段超大轮次摘要");
+    const taskD = createAgentTask({
+      record: taskRecord(),
+      persistence: persistenceD,
+      languageModelFor: () => modelD,
+      now: fakeClock(),
+      compactKeepRounds: () => 3,
+    });
+    for (const text of [
+      "短第1轮",
+      `中段超大第2轮：${"大体积日志与分析 ".repeat(220)}`,
+      "短第3轮",
+    ]) {
+      for await (const _event of taskD.sendMessage({ text, profile })) {
+        // wait
+      }
+    }
+    const resD = await taskD.compact({ profile });
+    expect(resD.keptRounds).toBe(1);
+    expect(resD.keptMessages.map((m) => m.content)).toEqual([
+      "短第3轮",
+      "第3轮回复",
+    ]);
+    expect(resD.checkpoint.contextTokensBefore).toBe(resD.historyTokensBefore);
+    expect(resD.checkpoint.contextTokensAfter).toBe(resD.historyTokensAfter);
+    expect(resD.checkpoint.contextTokensBefore).toBeGreaterThan(
+      resD.checkpoint.contextTokensAfter
     );
-    expect(model.doGenerateCalls).toHaveLength(0);
   });
 });
 
-describe("compact 与工具调用记录的合并融合（工单 03+08）", () => {
-  it("压缩落地时同步清理被压缩轮次的工具调用记录（保留轮次的不动）", async () => {
+describe("非破坏性检查点：工具轨迹、/compact <要求>、中断零污染与活跃现场快照（ADR 0047，票 01）", () => {
+  it("压缩落地不删除任何历史工具调用，压缩器输入纳入旧轮工具轨迹与文件引用摘要及四栏规范，且保留轮附带轻量确定性工具轨迹简表", async () => {
     const persistence = memoryStore();
     persistence.insertTask(taskRecord());
-    const summary = "含工具调用的压缩摘要";
+    const summary = [
+      "## 目标与用户约束",
+      "- 修复 auth.ts 登录 401",
+      "",
+      "## 已完成工作与关键产物",
+      "- 读取 src/auth.ts 并运行测试",
+      "",
+      "## 关键决策与已排除路径",
+      "- 排除 session cookie 过期假说",
+      "",
+      "## 未决事项与下一步",
+      "- 补充 token 刷新单测",
+    ].join("\n");
     const model = new MockLanguageModelV4({
       doStream: async () => ({ stream: textStream(["回复"]) }),
       doGenerate: async () => ({
@@ -990,64 +1115,341 @@ describe("compact 与工具调用记录的合并融合（工单 03+08）", () =>
         warnings: [],
       }),
     });
+    const clock = fakeClock();
     const task = createAgentTask({
       record: taskRecord(),
       persistence,
       history: [],
       languageModelFor: () => model,
-      now: fakeClock(),
-      generateId: (() => {
-        let n = 0;
-        return () => `id-${++n}`;
-      })(),
+      now: clock,
+      compactKeepRounds: () => 2,
     });
 
-    // 5 轮对话，第 1、2 轮带工具调用记录（模拟 03 的 insertToolCall）
-    for (let i = 1; i <= 5; i += 1) {
-      for await (const event of task.sendMessage({
-        text: roundQuestion(i),
-        profile,
-      })) {
-        expect(event.type).not.toBe("error");
-      }
+    for await (const _e of task.sendMessage({
+      text: roundQuestion(1),
+      profile,
+      mentions: [
+        {
+          path: "src/auth.ts",
+          content: "export function verifyToken() { return false; }\n".repeat(
+            40
+          ),
+        },
+      ],
+    })) {
+      // round 1
     }
-    const stored = persistence.listMessages("task-1");
-    const secondRoundEndAt = stored.filter((m) => m.role === "assistant")[1]!
-      .createdAt;
+    const afterRound1 = persistence.listMessages("task-1");
     persistence.insertToolCall({
-      id: "tc-1",
+      id: "tc-old-1",
       taskId: "task-1",
-      toolName: "read_file",
-      arguments: "{}",
-      output: "第1轮的读取结果",
-      isError: false,
-      createdAt: secondRoundEndAt,
+      toolName: "run_terminal_command",
+      arguments: '{"command":"pnpm test auth"}',
+      output: "FAIL src/auth.test.ts: Expected 200, received 401",
+      toolRoundId: "tr-old-1",
+      isError: true,
+      createdAt: afterRound1[0]!.createdAt,
     });
-    persistence.insertToolCall({
-      id: "tc-2",
-      taskId: "task-1",
-      toolName: "read_file",
-      arguments: "{}",
-      output: "第2轮的读取结果",
-      isError: false,
-      createdAt: secondRoundEndAt,
-    });
-    // 保留轮次（第 3 轮内）的工具调用：晚于第 3 轮 user 消息
-    persistence.insertToolCall({
-      id: "tc-3",
-      taskId: "task-1",
-      toolName: "grep",
-      arguments: "{}",
-      output: "第3轮的搜索结果",
-      isError: false,
-      createdAt: stored.filter((m) => m.role === "user")[3]!.createdAt,
-    });
-    expect(persistence.listToolCalls("task-1")).toHaveLength(3);
 
-    await task.compact({ profile });
+    for await (const _e of task.sendMessage({ text: "第2轮问题", profile })) {
+      // round 2 (kept)
+    }
+    const afterRound2 = persistence.listMessages("task-1");
+    const bigToolSaved = captureToolResult(
+      persistence,
+      {
+        id: "tc-kept-2",
+        taskId: "task-1",
+        toolName: "read_file",
+        arguments: '{"path":"src/token-refresh.ts"}',
+        output: "",
+        toolRoundId: "tr-kept-2",
+        isError: false,
+        createdAt: afterRound2[2]!.createdAt,
+      },
+      {
+        output: "大体积投影输出\n".repeat(300),
+        isError: false,
+        captured: {
+          output: "完整文件内容\n".repeat(1000),
+          completeness: "complete",
+        },
+      }
+    );
+    persistence.insertToolCall(bigToolSaved);
 
-    // 被压缩轮次（1、2）的工具调用清理；保留轮次（3）的不动
-    const remaining = persistence.listToolCalls("task-1");
-    expect(remaining.map((call) => call.id)).toEqual(["tc-3"]);
+    for await (const _e of task.sendMessage({ text: "第3轮问题", profile })) {
+      // round 3 (kept)
+    }
+
+    const compacted = await task.compact({
+      profile,
+      focus: "重点保留 auth.test.ts 的 401 报错结论",
+    });
+
+    // 1) 所有历史工具调用记录零删除
+    expect(persistence.listToolCalls("task-1").map((c) => c.id)).toEqual([
+      "tc-old-1",
+      "tc-kept-2",
+    ]);
+    expect(compacted.checkpoint.focus).toBe(
+      "重点保留 auth.test.ts 的 401 报错结论"
+    );
+    expect(compacted.checkpoint.toolRoundsCompacted).toBe(1);
+
+    // 2) 压缩请求携带四栏结构规范、用户重点保留要求、文件引用路径规模摘要与旧轮工具轨迹
+    const compactCall = model.doGenerateCalls[0]!;
+    const compactPromptJson = JSON.stringify(compactCall.prompt);
+    expect(compactPromptJson).toContain("目标与用户约束");
+    expect(compactPromptJson).toContain("已完成工作与关键产物");
+    expect(compactPromptJson).toContain("关键决策与已排除路径");
+    expect(compactPromptJson).toContain("未决事项与下一步");
+    expect(compactPromptJson).toContain(
+      "重点保留 auth.test.ts 的 401 报错结论"
+    );
+    expect(compactPromptJson).toContain("src/auth.ts");
+    expect(compactPromptJson).toContain("pnpm test auth");
+    expect(compactPromptJson).toContain("Expected 200, received 401");
+
+    // 3) 压缩后继续对话：保留的第 2 轮附带受预算封顶的 <turn-tool-trajectory>（含工具名、路径与快照 ref，不重放大体积输出）
+    for await (const _e of task.sendMessage({ text: "压缩后发问", profile })) {
+      // round 4
+    }
+    const postStreamPrompt = model.doStreamCalls.at(-1)!.prompt;
+    const round2AssistantMsg = postStreamPrompt.find(
+      (m) =>
+        m.role === "assistant" &&
+        textOf(m.content).includes("<turn-tool-trajectory>")
+    );
+    expect(round2AssistantMsg).toBeDefined();
+    const trajectoryText = textOf(round2AssistantMsg!.content);
+    expect(trajectoryText).toContain("src/token-refresh.ts");
+    expect(trajectoryText).toContain(bigToolSaved.snapshot!.ref);
+    expect(trajectoryText).not.toContain("大体积投影输出\n大体积投影输出");
+    expect(Buffer.byteLength(trajectoryText, "utf8")).toBeLessThan(2500);
+  });
+
+  it("点击停止中断手动 /compact 时立即恢复空闲，零检查点、零伪造助手消息写入历史或后续模型上下文", async () => {
+    const persistence = memoryStore();
+    persistence.insertTask(taskRecord());
+    const controller = new AbortController();
+    let streamCall = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        streamCall += 1;
+        return { stream: textStream([`第${streamCall}轮回复`]) };
+      },
+      doGenerate: async ({ abortSignal }) => {
+        await new Promise<never>((_, reject) => {
+          abortSignal?.addEventListener(
+            "abort",
+            () => reject(abortSignal.reason ?? new Error("Aborted")),
+            { once: true }
+          );
+        });
+        throw new Error("unreachable");
+      },
+    });
+    const task = createAgentTask({
+      record: taskRecord(),
+      persistence,
+      languageModelFor: () => model,
+      now: fakeClock(),
+    });
+    await talkRounds(task, 4);
+    const messagesBefore = persistence.listMessages("task-1");
+
+    const compactPromise = task.compact({
+      profile,
+      signal: controller.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    controller.abort();
+
+    await expect(compactPromise).rejects.toThrow();
+    // 绝不向 messages 表插入任何伪造的 assistant aborted 消息，也不写检查点
+    expect(persistence.listMessages("task-1")).toEqual(messagesBefore);
+    expect(persistence.listCompactCheckpoints("task-1")).toEqual([]);
+    expect(task.record.status).toBe("idle");
+
+    // 后续正常发消息时，模型请求中绝无「压缩已中断」伪造文本
+    for await (const _e of task.sendMessage({
+      text: "继续正常对话",
+      profile,
+    })) {
+      // ok
+    }
+    expect(JSON.stringify(model.doStreamCalls.at(-1)?.prompt)).not.toContain(
+      "压缩已中断"
+    );
+  });
+
+  it("检查点后续请求确定性携带活跃现场快照（未截断工作计划、存活终端、活跃目标、以及被压入检查点前仍未实施的 <proposed_plan>）", async () => {
+    const persistence = memoryStore();
+    const model = compactableModel("四栏压缩摘要正文");
+    const runningTerminals = [
+      {
+        sessionId: "term-alive-1",
+        taskId: "",
+        name: "dev-server",
+        shell: "powershell" as const,
+        origin: "agent" as const,
+        status: "running" as const,
+        title: "pnpm dev (port 5173)",
+        titleSource: "auto" as const,
+        createdAt: "2026-11-11T08:00:01.000Z",
+      },
+      {
+        sessionId: "term-exited-2",
+        taskId: "",
+        name: "old-build",
+        shell: "powershell" as const,
+        origin: "user" as const,
+        status: "exited" as const,
+        exitCode: 0,
+        exitedAt: "2026-11-11T08:00:02.000Z",
+        createdAt: "2026-11-11T08:00:00.000Z",
+      },
+    ];
+    const manager = createTaskManager({
+      persistence,
+      languageModelFor: () => model,
+      now: fakeClock(),
+      compactKeepRounds: () => 0,
+      terminalSessions: {
+        sessionsFor: (taskId) =>
+          runningTerminals.map((s) => ({ ...s, taskId })),
+      },
+    });
+    const task = manager.create({ workspacePath: "C:/work/demo" });
+
+    // 1) 写入一条超 1024 字节参数的 update_plan（tool_calls.arguments 被截断，完整参数仅在 tool_result_snapshots）
+    const manySteps = Array.from({ length: 18 }, (_, index) => ({
+      content: `步骤 ${index + 1}：校验超长模块路径 packages/agent-core/src/context/checkpoint-context-step-${index + 1}.ts`,
+      status:
+        index === 0
+          ? ("completed" as const)
+          : index === 1
+            ? ("in_progress" as const)
+            : ("pending" as const),
+    }));
+    const fullPlanArgs = JSON.stringify({ steps: manySteps });
+    expect(Buffer.byteLength(fullPlanArgs, "utf8")).toBeGreaterThan(1200);
+    const planCall = captureToolResult(
+      persistence,
+      {
+        id: "plan-call-1",
+        taskId: task.id,
+        toolName: "update_plan",
+        arguments: fullPlanArgs,
+        output: "",
+        isError: false,
+        createdAt: "2026-11-11T08:00:01.000Z",
+      },
+      { output: "工作计划已更新", isError: false }
+    );
+    persistence.insertToolCall(planCall);
+
+    // 2) 设定活跃目标（转已暂停以便测试空闲手动压缩与后续携带活跃目标现场）并记一轮完成判定
+    const goal = manager.setGoal(
+      task.id,
+      "实现非破坏性上下文压缩并通过全部测试"
+    );
+    persistence.insertGoalVerification({
+      id: "gv-1",
+      taskId: task.id,
+      goalId: goal.id,
+      round: 1,
+      passed: false,
+      outcome: "unpassed",
+      reason: "E2E 回归尚未执行",
+      nextAction: "执行 pnpm build 与 E2E 验证",
+      toolActivity: true,
+      createdAt: "2026-11-11T08:00:02.000Z",
+    });
+    manager.transitionGoal(task.id, "pause");
+
+    // 3) 写入一轮计划模式长方案（将被 compactKeepRounds=0 压入检查点之前）
+    persistence.insertMessage({
+      id: "plan-u1",
+      taskId: task.id,
+      role: "user",
+      collaborationMode: "plan",
+      content: `请先给出完整重构方案：${"背景约束说明 ".repeat(150)}`,
+      createdAt: "2026-11-11T08:00:03.000Z",
+    });
+    const verbatimPlanBody = [
+      "1. 新增 compact_checkpoints 双坐标表；",
+      "2. 组装模型请求时拼接确定性活跃现场快照；",
+      "3. 保留上方全部消息流过程段并内联渲染检查点卡片。",
+    ].join("\n");
+    persistence.insertMessage({
+      id: "plan-a1",
+      taskId: task.id,
+      role: "assistant",
+      collaborationMode: "plan",
+      content: `调查完毕，方案如下：\n<proposed_plan>\n${verbatimPlanBody}\n</proposed_plan>`,
+      createdAt: "2026-11-11T08:00:04.000Z",
+    });
+
+    // 重建恢复任务对象以加载持久化消息并执行手动 /compact
+    const freshManager = createTaskManager({
+      persistence,
+      languageModelFor: () => model,
+      now: fakeClock(),
+      compactKeepRounds: () => 0,
+      terminalSessions: {
+        sessionsFor: (taskId) =>
+          runningTerminals.map((s) => ({ ...s, taskId })),
+      },
+    });
+    const restoredTask = freshManager.get(task.id)!;
+    const compactRes = await restoredTask.compact({ profile });
+    expect(compactRes.keptRounds).toBe(0);
+
+    // 检查点不作废未实施的 <proposed_plan>
+    expect(latestProposedPlan(freshManager.messages(task.id))).toEqual({
+      messageId: "plan-a1",
+      content: verbatimPlanBody,
+    });
+
+    // 用户点击「实施计划」发出实施消息：请求必须携带完整四项活跃现场快照（含第 18 项未截断步骤与一字不差的方案原文）
+    for await (const _e of restoredTask.sendMessage({
+      text: "请实施这个计划",
+      profile,
+      collaborationMode: "default",
+    })) {
+      // implement turn
+    }
+    const implPrompt = model.doStreamCalls.at(-1)!.prompt;
+    const checkpointPromptText = textOf(implPrompt[1]!.content);
+    expect(checkpointPromptText).toContain("<compact-summary>");
+    expect(checkpointPromptText).toContain("四栏压缩摘要正文");
+    expect(checkpointPromptText).toContain("<active-context-snapshot>");
+    // 未截断的第 18 个步骤（超过 1024 字节截断线）完整出现
+    expect(checkpointPromptText).toContain("checkpoint-context-step-18.ts");
+    // 存活终端出现，已退出终端不出现
+    expect(checkpointPromptText).toContain("term-alive-1");
+    expect(checkpointPromptText).toContain("pnpm dev (port 5173)");
+    expect(checkpointPromptText).not.toContain("term-exited-2");
+    // 活跃目标及最新完成判定反馈出现
+    expect(checkpointPromptText).toContain(
+      "实现非破坏性上下文压缩并通过全部测试"
+    );
+    expect(checkpointPromptText).toContain("执行 pnpm build 与 E2E 验证");
+    // 未实施的计划模式完整方案一字不差保留
+    expect(checkpointPromptText).toContain(verbatimPlanBody);
+
+    // 实施回合完成后再发下一轮普通对话：旧方案已被实施回合覆盖，不再作为「未实施计划」重复注入
+    for await (const _e of restoredTask.sendMessage({
+      text: "下一步检查",
+      profile,
+    })) {
+      // follow-up turn
+    }
+    const nextCheckpointText = textOf(
+      model.doStreamCalls.at(-1)!.prompt[1]!.content
+    );
+    expect(nextCheckpointText).not.toContain(verbatimPlanBody);
   });
 });

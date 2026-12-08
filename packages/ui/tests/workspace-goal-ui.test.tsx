@@ -184,7 +184,20 @@ function setup(options: SetupOptions = {}) {
       })),
       send: vi.fn(async () => {}),
       interrupt: vi.fn(async () => true),
-      compact: vi.fn(async () => ({
+      compact: vi.fn<CodexLikeApi["tasks"]["compact"]>(async (taskId) => ({
+        checkpoint: {
+          id: "cp-goal-1",
+          taskId,
+          trigger: "manual",
+          summary: "摘要",
+          retainedFrom: { boundary: "turn", messageId: null },
+          messagesCompacted: 2,
+          toolRoundsCompacted: 0,
+          keptRounds: 3,
+          contextTokensBefore: 120,
+          contextTokensAfter: 80,
+          createdAt: "2026-11-12T08:00:00.000Z",
+        },
         compactedMessages: 2,
         keptRounds: 3,
         historyTokensBefore: 120,

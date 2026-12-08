@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { ProviderProfile } from "@codexlike/agent-core";
+import { SLASH_COMMANDS, type ProviderProfile } from "@codexlike/agent-core";
 
 import {
   busyCommandFeedback,
@@ -515,17 +515,32 @@ describe("busyCommandFeedback（忙时斜杠命令的本地命令反馈）", () 
 
 /** 工单 08：/compact 命令分发与 /status 已压缩文案 */
 describe("/compact（手动压缩）ui 分发", () => {
-  it("/compact → compact 动作；无任务时 needs-task", () => {
+  it("/compact 无参与带参分发；无任务时 needs-task；命令菜单提示已支持重点保留说明", () => {
     expect(planSlashCommand({ name: "compact", argument: "" }, inTask)).toEqual(
       {
         type: "compact",
       }
     );
     expect(
+      planSlashCommand(
+        { name: "compact", argument: "  重点保留登录 401 排查结论  " },
+        inTask
+      )
+    ).toEqual({
+      type: "compact",
+      focus: "重点保留登录 401 排查结论",
+    });
+    expect(
       planSlashCommand({ name: "compact", argument: "" }, inDraft)
     ).toEqual({
       type: "needs-task",
     });
+    expect(
+      busyCommandFeedback("status", { goalRunning: false, compacting: true })
+    ).toBe("命令 /status 不入队：压缩结束后可用（输入已保留）");
+    const compactDef = SLASH_COMMANDS.find((cmd) => cmd.name === "compact");
+    expect(compactDef?.argumentHint).toBeTruthy();
+    expect(compactDef?.description).not.toContain("保留最近 3 轮");
   });
 
   it("formatTaskStatus：已压缩时显示「已压缩」标记与压缩后用量", () => {
