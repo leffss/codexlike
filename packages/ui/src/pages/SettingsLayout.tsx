@@ -247,11 +247,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
         </nav>
       </aside>
       <div ref={pane} className="min-h-0 overflow-y-auto pb-8 scrollbar-live">
-        <div
-          className={`mx-auto px-4 pt-6 sm:px-10 sm:pt-10 ${
-            !searching && selected.id === "models" ? "max-w-5xl" : "max-w-4xl"
-          }`}
-        >
+        <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-10 sm:pt-10">
           {searching ? (
             <>
               <h2 className="text-2xl font-semibold tracking-tight">
