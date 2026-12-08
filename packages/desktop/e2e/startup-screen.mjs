@@ -237,7 +237,7 @@ async function testNormalColdStart() {
 
   let app;
   try {
-    const started = await launchApp({ homeDir });
+    const started = await launchApp({ homeDir, waitForReady: false });
     app = started.app;
     const window = started.window;
 
@@ -368,7 +368,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
       JSON.stringify({ bounds: savedBounds, maximized: false })
     );
 
-    const slow = await launchApp({ homeDir });
+    const slow = await launchApp({ homeDir, waitForReady: false });
     app = slow.app;
     let window = slow.window;
 
@@ -428,7 +428,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     clearDirectoryEntries(lifecycleDir);
     writeFileSync(join(lifecycleDir, "hold"), "hold");
 
-    const earlyClose = await launchApp({ homeDir });
+    const earlyClose = await launchApp({ homeDir, waitForReady: false });
     app = earlyClose.app;
     window = earlyClose.window;
 
@@ -468,7 +468,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
       JSON.stringify({ theme: "dark" })
     );
 
-    const dark = await launchApp({ homeDir });
+    const dark = await launchApp({ homeDir, waitForReady: false });
     app = dark.app;
     window = dark.window;
 
@@ -547,7 +547,11 @@ async function testHiddenSilentStartup() {
 
   let app;
   try {
-    const started = await launchApp({ homeDir, args: ["--hidden"] });
+    const started = await launchApp({
+      homeDir,
+      args: ["--hidden"],
+      waitForReady: false,
+    });
     app = started.app;
     const window = started.window;
 
@@ -595,7 +599,7 @@ async function testFatalStartupError() {
 
   let app;
   try {
-    const started = await launchApp({ homeDir });
+    const started = await launchApp({ homeDir, waitForReady: false });
     app = started.app;
     const window = started.window;
 

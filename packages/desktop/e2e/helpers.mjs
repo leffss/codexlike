@@ -751,9 +751,17 @@ export async function startMockProvider(onChat, onOther, options) {
 /**
  * 启动真实 Electron 应用（生产产物）：
  * workspaceDir 缺省为 <homeDir>/workspace；extra env 合并覆盖（如 CODEXLIKE_TAVILY_URL）。
+ * 默认等待主进程启动握手就绪且启动加载页退场卸载（ADR 0046），确保业务 IPC 与首屏交互立即可用；
+ * 仅显式观测启动加载期/早关/致命错误/--hidden 的场景传 waitForReady: false。
  * 主进程 stdout/stderr 与渲染进程 console.error 转打到测试日志（排障用）。
  */
-export async function launchApp({ homeDir, workspaceDir, env, args = [] }) {
+export async function launchApp({
+  homeDir,
+  workspaceDir,
+  env,
+  args = [],
+  waitForReady = true,
+}) {
   const fullEnv = {
     ...process.env,
     CODEXLIKE_HOME: homeDir,
@@ -786,6 +794,11 @@ export async function launchApp({ homeDir, workspaceDir, env, args = [] }) {
       console.error(`[main:err] ${String(chunk).trimEnd()}`)
     );
   const window = await app.firstWindow();
+  window.on("console", (message) => {
+    if (message.type() === "error") {
+      console.log(`[renderer console.error] ${message.text()}`);
+    }
+  });
   try {
     const paths = await app.evaluate(({ app: runtime }) => ({
       userData: runtime.getPath("userData"),
@@ -797,14 +810,38 @@ export async function launchApp({ homeDir, workspaceDir, env, args = [] }) {
         resolve(paths.sessionData) === join(expected, "session"),
       "Electron 用户数据和会话数据必须使用本场景隔离目录"
     );
+    if (waitForReady) {
+      await window.waitForLoadState("domcontentloaded");
+      const bootResult = await window.evaluate(async () => {
+        const current = await window.codexlike.application.startupState();
+        if (current.phase !== "booting") return current;
+        return await new Promise((resolveState) => {
+          let settled = false;
+          const finish = (state) => {
+            if (settled) return;
+            settled = true;
+            off();
+            resolveState(state);
+          };
+          const off = window.codexlike.application.onStartupState((next) => {
+            if (next.phase !== "booting") finish(next);
+          });
+          void window.codexlike.application.startupState().then((latest) => {
+            if (latest.phase !== "booting") finish(latest);
+          });
+        });
+      });
+      assert(
+        bootResult.phase === "ready",
+        `应用主进程启动未就绪（phase=${bootResult.phase}${bootResult.phase === "failed" ? `, error=${bootResult.error}` : ""}）`
+      );
+      await window
+        .getByTestId("startup-screen")
+        .waitFor({ state: "detached", timeout: 20_000 });
+    }
   } catch (error) {
     await closeApp(app).catch(() => {});
     throw error;
   }
-  window.on("console", (message) => {
-    if (message.type() === "error") {
-      console.log(`[renderer console.error] ${message.text()}`);
-    }
-  });
   return { app, window };
 }
