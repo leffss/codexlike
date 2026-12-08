@@ -287,26 +287,47 @@ async function main() {
     );
     console.log("[e2e] 压缩后对话请求体 = 检查点摘要 + 最近 3 轮 + 新消息");
 
-    // 9) /status：已压缩标记 + 前后估算
+    // 9) /status：已压缩标记（含触发方式与统一上下文用量变化）+ 输入框工具栏上下文用量指示器
     await composer.fill("/status");
     await composer.press("Enter");
     const statusCards = window.getByTestId("message-status");
     await statusCards.last().waitFor({ timeout: 10_000 });
     const statusText = (await statusCards.last().textContent()) ?? "";
     assert(
-      statusText.includes("已压缩"),
-      `/status 未显示已压缩标记：${statusText}`
+      statusText.includes("已压缩") && statusText.includes("手动压缩"),
+      `/status 未显示已压缩与手动压缩标记：${statusText}`
     );
     assert(statusText.includes("tokens"), "/status 未显示压缩后用量");
     assert(
-      /保留 3 轮，对话历史估算 \d+ → \d+ tokens/.test(statusText),
-      `/status 未显示保留轮数与前后估算：${statusText}`
+      /保留 3 轮，上下文用量 \d+ → \d+ tokens/.test(statusText),
+      `/status 未显示保留轮数与前后上下文用量：${statusText}`
     );
     assert(
       statusText.includes("2 条历史消息"),
       `/status 未显示压缩条数：${statusText}`
     );
-    console.log("[e2e] /status：已压缩标记与压缩后用量可见");
+    const contextIndicator = window.getByTestId("composer-context-usage");
+    await contextIndicator.waitFor({ timeout: 10_000 });
+    await contextIndicator.click();
+    const contextPopover = window.getByTestId("composer-context-usage-popover");
+    await contextPopover.waitFor({ timeout: 5_000 });
+    assert(
+      (
+        (await window
+          .getByTestId("composer-context-usage-detail")
+          .textContent()) ?? ""
+      ).includes("tokens"),
+      "输入框容量指示器浮层未展示上下文用量明细"
+    );
+    assert(
+      (
+        (await window.getByTestId("composer-compact-button").textContent()) ??
+        ""
+      ).includes("立即压缩上下文"),
+      "输入框容量指示器浮层未展示一键压缩按钮"
+    );
+    await window.keyboard.press("Escape");
+    console.log("[e2e] /status 与输入框上下文用量指示器可见且口径统一");
 
     // 10) 侧栏任务搜索：仍能命中检查点之前的第 1 轮独家线索
     await window.getByTestId("task-search-toggle").click();

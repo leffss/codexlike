@@ -5,6 +5,7 @@ import {
   COMPACT_KEEP_ROUNDS_MIN,
   CONTEXT_WARNING_PERCENT_MAX,
   CONTEXT_WARNING_PERCENT_MIN,
+  DEFAULT_AUTO_COMPACT_ENABLED,
   DEFAULT_COMPACT_KEEP_ROUNDS,
   DEFAULT_CONTEXT_WARNING_PERCENT,
   DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS,
@@ -46,13 +47,19 @@ export interface AgentSettings {
   /** 子代理工具轮次上限（10–1000，默认 200）；改动对下一次委派生效 */
   maxSubagentToolRounds: number;
   /**
-   * /compact 保留的最近原始对话轮数（1–10，默认 3）；compact 无「进行中」
-   * 状态，改动对下一次压缩生效（逐次读取，无回合快照语义）
+   * /compact 与自动压缩保留的最近原始对话轮数目标上限（1–10，默认 3；ADR 0047）；
+   * 按安全预算自适应降级，改动对下一次压缩生效（逐次读取，无回合快照语义）
    */
   compactKeepRounds: number;
   /**
-   * 上下文告警阈值，占模型上下文窗口的整数百分比（50–95，默认 80）；
-   * 告警线 = 窗口（Provider Profile 逐模型可配）× 阈值，改动即时生效
+   * 自动压缩开关（ADR 0047，局部修订 ADR 0017，默认 true）：
+   * 开启后上下文用量达到触发水位时自动执行两级减负；关闭后仅弹出高水位提醒。
+   * 存量设置文件缺失此字段时平滑补齐默认开启（true）。
+   */
+  autoCompactEnabled: boolean;
+  /**
+   * 自动压缩触发水位（关闭自动压缩时兼作高水位告警阈值），占模型上下文窗口的整数百分比
+   * （50–95，默认 80；字段名保持兼容存量配置）；触发线 = 窗口 × 水位，改动即时生效
    */
   contextWarningThresholdPercent: number;
   /**
@@ -111,6 +118,17 @@ function resolveToolRounds(value: unknown, fallback: number): number {
   return resolveIntInRange(value, TOOL_ROUNDS_MIN, TOOL_ROUNDS_MAX, fallback);
 }
 
+function resolveBoolean(value: unknown, fallback: boolean): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function validateBoolean(value: unknown, label: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error(`${label}必须是布尔值`);
+  }
+  return value;
+}
+
 /**
  * 共享写入校验（纯函数）：整数且在 [min, max] 内原样返回，否则抛按项定制
  * 的中文异常（code review 修复 2：四段结构相同的校验块提炼为单一函数）。
@@ -166,11 +184,15 @@ export function parseAgentSettingsInput(input: unknown): AgentSettings {
       COMPACT_KEEP_ROUNDS_MAX,
       "压缩保留对话轮数"
     ),
+    autoCompactEnabled: validateBoolean(
+      record["autoCompactEnabled"],
+      "自动压缩开关"
+    ),
     contextWarningThresholdPercent: validateIntInRange(
       record["contextWarningThresholdPercent"],
       CONTEXT_WARNING_PERCENT_MIN,
       CONTEXT_WARNING_PERCENT_MAX,
-      "上下文告警阈值"
+      "自动压缩触发水位"
     ),
     mcpCallTimeoutSeconds: validateIntInRange(
       record["mcpCallTimeoutSeconds"],
@@ -230,6 +252,11 @@ export function createAgentSettingsStore(options: {
         COMPACT_KEEP_ROUNDS_MIN,
         COMPACT_KEEP_ROUNDS_MAX,
         DEFAULT_COMPACT_KEEP_ROUNDS
+      ),
+      // 存量设置文件无 autoCompactEnabled 字段时平滑补齐默认开启（ADR 0047）
+      autoCompactEnabled: resolveBoolean(
+        parsed.autoCompactEnabled,
+        DEFAULT_AUTO_COMPACT_ENABLED
       ),
       contextWarningThresholdPercent: resolveIntInRange(
         parsed.contextWarningThresholdPercent,
@@ -293,11 +320,15 @@ export function createAgentSettingsStore(options: {
         COMPACT_KEEP_ROUNDS_MAX,
         "压缩保留对话轮数"
       );
+      const autoCompactEnabled = validateBoolean(
+        input.autoCompactEnabled,
+        "自动压缩开关"
+      );
       const contextWarningThresholdPercent = validateIntInRange(
         input.contextWarningThresholdPercent,
         CONTEXT_WARNING_PERCENT_MIN,
         CONTEXT_WARNING_PERCENT_MAX,
-        "上下文告警阈值"
+        "自动压缩触发水位"
       );
       const mcpCallTimeoutSeconds = validateIntInRange(
         input.mcpCallTimeoutSeconds,
@@ -327,6 +358,7 @@ export function createAgentSettingsStore(options: {
         maxToolRounds,
         maxSubagentToolRounds,
         compactKeepRounds,
+        autoCompactEnabled,
         contextWarningThresholdPercent,
         mcpCallTimeoutSeconds,
         mcpConnectTimeoutSeconds,

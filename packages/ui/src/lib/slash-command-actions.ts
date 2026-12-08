@@ -1,4 +1,5 @@
 import {
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
   fuzzyMatch,
   modelDisplayNameOf,
   modelIdOf,
@@ -203,20 +204,33 @@ export function formatTaskStatus(status: TaskStatusInfo): string {
       : `${agents.sources.length} 个来源${
           agents.truncated ? "（总量超 32 KiB 已截断）" : ""
         }`;
+  const windowTokens =
+    status.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
+  const usagePercent = Math.round(
+    (status.estimatedContextTokens / windowTokens) * 100
+  );
+  const usageSourceLabel =
+    status.contextUsage?.source === "calibrated" ? "真实输入校准" : "全量估算";
+  const triggerLabel =
+    status.compacted?.trigger === "auto"
+      ? "自动压缩"
+      : status.compacted?.trigger === "manual"
+        ? "手动压缩"
+        : null;
   const compacted =
     status.compacted === null
       ? "未压缩"
-      : `已压缩（${status.compacted.at.replace("T", " ").slice(0, 19)}，压缩了 ${status.compacted.messagesCompacted} 条历史消息）`;
+      : `已压缩（${status.compacted.at.replace("T", " ").slice(0, 19)}${triggerLabel ? `，${triggerLabel}` : ""}，压缩了 ${status.compacted.messagesCompacted} 条历史消息）`;
   const compactStats = status.compacted?.stats;
   return [
     "任务状态（/status）",
     `模型：${model}`,
-    `上下文用量（估算）：约 ${status.estimatedContextTokens} tokens（${status.messageCount} 条消息 + 系统提示）`,
+    `上下文用量：${status.estimatedContextTokens} / ${windowTokens} tokens（${usagePercent}%，${usageSourceLabel}；${status.messageCount} 条消息 + 系统提示与工具）`,
     `任务用量：输入 ${status.usage.inputTokens} / 输出 ${status.usage.outputTokens} tokens（其中子代理 输入 ${status.usage.subagentInputTokens} / 输出 ${status.usage.subagentOutputTokens}）`,
     `压缩状态：${compacted}`,
     ...(compactStats
       ? [
-          `最近一次压缩：保留 ${compactStats.keptRounds} 轮，对话历史估算 ${compactStats.historyTokensBefore} → ${compactStats.historyTokensAfter} tokens`,
+          `最近一次压缩：${triggerLabel ? `${triggerLabel}，` : ""}保留 ${compactStats.keptRounds} 轮，上下文用量 ${compactStats.historyTokensBefore} → ${compactStats.historyTokensAfter} tokens`,
         ]
       : []),
     `AGENTS.md：${agentsMd}`,

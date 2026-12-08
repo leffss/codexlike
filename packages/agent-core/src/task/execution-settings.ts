@@ -43,18 +43,30 @@ export const COMPACT_KEEP_ROUNDS_MIN = 1;
 export const COMPACT_KEEP_ROUNDS_MAX = 10;
 
 /**
- * 上下文告警阈值的默认值，以占上下文窗口的整数百分比存储（现状 0.8 = 80%，
- * 执行设置票 03 起用户可调）。占比与 Provider Profile 的逐模型 contextWindowTokens
- * 叠加：告警线 = 窗口 × 阈值。UI 以百分比呈现，消费点换算为占比。
+ * 自动压缩开关默认值（ADR 0047，局部修订 ADR 0017）：默认开启；开启后上下文用量
+ * 达到触发水位时自动执行两级压缩，关闭时仅在达到水位时弹出高水位提醒。
+ */
+export const DEFAULT_AUTO_COMPACT_ENABLED = true;
+
+/**
+ * 上下文告警阈值 / 自动压缩触发水位的默认值，以占上下文窗口的整数百分比存储
+ * （现状 0.8 = 80%，执行设置票 03 起用户可调，ADR 0047 演进为自动压缩触发水位）。
+ * 占比与 Provider Profile 的逐模型 contextWindowTokens 叠加：触发线 = 窗口 × 水位。
  */
 export const DEFAULT_CONTEXT_WARNING_PERCENT = 80;
 
+/** 自动压缩触发水位默认百分比（与 DEFAULT_CONTEXT_WARNING_PERCENT 同源，防数字分叉） */
+export const DEFAULT_AUTO_COMPACT_THRESHOLD_PERCENT =
+  DEFAULT_CONTEXT_WARNING_PERCENT;
+
 /**
- * 上下文告警阈值的设置层合法范围（百分比整数；设置页/存储校验用）：
- * 下界 50 防过早打扰，上界 95 保证告警在耗尽前仍留有处理余地。
+ * 上下文告警阈值 / 自动压缩触发水位的设置层合法范围（百分比整数；设置页/存储校验用）：
+ * 下界 50 防过早触发，上界 95 保证耗尽前仍留有压缩余地。
  */
 export const CONTEXT_WARNING_PERCENT_MIN = 50;
 export const CONTEXT_WARNING_PERCENT_MAX = 95;
+export const AUTO_COMPACT_THRESHOLD_PERCENT_MIN = CONTEXT_WARNING_PERCENT_MIN;
+export const AUTO_COMPACT_THRESHOLD_PERCENT_MAX = CONTEXT_WARNING_PERCENT_MAX;
 
 /**
  * 终端命令超时默认值（秒，执行设置票04）：工具层乘 1000 换算毫秒消费，

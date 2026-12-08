@@ -8,6 +8,26 @@ import type {
   AgentResourceSnapshot,
   TaskResourceState,
 } from "../context/resource-types";
+import { assembleCheckpointModelContext } from "../context/checkpoint-context";
+import {
+  buildOverheadSignature,
+  computeContextUsage,
+  estimateModelMessagesTokens,
+  estimateToolsSchemaTokens,
+  type ContextUsageSnapshot,
+} from "../context/context-usage";
+import { estimateTokens } from "../context/tokens";
+import { createQuestionsTool } from "../interaction/questions";
+import {
+  createUpdatePlanTool,
+  PLAN_USAGE_POLICY,
+  TOOL_STYLE_POLICY,
+} from "../tools/update-plan";
+import {
+  SPAWN_TERMINAL,
+  TERMINAL_USAGE_POLICY,
+} from "../tools/terminal-sessions";
+import { SUBAGENT_DELEGATION_POLICY, type SubagentsConfig } from "./subagent";
 import { taskUsageTokens } from "../goal/budget";
 import {
   GOAL_STATUS_NAMES,
@@ -48,6 +68,7 @@ import type { ApprovalMode } from "./approval";
 import { DEFAULT_MODEL_MAX_RETRIES } from "./execution-settings";
 import type { TaskPersistence } from "./persistence";
 import {
+  createReadToolResultTool,
   readToolResultPage,
   previewDelegation,
   previewToolArguments,
@@ -57,7 +78,6 @@ import type { ToolResultPage } from "../tools/types";
 import type { TaskSearchResult } from "./search";
 import { settleTaskUsage } from "./usage";
 import { workbenchKey } from "./workbench-state";
-import type { SubagentsConfig } from "./subagent";
 import type {
   CompactCheckpointRecord,
   CompactRecord,
@@ -100,6 +120,16 @@ export interface CreateTaskManagerOptions {
    * 未注入用默认 2（与 SDK 默认一致）。
    */
   modelMaxRetries?: () => number;
+  /**
+   * 自动压缩开关的逐次解析取值函数（ADR 0047，局部修订 ADR 0017）：
+   * 原样透传给每个任务的 createAgentTask，在每次模型调用前低开销查询（不跨 IPC）。
+   */
+  autoCompactEnabled?: () => boolean;
+  /**
+   * 自动压缩触发水位的逐次解析取值函数（百分比整数 50–95，默认 80）：
+   * 原样透传给每个任务的 createAgentTask，在每次模型调用前低开销查询。
+   */
+  autoCompactThresholdPercent?: () => number;
   /**
    * Provider Profile → 语言模型 的工厂；测试注入 mock，默认 OpenAI 兼容构造。
    * options 携带本条消息的思考档位快照（与 agent-task / subagent 的同名
@@ -228,6 +258,14 @@ export interface TaskManager {
   get(taskId: string): AgentTask | null;
   /** 只读缓存实例的运行/最近一轮摘要；未实例化任务返回空状态。 */
   resourceState(taskId: string): TaskResourceState;
+  /**
+   * 统一口径上下文用量（ADR 0047）：已实例化任务读实时锚点 + 增量（含回合内工具结果），
+   * 未实例化冷任务按系统提示 + 规范/技能目录 + 工具定义 + 检查点有效上下文做全量估算。
+   */
+  contextUsage(
+    taskId: string,
+    options?: { resourceSnapshot?: AgentResourceSnapshot }
+  ): ContextUsageSnapshot;
   /** /rename：更新标题并落库；不存在返回 null */
   rename(taskId: string, title: string): TaskRecord | null;
   /** /archive：archived=true 记归档时间，false 取消归档；不存在返回 null */
@@ -399,6 +437,8 @@ export function createTaskManager(
       toolRoundsLimit: options.toolRoundsLimit,
       compactKeepRounds: options.compactKeepRounds,
       modelMaxRetries: options.modelMaxRetries,
+      autoCompactEnabled: options.autoCompactEnabled,
+      autoCompactThresholdPercent: options.autoCompactThresholdPercent,
       systemPrompt: systemPromptFor?.(record) ?? "",
       resources:
         options.resourcesFor === undefined
@@ -882,6 +922,107 @@ export function createTaskManager(
 
     resourceState(taskId) {
       return cache.get(taskId)?.resourceState ?? { active: null, last: null };
+    },
+
+    contextUsage(taskId, query) {
+      const cached = cache.get(taskId);
+      if (cached !== undefined) {
+        return cached.contextUsage(query);
+      }
+      const record = persistence
+        .listTasks()
+        .find((candidate) => candidate.id === taskId);
+      if (record === undefined) {
+        return computeContextUsage({
+          overheadTokens: 0,
+          overheadSignature: "empty",
+          messagesTokens: 0,
+          checkpointId: null,
+          anchor: null,
+        });
+      }
+      const baseTools =
+        typeof options.tools === "function"
+          ? options.tools()
+          : (options.tools ?? []);
+      const toolsByName = new Map<string, ToolDefinition>(
+        baseTools.map((tool) => [tool.name, tool])
+      );
+      const questionsStub = createQuestionsTool(() =>
+        Promise.reject(new Error("cold-estimate"))
+      );
+      const planStub = createUpdatePlanTool();
+      if (!toolsByName.has(questionsStub.name)) {
+        toolsByName.set(questionsStub.name, questionsStub);
+      }
+      if (!toolsByName.has(planStub.name)) {
+        toolsByName.set(planStub.name, planStub);
+      }
+      toolsByName.set(
+        "read_tool_result",
+        createReadToolResultTool(persistence, taskId)
+      );
+      if (query?.resourceSnapshot) {
+        for (const tool of query.resourceSnapshot.createExecution("main")
+          .tools) {
+          if (!toolsByName.has(tool.name)) toolsByName.set(tool.name, tool);
+        }
+      }
+      const systemText = [
+        systemPromptFor?.(record) ?? "",
+        query?.resourceSnapshot?.systemPrompt ?? "",
+        PLAN_USAGE_POLICY,
+        toolsByName.has(SPAWN_TERMINAL) ? TERMINAL_USAGE_POLICY : "",
+        options.subagents !== undefined ? SUBAGENT_DELEGATION_POLICY : "",
+        TOOL_STYLE_POLICY,
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const toolsList = [...toolsByName.values()];
+      const systemTokens = estimateTokens(systemText);
+      const toolsTokens = estimateToolsSchemaTokens(toolsList);
+      const messages = persistence.listMessages(taskId);
+      const checkpoints = persistence.listCompactCheckpoints(taskId);
+      const toolCalls = persistence.listToolCalls(taskId);
+      const runningTerminals = (
+        options.terminalSessions?.sessionsFor(taskId) ??
+        persistence.listTerminalSessions(taskId)
+      ).filter((session) => session.status === "running");
+      const goal = persistence.listGoals(taskId).at(-1) ?? null;
+      const goalVerifications =
+        goal === null
+          ? []
+          : persistence
+              .listGoalVerifications(taskId)
+              .filter((item) => item.goalId === goal.id);
+      const assembled = assembleCheckpointModelContext({
+        messages,
+        checkpoints,
+        toolCalls,
+        liveSnapshot: {
+          toolCalls,
+          resolveFullToolArguments: (call) =>
+            call.snapshot?.ref
+              ? persistence.toolResultSnapshot(taskId, call.snapshot.ref)
+                  ?.arguments
+              : undefined,
+          runningTerminals,
+          goal,
+          goalVerifications,
+          priorMessagesForPlan: messages,
+        },
+      });
+      return computeContextUsage({
+        overheadTokens: systemTokens + toolsTokens,
+        overheadSignature: buildOverheadSignature({
+          systemTokens,
+          tools: toolsList,
+          toolsTokens,
+        }),
+        messagesTokens: estimateModelMessagesTokens(assembled.modelMessages),
+        checkpointId: assembled.latestCheckpoint?.id ?? null,
+        anchor: null,
+      });
     },
 
     rename(taskId, title) {

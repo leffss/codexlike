@@ -34,6 +34,7 @@ const agentSettings: AgentSettings = {
   maxToolRounds: 340,
   maxSubagentToolRounds: 240,
   compactKeepRounds: 5,
+  autoCompactEnabled: true,
   contextWarningThresholdPercent: 75,
   taskConcurrencyLimit: 4,
   modelMaxRetries: 3,

@@ -1653,6 +1653,8 @@ export function registerTaskHandlers(options: {
                 candidate.id === record.providerProfileId
             );
       const { active, last } = manager.resourceState(taskId);
+      const previewSnapshot =
+        active === null ? resourcesFor(record) : undefined;
       const resolvedModel = profile
         ? resolveModelOf(profile, record.model)
         : null;
@@ -1663,11 +1665,18 @@ export function registerTaskHandlers(options: {
         terminalSessions?.sessionsFor(taskId) ??
         manager.terminalSessions(taskId)
       ).filter((session) => session.status === "running");
+      const contextUsage = manager.contextUsage(
+        taskId,
+        previewSnapshot === undefined
+          ? undefined
+          : { resourceSnapshot: previewSnapshot }
+      );
       return buildTaskStatus({
         record,
         messages,
         checkpoints,
         toolCalls,
+        contextUsage,
         liveSnapshot:
           checkpoints.length === 0
             ? undefined
@@ -1678,7 +1687,7 @@ export function registerTaskHandlers(options: {
                 goalVerifications: manager.goalVerifications(taskId),
                 priorMessagesForPlan: messages,
               },
-        resources: active ?? resourcesFor(record).summary(),
+        resources: active ?? previewSnapshot!.summary(),
         resourcePhase: active === null ? "preview" : "active",
         lastResources: last,
         providerProfileName: profile?.name ?? null,

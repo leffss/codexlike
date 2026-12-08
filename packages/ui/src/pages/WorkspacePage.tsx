@@ -32,6 +32,7 @@ import type {
   TaskActivity,
   TaskEventEnvelope,
   TaskListItem,
+  TaskStatusInfo,
   ProjectRemoval,
 } from "@codexlike/desktop/ipc";
 import {
@@ -42,9 +43,14 @@ import {
 } from "../lib/live-task";
 
 import {
+  DEFAULT_AUTO_COMPACT_ENABLED,
+  DEFAULT_CONTEXT_WARNING_PERCENT,
+  DEFAULT_CONTEXT_WINDOW_TOKENS,
+  evaluateContextWarning,
   firstModelOf,
   goalSpentTokens,
   resolveComposerSubmission,
+  resolveContextWindowOf,
   taskUsageTokens,
   type ApprovalMode,
   type GoalRecord,
@@ -56,7 +62,7 @@ import {
   type WorkbenchTarget,
 } from "@codexlike/agent-core";
 
-import { contextWarningMessage } from "../lib/context-warning";
+import type { ComposerContextUsage } from "../components/ContextUsageIndicator";
 
 import { RailPanel } from "../components/RailPanel";
 import { useInspectionRail } from "../lib/inspection-rail";
@@ -298,8 +304,20 @@ export function WorkspacePage(props: {
    * 等待用户交互期间宿主 running 保持 true，工时含等待段（与轮次工时口径一致）。
    */
   const [runStartedAt, setRunStartedAt] = useState<number | null>(null);
-  /** /compact 压缩进行中（不可重复触发、禁用输入） */
+  /** /compact 压缩进行中（不可重复触发） */
   const [compacting, setCompacting] = useState(false);
+  /** 当前任务的最新 /status 上下文用量快照（驱动输入框工具栏容量指示器与告警联动） */
+  const [contextStatus, setContextStatus] = useState<TaskStatusInfo | null>(
+    null
+  );
+  /** 执行设置中的自动压缩开关与触发水位（随状态刷新同步） */
+  const [autoCompactConfig, setAutoCompactConfig] = useState<{
+    enabled: boolean;
+    thresholdPercent: number;
+  }>({
+    enabled: DEFAULT_AUTO_COMPACT_ENABLED,
+    thresholdPercent: DEFAULT_CONTEXT_WARNING_PERCENT,
+  });
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [recordsRevision, setRecordsRevision] = useState(0);
   const [membershipTask, setMembershipTask] = useState<TaskListItem | null>(
@@ -674,26 +692,44 @@ export function WorkspacePage(props: {
   }, []);
 
   /**
-   * 上下文告警刷新（code review 修复 2，spec 验收场景 4；执行设置票 03）：
-   * 以 /status 的 token 估算对照模型上下文窗口（Profile 可配，默认 128k）
-   * × 告警阈值——阈值来自执行设置，每次刷新逐次读取（无快照语义，设置页
-   * 保存后下一次评估即生效，默认 80%），超阈值以 toast 常驻右下角
-   * （票02；/compact 后重估自然消失）；查询失败静默不打扰。
+   * 上下文用量与高水位告警刷新（ADR 0017 / ADR 0047）：
+   * 同步读取 /status 单一口径上下文用量与执行设置（autoCompactEnabled / 触发水位），
+   * 更新工作台输入框工具栏指示器，并按规则同步右下角告警 toast：
+   * - 自动压缩开启且正常工作期间不弹出冗余手动压缩提示；
+   * - 仅在关闭自动压缩且达到水位，或刚完成压缩后（postCompact=true）仍高于水位时告警。
    */
   const refreshContextWarning = useCallback(
-    async (taskId: string) => {
+    async (taskId: string, options?: { postCompact?: boolean }) => {
       const taskRequest = taskRequestRef.current;
       const isCurrent = () =>
         currentIdRef.current === taskId &&
         taskRequestRef.current === taskRequest;
       try {
-        const status = await window.codexlike.tasks.status(taskId);
+        const [status, settings] = await Promise.all([
+          window.codexlike.tasks.status(taskId),
+          window.codexlike.agentSettings.get().catch(() => null),
+        ]);
         if (!isCurrent()) return;
+        const nextConfig = {
+          enabled: settings?.autoCompactEnabled ?? DEFAULT_AUTO_COMPACT_ENABLED,
+          thresholdPercent:
+            settings?.contextWarningThresholdPercent ??
+            DEFAULT_CONTEXT_WARNING_PERCENT,
+        };
+        setContextStatus(status);
+        setAutoCompactConfig(nextConfig);
         const message =
           status === null
             ? null
-            : await contextWarningMessage(window.codexlike, status);
-        if (!isCurrent()) return;
+            : (evaluateContextWarning(
+                status.estimatedContextTokens,
+                status.contextWindowTokens ?? undefined,
+                nextConfig.thresholdPercent / 100,
+                {
+                  autoCompactEnabled: nextConfig.enabled,
+                  postCompact: options?.postCompact,
+                }
+              )?.message ?? null);
         syncToast(
           toastState,
           "context-warning",
@@ -746,6 +782,7 @@ export function WorkspacePage(props: {
       setRestoredTerminals([]);
       setWorkspaceFiles([]);
       setResources(null);
+      setContextStatus(null);
       toastState.retract("context-warning");
       setCompacting(false);
       setFullAccessPending(false);
@@ -1056,13 +1093,19 @@ export function WorkspacePage(props: {
         ) {
           void refreshResources(taskId);
         }
-        if (
-          event.type === "compact-finished" ||
+        if (event.type === "compact-finished") {
+          void refreshContextWarning(taskId, {
+            postCompact: event.outcome === "completed",
+          });
+        } else if (event.type === "compact-checkpoint") {
+          void refreshContextWarning(taskId, { postCompact: true });
+        } else if (
+          event.type === "tool-result" ||
           event.type === "assistant-done" ||
           event.type === "assistant-aborted" ||
           event.type === "error"
         ) {
-          // 每轮回复结束（完成/中断/出错）后重估上下文告警
+          // 工具结果回填与每轮回复结束后刷新单一口径上下文用量与告警状态
           void refreshContextWarning(taskId);
         }
       }
@@ -1166,6 +1209,7 @@ export function WorkspacePage(props: {
     setGoalBusy(false);
     setWorkspaceFiles([]);
     setResources(null);
+    setContextStatus(null);
     setLoading(false);
     setStreaming(false);
     setRunStartedAt(null);
@@ -1619,6 +1663,7 @@ export function WorkspacePage(props: {
       setGoalBusy(false);
       setWorkspaceFiles([]);
       setResources(null);
+      setContextStatus(null);
       setStreaming(false);
       setRunStartedAt(null);
       setLoading(false);
@@ -1674,6 +1719,7 @@ export function WorkspacePage(props: {
       setGoalBusy(false);
       setWorkspaceFiles([]);
       setResources(null);
+      setContextStatus(null);
       setStreaming(false);
       setRunStartedAt(null);
       setLoading(false);
@@ -1853,6 +1899,109 @@ export function WorkspacePage(props: {
     }
   }
 
+  async function triggerManualCompact(focus?: string): Promise<void> {
+    if (current === null) return;
+    if (compacting) {
+      pushCommandFeedback("info", "正在压缩上下文，请等待完成…");
+      return;
+    }
+    if (selectedProfileId === "") {
+      pushCommandFeedback("info", "压缩需要先选择模型（Provider Profile）");
+      return;
+    }
+    const compactTaskId = current.id;
+    const compactGeneration = taskRequestRef.current;
+    const compactIsCurrent = () =>
+      currentIdRef.current === compactTaskId &&
+      taskRequestRef.current === compactGeneration;
+    setCompacting(true);
+    try {
+      const result =
+        focus !== undefined
+          ? await window.codexlike.tasks.compact(
+              current.id,
+              selectedProfileId,
+              selectedModel || undefined,
+              focus
+            )
+          : await window.codexlike.tasks.compact(
+              current.id,
+              selectedProfileId,
+              selectedModel || undefined
+            );
+      // 历史与运行状态由同序号终态事件更新；IPC回包只提供本地命令反馈。
+      if (!compactIsCurrent()) return;
+      pushCommandFeedback(
+        "info",
+        `已压缩 ${result.compactedMessages} 条历史消息，保留最近 ${result.keptRounds} 轮。上下文用量 ${result.historyTokensBefore.toLocaleString()} → ${result.historyTokensAfter.toLocaleString()} tokens。`
+      );
+    } catch (error) {
+      if (!compactIsCurrent()) return;
+      const message = error instanceof Error ? error.message : String(error);
+      const wasInterrupted =
+        liveRef.current?.activity.outcome === "interrupted" ||
+        /abort|已中断|已取消/i.test(message);
+      if (wasInterrupted) {
+        pushCommandFeedback("info", "已取消上下文压缩，原历史保持不变");
+      } else {
+        pushCommandFeedback(
+          "error",
+          `压缩失败：${message}（历史未受影响，可重试 /compact）`
+        );
+      }
+    } finally {
+      if (compactIsCurrent()) setCompacting(false);
+    }
+  }
+
+  /** 按选中的模型与任务状态派生工作台输入框工具栏上下文用量视图（无任务/加载前为 null） */
+  const composerContextUsage: ComposerContextUsage | null = useMemo(() => {
+    if (currentId === null || current === null || contextStatus === null) {
+      return null;
+    }
+    const selectedProfile =
+      profiles.find((item) => item.id === selectedProfileId) ?? null;
+    const effectiveWindow =
+      (selectedProfile
+        ? resolveContextWindowOf(selectedProfile, selectedModel || undefined)
+        : null) ??
+      contextStatus.contextWindowTokens ??
+      DEFAULT_CONTEXT_WINDOW_TOKENS;
+    let compactDisabledReason: string | null = null;
+    if (compacting) {
+      compactDisabledReason = "正在压缩上下文，请等待完成";
+    } else if (goal?.status === "active") {
+      compactDisabledReason =
+        "目标进行中会自动管理上下文，如需手动压缩请先暂停目标";
+    } else if (streaming) {
+      compactDisabledReason = "任务正在回复中，请等待本轮结束后再压缩";
+    } else if (current.archivedAt != null) {
+      compactDisabledReason = "任务已归档，请先恢复后再压缩";
+    } else if (selectedProfileId === "") {
+      compactDisabledReason = "请先选择模型后再压缩上下文";
+    }
+    return {
+      tokens: contextStatus.estimatedContextTokens,
+      contextWindowTokens: effectiveWindow,
+      source: contextStatus.contextUsage?.source ?? "estimated",
+      autoCompactEnabled: autoCompactConfig.enabled,
+      thresholdPercent: autoCompactConfig.thresholdPercent,
+      canCompact: compactDisabledReason === null,
+      compactDisabledReason,
+    };
+  }, [
+    currentId,
+    current,
+    contextStatus,
+    profiles,
+    selectedProfileId,
+    selectedModel,
+    compacting,
+    goal?.status,
+    streaming,
+    autoCompactConfig,
+  ]);
+
   /** 斜杠命令执行（与等效 UI 操作走同一 IPC 通道，见 slash-command-actions） */
   async function runCommand(action: SlashCommandAction) {
     switch (action.type) {
@@ -1884,59 +2033,7 @@ export function WorkspacePage(props: {
         return;
       }
       case "compact": {
-        // /compact：压缩进行中不可重复触发；模型在主进程解析（apiKey 不入渲染层）
-        if (compacting) {
-          pushCommandFeedback("info", "正在压缩上下文，请等待完成…");
-          return;
-        }
-        if (selectedProfileId === "") {
-          pushCommandFeedback("info", "压缩需要先选择模型（Provider Profile）");
-          return;
-        }
-        const compactTaskId = current!.id;
-        const compactGeneration = taskRequestRef.current;
-        const compactIsCurrent = () =>
-          currentIdRef.current === compactTaskId &&
-          taskRequestRef.current === compactGeneration;
-        setCompacting(true);
-        try {
-          const result =
-            action.focus !== undefined
-              ? await window.codexlike.tasks.compact(
-                  current!.id,
-                  selectedProfileId,
-                  selectedModel || undefined,
-                  action.focus
-                )
-              : await window.codexlike.tasks.compact(
-                  current!.id,
-                  selectedProfileId,
-                  selectedModel || undefined
-                );
-          // 历史与运行状态由同序号终态事件更新；IPC回包只提供本地命令反馈。
-          if (!compactIsCurrent()) return;
-          pushCommandFeedback(
-            "info",
-            `已压缩 ${result.compactedMessages} 条历史消息，保留最近 ${result.keptRounds} 轮。上下文估算 ${result.historyTokensBefore.toLocaleString()} → ${result.historyTokensAfter.toLocaleString()} tokens。`
-          );
-        } catch (error) {
-          if (!compactIsCurrent()) return;
-          const message =
-            error instanceof Error ? error.message : String(error);
-          const wasInterrupted =
-            liveRef.current?.activity.outcome === "interrupted" ||
-            /abort|已中断|已取消/i.test(message);
-          if (wasInterrupted) {
-            pushCommandFeedback("info", "已取消上下文压缩，原历史保持不变");
-          } else {
-            pushCommandFeedback(
-              "error",
-              `压缩失败：${message}（历史未受影响，可重试 /compact）`
-            );
-          }
-        } finally {
-          if (compactIsCurrent()) setCompacting(false);
-        }
+        await triggerManualCompact(action.focus);
         return;
       }
       case "rename": {
@@ -2825,6 +2922,8 @@ export function WorkspacePage(props: {
                       onSelectThinkingEffort={(effort) =>
                         setThinkingEffort(effort)
                       }
+                      contextUsage={composerContextUsage}
+                      onCompactContext={() => void triggerManualCompact()}
                     />
                   )}
                 </div>

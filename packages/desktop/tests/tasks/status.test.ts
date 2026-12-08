@@ -402,6 +402,62 @@ describe("buildTaskStatus 已压缩标记（工单 08）", () => {
     // 1 条检查点摘要载荷 + 保留的 2 条消息（m3, m4）
     expect(withCheckpoint.messageCount).toBe(3);
     expect(withCheckpoint.compacted?.messagesCompacted).toBe(2);
+    expect(withCheckpoint.compacted?.trigger).toBe("manual");
+  });
+
+  it("统一口径 contextUsage 透传：存在真实校准快照时 estimatedContextTokens 与 contextUsage.tokens 完全一致，且自动检查点保留 trigger=auto", () => {
+    const status = buildTaskStatus({
+      record: record(),
+      messages,
+      checkpoints: [
+        {
+          id: "cp-auto",
+          taskId: "s1",
+          trigger: "auto",
+          summary: "自动压缩摘要",
+          retainedFrom: { boundary: "turn", messageId: "m1" },
+          afterMessageId: "m2",
+          messagesCompacted: 4,
+          toolRoundsCompacted: 2,
+          keptRounds: 1,
+          contextTokensBefore: 90_000,
+          contextTokensAfter: 14_500,
+          createdAt: "2026-11-11T09:30:00.000Z",
+        },
+      ],
+      contextUsage: {
+        tokens: 21_345,
+        source: "calibrated",
+        anchorInputTokens: 21_000,
+        estimatedTokens: 18_500,
+        overheadTokens: 1_500,
+        messagesTokens: 17_000,
+      },
+      agentsMd: emptyDiscovery,
+      providerProfileName: "Mock",
+      contextWindowTokens: 100_000,
+      latestCompact: null,
+    });
+
+    expect(status.estimatedContextTokens).toBe(21_345);
+    expect(status.contextUsage).toEqual({
+      tokens: 21_345,
+      source: "calibrated",
+      anchorInputTokens: 21_000,
+      estimatedTokens: 18_500,
+      overheadTokens: 1_500,
+      messagesTokens: 17_000,
+    });
+    expect(status.compacted).toEqual({
+      at: "2026-11-11T09:30:00.000Z",
+      trigger: "auto",
+      messagesCompacted: 4,
+      stats: {
+        keptRounds: 1,
+        historyTokensBefore: 90_000,
+        historyTokensAfter: 14_500,
+      },
+    });
   });
 });
 

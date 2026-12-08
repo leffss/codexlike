@@ -247,12 +247,14 @@ export function ExecutionSettingsBody(props: {
   maxToolRounds: string;
   maxSubagentToolRounds: string;
   compactKeepRounds: string;
+  autoCompactEnabled: boolean;
   contextWarningThresholdPercent: string;
   taskConcurrencyLimit: string;
   modelMaxRetries: string;
   onInput: (value: string) => void;
   onSubagentInput: (value: string) => void;
   onCompactKeepInput: (value: string) => void;
+  onAutoCompactChange: (enabled: boolean) => void;
   onContextWarningInput: (value: string) => void;
   onTaskConcurrencyInput: (value: string) => void;
   onModelRetriesInput: (value: string) => void;
@@ -318,13 +320,30 @@ export function ExecutionSettingsBody(props: {
           onChange={(e) => props.onCompactKeepInput(e.target.value)}
         />
         <span className="text-xs text-fg-subtle">
-          执行 /compact 压缩历史后保留的最近对话轮数（默认
-          3）；改动对下一次压缩生效。
+          执行 /compact 或自动压缩时尝试保留的最近对话轮数目标上限（默认
+          3），按安全预算自适应降级；改动对下一次压缩生效。
         </span>
       </label>
 
+      <div className="flex flex-col gap-1">
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-fg">
+          <input
+            type="checkbox"
+            id="setting-execution-auto-compact"
+            data-testid="execution-auto-compact-toggle"
+            className="accent-accent"
+            checked={props.autoCompactEnabled}
+            onChange={(e) => props.onAutoCompactChange(e.target.checked)}
+          />
+          自动压缩
+        </label>
+        <span className="text-xs text-fg-subtle">
+          开启后，上下文用量达到触发水位时自动压缩上下文（覆盖跨轮与长工具循环，默认开启）；关闭后仅在达到水位时弹出高水位提醒。
+        </span>
+      </div>
+
       <label className="flex flex-col gap-1 text-sm text-fg-muted">
-        上下文告警阈值（50-95%）
+        自动压缩触发水位（50-95%）
         <input
           type="number"
           min={50}
@@ -337,7 +356,7 @@ export function ExecutionSettingsBody(props: {
           onChange={(e) => props.onContextWarningInput(e.target.value)}
         />
         <span className="text-xs text-fg-subtle">
-          上下文用量达到上下文窗口的百分之多少时提醒（默认
+          上下文用量占上下文窗口达到该比例时触发自动压缩（关闭自动压缩时作为高水位告警阈值，默认
           80%）；窗口由接入设置的 Provider Profile 逐模型配置。
         </span>
       </label>
@@ -408,6 +427,7 @@ function ExecutionSettingsSection() {
   const [maxToolRounds, setMaxToolRounds] = useState("200");
   const [maxSubagentToolRounds, setMaxSubagentToolRounds] = useState("200");
   const [compactKeepRounds, setCompactKeepRounds] = useState("3");
+  const [autoCompactEnabled, setAutoCompactEnabled] = useState(true);
   const [contextWarningThresholdPercent, setContextWarningThresholdPercent] =
     useState("80");
   const [taskConcurrencyLimit, setTaskConcurrencyLimit] = useState("3");
@@ -425,6 +445,7 @@ function ExecutionSettingsSection() {
       setMaxToolRounds(String(settings.maxToolRounds));
       setMaxSubagentToolRounds(String(settings.maxSubagentToolRounds));
       setCompactKeepRounds(String(settings.compactKeepRounds));
+      setAutoCompactEnabled(settings.autoCompactEnabled);
       setContextWarningThresholdPercent(
         String(settings.contextWarningThresholdPercent)
       );
@@ -446,10 +467,8 @@ function ExecutionSettingsSection() {
     setSaving(true);
     setMessage("");
     try {
-      // 非法/越界输入回退默认值（ADR 0017）；回退值写回输入框可见。
-      // 六项各自解析、一次保存（独立字段，互不影响）；MCP 超时两项（票 07）
-      // 不在本分区编辑——保存时读取当前最新值原样回传（IPC 八字段整体形状），
-      // 避免用装载快照覆盖 MCP 分区的并发保存。
+      // 非法/越界输入回退默认值（ADR 0017 / ADR 0047）；回退值写回输入框可见。
+      // MCP 超时两项不在本分区编辑——保存时读取当前最新值原样回传，避免覆盖 MCP 分区并发保存。
       const current = await window.codexlike.agentSettings.get();
       const settings = await window.codexlike.agentSettings.set({
         maxToolRounds: parseToolRoundsInput(maxToolRounds),
@@ -458,6 +477,7 @@ function ExecutionSettingsSection() {
           DEFAULT_MAX_SUBAGENT_TOOL_ROUNDS
         ),
         compactKeepRounds: parseCompactKeepRoundsInput(compactKeepRounds),
+        autoCompactEnabled,
         contextWarningThresholdPercent: parseContextWarningPercentInput(
           contextWarningThresholdPercent
         ),
@@ -470,13 +490,14 @@ function ExecutionSettingsSection() {
       setMaxToolRounds(String(settings.maxToolRounds));
       setMaxSubagentToolRounds(String(settings.maxSubagentToolRounds));
       setCompactKeepRounds(String(settings.compactKeepRounds));
+      setAutoCompactEnabled(settings.autoCompactEnabled);
       setContextWarningThresholdPercent(
         String(settings.contextWarningThresholdPercent)
       );
       setTaskConcurrencyLimit(String(settings.taskConcurrencyLimit));
       setModelMaxRetries(String(settings.modelMaxRetries));
       setMessage(
-        `已保存：主任务工具轮次上限 ${settings.maxToolRounds}、子代理工具轮次上限 ${settings.maxSubagentToolRounds}、压缩保留对话轮数 ${settings.compactKeepRounds}、上下文告警阈值 ${settings.contextWarningThresholdPercent}%、任务并发上限 ${settings.taskConcurrencyLimit}、模型请求重试次数 ${settings.modelMaxRetries}`
+        `已保存：主任务工具轮次上限 ${settings.maxToolRounds}、子代理工具轮次上限 ${settings.maxSubagentToolRounds}、压缩保留对话轮数 ${settings.compactKeepRounds}、自动压缩${settings.autoCompactEnabled ? "已开启" : "已关闭"}、自动压缩触发水位 ${settings.contextWarningThresholdPercent}%、任务并发上限 ${settings.taskConcurrencyLimit}、模型请求重试次数 ${settings.modelMaxRetries}`
       );
       setMessageError(false);
     } catch (error) {
@@ -524,12 +545,14 @@ function ExecutionSettingsSection() {
           maxToolRounds={maxToolRounds}
           maxSubagentToolRounds={maxSubagentToolRounds}
           compactKeepRounds={compactKeepRounds}
+          autoCompactEnabled={autoCompactEnabled}
           contextWarningThresholdPercent={contextWarningThresholdPercent}
           taskConcurrencyLimit={taskConcurrencyLimit}
           modelMaxRetries={modelMaxRetries}
           onInput={setMaxToolRounds}
           onSubagentInput={setMaxSubagentToolRounds}
           onCompactKeepInput={setCompactKeepRounds}
+          onAutoCompactChange={setAutoCompactEnabled}
           onContextWarningInput={setContextWarningThresholdPercent}
           onTaskConcurrencyInput={setTaskConcurrencyLimit}
           onModelRetriesInput={setModelMaxRetries}
