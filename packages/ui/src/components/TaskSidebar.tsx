@@ -749,6 +749,14 @@ export function TaskSidebar(props: {
               label: menuTask.projectId === null ? "移入项目" : "移出项目",
               onSelect: () => props.onMembership(menuTask.id),
             },
+            {
+              testId: "rename-button",
+              label: "重命名",
+              onSelect: () => {
+                setEditingTitle(menuTask.title);
+                setEditingId(menuTask.id);
+              },
+            },
             ...(props.onExport
               ? [
                   {
@@ -758,14 +766,6 @@ export function TaskSidebar(props: {
                   },
                 ]
               : []),
-            {
-              testId: "rename-button",
-              label: "重命名",
-              onSelect: () => {
-                setEditingTitle(menuTask.title);
-                setEditingId(menuTask.id);
-              },
-            },
             {
               testId:
                 menuTask.archivedAt === null
