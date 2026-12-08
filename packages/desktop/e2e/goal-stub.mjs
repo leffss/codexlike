@@ -40,15 +40,42 @@ export function isGoalVerdict(value) {
 const NON_EMPTY_TOOLS = /"tools"\s*:\s*\[\s*[^\s\]]/;
 
 /**
- * 完成判定请求的默认识别：无工具（无 tools 字段或空数组）+ 含判定 prompt 标记。
+ * 完成判定请求的默认识别：无工具（无 tools 字段或空数组）+ system 含判定 prompt 标记。
+ * 显式排除对话历史压缩器请求（ADR 0047：目标续跑指令与活跃现场可能包含「完成判定」字样，
+ * 无工具的自动/手动压缩摘要请求绝不能被误分流进判定线）。
  * @param {string} bodyText /chat/completions 请求体原文
  * @returns {boolean}
  */
 export function isGoalVerificationRequest(bodyText) {
-  if (!GOAL_VERIFICATION_MARKERS.some((marker) => bodyText.includes(marker))) {
+  if (NON_EMPTY_TOOLS.test(bodyText)) {
     return false;
   }
-  return !NON_EMPTY_TOOLS.test(bodyText);
+  try {
+    const parsed = JSON.parse(bodyText);
+    const messages = Array.isArray(parsed?.messages) ? parsed.messages : [];
+    const systemText = messages
+      .filter((message) => message?.role === "system")
+      .map((message) =>
+        typeof message.content === "string"
+          ? message.content
+          : JSON.stringify(message.content)
+      )
+      .join("\n");
+    if (systemText.includes("对话历史压缩器")) {
+      return false;
+    }
+    if (systemText !== "") {
+      return GOAL_VERIFICATION_MARKERS.some((marker) =>
+        systemText.includes(marker)
+      );
+    }
+  } catch {
+    // 非 JSON 请求体回退原文匹配
+  }
+  if (bodyText.includes("对话历史压缩器")) {
+    return false;
+  }
+  return GOAL_VERIFICATION_MARKERS.some((marker) => bodyText.includes(marker));
 }
 
 /** 判定结论应答形态（票 02 解析容错的对象面）：裸 JSON / 代码围栏包裹 / 字符串字面量包裹 */

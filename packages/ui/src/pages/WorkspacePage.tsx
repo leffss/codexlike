@@ -1987,7 +1987,7 @@ export function WorkspacePage(props: {
       compactDisabledReason = "正在压缩上下文，请等待完成";
     } else if (goal?.status === "active") {
       compactDisabledReason =
-        "目标进行中会自动管理上下文，如需手动压缩请先暂停目标";
+        "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标";
     } else if (streaming) {
       compactDisabledReason = "任务正在回复中，请等待本轮结束后再压缩";
     } else if (current.archivedAt != null) {

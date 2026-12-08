@@ -8,7 +8,10 @@ import type {
   AgentResourceSnapshot,
   TaskResourceState,
 } from "../context/resource-types";
-import { assembleCheckpointModelContext } from "../context/checkpoint-context";
+import {
+  assembleCheckpointModelContext,
+  formatLiveContextSnapshot,
+} from "../context/checkpoint-context";
 import {
   buildOverheadSignature,
   computeContextUsage,
@@ -1274,9 +1277,31 @@ export function createTaskManager(
     profile: ProviderProfile,
     signal: AbortSignal | undefined
   ): Promise<GoalVerdictResult | null> {
+    const messages = persistence.listMessages(taskId);
+    const toolCalls = persistence.listToolCalls(taskId);
+    const checkpoints = persistence.listCompactCheckpoints(taskId);
+    const latestCheckpoint =
+      checkpoints.length === 0 ? null : checkpoints[checkpoints.length - 1]!;
+    const liveSnapshotText =
+      latestCheckpoint === null
+        ? undefined
+        : formatLiveContextSnapshot({
+            toolCalls,
+            resolveFullToolArguments: (call) =>
+              call.snapshot?.ref
+                ? persistence.toolResultSnapshot(taskId, call.snapshot.ref)
+                    ?.arguments
+                : undefined,
+            runningTerminals: (
+              options.terminalSessions?.sessionsFor(taskId) ??
+              persistence.listTerminalSessions(taskId)
+            ).filter((session) => session.status === "running"),
+          });
     const { system, prompt } = buildGoalVerificationPrompt(goal, {
-      messages: persistence.listMessages(taskId),
-      toolCalls: persistence.listToolCalls(taskId),
+      messages,
+      toolCalls,
+      latestCheckpoint,
+      liveSnapshotText,
       snapshotForCall: (call) =>
         persistence.toolResultSnapshot(taskId, call.snapshot!.ref),
     });

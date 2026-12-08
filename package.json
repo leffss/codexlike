@@ -23,6 +23,7 @@
     "test:e2e:skills": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:skills",
     "test:e2e:export": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:export",
     "test:e2e:compact": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:compact",
+    "test:e2e:auto-compact": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:auto-compact",
     "test:e2e:changes": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:changes",
     "test:e2e:interrupt": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:interrupt",
     "test:e2e:notifications": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:notifications",

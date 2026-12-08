@@ -147,6 +147,25 @@ describe("isGoalVerificationRequest：完成判定请求识别特征", () => {
     });
     expect(isGoalVerificationRequest(body)).toBe(true);
   });
+
+  it("无工具的上下文压缩摘要请求即使历史文本含「完成判定」也不得误路由为判定请求", () => {
+    const body = JSON.stringify({
+      model: "m",
+      messages: [
+        {
+          role: "system",
+          content:
+            "你是对话历史压缩器。请把提供的任务历史与工具轨迹归纳为高保真结构化交接摘要。",
+        },
+        {
+          role: "user",
+          content:
+            "待归纳任务历史：\n[goal-continuation] 【上一轮完成判定】目标尚未完成。每轮工作结束后会自动重新进行完成判定。",
+        },
+      ],
+    });
+    expect(isGoalVerificationRequest(body)).toBe(false);
+  });
 });
 
 describe("startGoalMockProvider：两线脚本化分流", () => {

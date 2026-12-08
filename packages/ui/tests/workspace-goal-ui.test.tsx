@@ -916,7 +916,7 @@ describe("WorkspacePage 目标模式接线（ADR 0035）", () => {
 
     await waitFor(() =>
       expect(feedback()).toContain(
-        "目标进行中不能压缩历史：请先暂停目标（完成判定依赖完整历史）（输入已保留）"
+        "目标进行中会自动压缩上下文，如需手动压缩请先暂停目标（输入已保留）"
       )
     );
     expect(api.tasks.compact).not.toHaveBeenCalled();

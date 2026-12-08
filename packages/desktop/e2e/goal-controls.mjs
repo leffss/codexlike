@@ -228,8 +228,9 @@ async function main() {
       .filter({ hasText: "请先暂停目标" })
       .waitFor({ timeout: 10_000 });
     assert(
-      (await feedbackText(window))?.includes("完成判定依赖完整历史") === true,
-      `/compact 的提示应说明原因（判定依赖完整历史）（实际 ${await feedbackText(window)}）`
+      (await feedbackText(window))?.includes("目标进行中会自动压缩上下文") ===
+        true,
+      `/compact 的提示应说明目标进行中会自动压缩上下文（实际 ${await feedbackText(window)}）`
     );
     assert(
       (await composer.inputValue()) === "/compact",
