@@ -18,6 +18,12 @@
 - ADR 0046：MCP 重连阶段是现有启动就绪屏障的一部分；新增交互登录不得无限阻塞此阶段。
 - 当前阶段只完成设计文档，未改产品代码、未执行实现验收。工作区原有 `docs/research/new-features-benchmark.md` 非本次修改。
 
+## 实施约定（2026-12-09）
+
+- 集成分支：`codex/remote-mcp-integration`；实现基线：`b3adb660fb66fc35ba528881ca9ad2cb22d8f856`。
+- 用户已确认全部工单的 TDD 测试边界：MCP store/service 公开接口（保存、遮蔽、范围隔离与恢复）；MCP client 对本地协议／OAuth 测试服务（新旧协议、认证及交互续接）；Electron 用户操作（设置、任务及子代理完整流程）。前两类不替代界面验收，Electron 场景不穷举协议细节。
+- 真实 SaaS 验收由实现方选择公开可匿名访问的服务，不使用个人账号、不注册或付费；真实服务缺少的能力仍须明确记录。
+
 ## 一手协议参考
 
 - [版本与兼容](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
