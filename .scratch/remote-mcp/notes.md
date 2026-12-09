@@ -1,0 +1,26 @@
+# MCP 接入探索事实
+
+以下为本次设计访谈时的代码基线，不是目标实现。定位使用符号及搜索提示，避免依赖易漂移的行号。
+
+- `packages/agent-core/src/mcp/types.ts`：`McpServerConfig` 只有 command/args/env；`manager.ts` 只构建 `StdioClientTransport`。检索 `rg -n 'McpServerConfig|StdioClientTransport' packages/agent-core/src/mcp`。
+- `packages/desktop/src/mcp/mcp-store.ts`：`createMcpStore` 固定保存 `mcp-servers.json`，环境变量逐值加密；`bootstrap.ts` 从全局数据目录装配，未读取 `.mcp.json`。
+- `bootstrap.ts` 的 `taskTools` 工厂与 `mcp-service.ts` 的 `taskTools` 不按工作区过滤，主任务／子代理共享全局 MCP 工具。
+- 工具名由服务器展示名归一化产生，禁用集合以工具全名保存；增加工作区边界时须同步检查工具标识、冲突及开关归属。
+- 当前 `McpServerView.config` 可返回解密配置给渲染进程，错误保留 SDK 原因及 stdio stderr；新增凭据应一并收紧回传和脱敏边界。
+- 当前设置界面支持添加、删除、重连及工具启停，缺少编辑入口。
+- 断线保留已知工具，下次调用惰性重连，工具调用本身没有自动重试。
+- 本地实际 SDK 为 `@modelcontextprotocol/sdk` 1.32.2，`dist/esm/types.js` 的支持列表最高 2025-11-25。它已有 HTTP、OAuth 原语、Resources、Prompts 和旧协议 form/url Elicitation API，但应用尚未装配这些能力。
+- 2026-07-28 改用每请求元数据、`server/discover`、`subscriptions/listen` 和 `InputRequiredResult/inputResponses`；不能只接入旧 SDK transport 即满足双协议目标。
+
+## 相关约束
+
+- ADR 0027：Windows 凭据持久化使用 CurrentUser DPAPI，禁止失败时明文回退。
+- ADR 0046：MCP 重连阶段是现有启动就绪屏障的一部分；新增交互登录不得无限阻塞此阶段。
+- 当前阶段只完成设计文档，未改产品代码、未执行实现验收。工作区原有 `docs/research/new-features-benchmark.md` 非本次修改。
+
+## 一手协议参考
+
+- [版本与兼容](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
+- [2026-07-28 变更](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+- [旧协议 Elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+- [新协议 Elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
