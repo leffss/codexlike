@@ -23,6 +23,7 @@
 - 集成分支：`codex/remote-mcp-integration`；实现基线：`b3adb660fb66fc35ba528881ca9ad2cb22d8f856`。
 - 用户已确认全部工单的 TDD 测试边界：MCP store/service 公开接口（保存、遮蔽、范围隔离与恢复）；MCP client 对本地协议／OAuth 测试服务（新旧协议、认证及交互续接）；Electron 用户操作（设置、任务及子代理完整流程）。前两类不替代界面验收，Electron 场景不穷举协议细节。
 - 真实 SaaS 验收由实现方选择公开可匿名访问的服务，不使用个人账号、不注册或付费；真实服务缺少的能力仍须明确记录。
+- 本次实现的协议／SDK 探索已保存在仓库外共享文件 `C:/Users/leffss/.codex/remote-mcp-protocol-notes.md`；后续 02、05、07、08、11、13、14、15 实现者先读此文件，再核对所用依赖。尤其注意 SDK 的 `requestInit.headers` 会并入 OAuth 请求，现代 Header 投射不可省略，旧协议入站请求 ID 不等于发起操作 ID。
 
 ## 一手协议参考
 
