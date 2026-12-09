@@ -8,7 +8,11 @@ import {
 } from "@codexlike/agent-core/node";
 import type { ToolDefinition } from "@codexlike/agent-core";
 
-import type { McpStore, McpServerInput } from "./mcp-store";
+import type {
+  McpStore,
+  McpServerInput,
+  McpServerUpdateInput,
+} from "./mcp-store";
 
 /** 设置页 server 卡片需要的工具视图（发现结果 + 启停状态） */
 export interface McpToolView extends McpDiscoveredTool {
@@ -17,6 +21,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
+  /** 只保留 env 名称；值均为空字符串，不代表实际凭据已清空。 */
   config: McpServerConfig;
   status: McpServerStatus;
   error: string | null;
@@ -28,6 +33,7 @@ export interface McpService {
   overview(): Promise<{ servers: McpServerView[] }>;
   /** 新增 server：保存配置并立即尝试连接（连接失败也算添加成功，状态可见可重连） */
   addServer(input: McpServerInput): Promise<McpServerView>;
+  updateServer(id: string, input: McpServerUpdateInput): Promise<McpServerView>;
   /** 删除 server：断开连接并移除配置 */
   removeServer(id: string): Promise<void>;
   /** 手动重连（server 崩溃/启动失败后的显式入口；调用时也会惰性重连） */
@@ -91,7 +97,12 @@ export function createMcpService(options: {
       .states()
       .find((candidate) => candidate.serverId === config.id);
     return {
-      config,
+      config: {
+        ...config,
+        env: Object.fromEntries(
+          Object.keys(config.env).map((key) => [key, ""])
+        ),
+      },
       status: state?.status ?? "disconnected",
       error: state?.error ?? null,
       tools: (state?.tools ?? []).map((tool) => ({
@@ -114,6 +125,20 @@ export function createMcpService(options: {
       const config = await store.createServer(input);
       await reload();
       await manager.connect(config.id); // 立即连接；失败状态可见
+      return viewOf(config);
+    },
+
+    async updateServer(id, input) {
+      await reload();
+      const toolNames =
+        manager
+          .states()
+          .find((state) => state.serverId === id)
+          ?.tools.map((tool) => tool.name) ?? [];
+      const config = await store.updateServer(id, input, toolNames);
+      await manager.disconnect(id);
+      await reload();
+      await manager.connect(id);
       return viewOf(config);
     },
 

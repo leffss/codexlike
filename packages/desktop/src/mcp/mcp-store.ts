@@ -14,6 +14,11 @@ export interface McpServerInput {
   env: Record<string, string>;
 }
 
+/** 编辑中 null 明确保留原值；空字符串替换为空值；省略 key 则删除。 */
+export interface McpServerUpdateInput extends Omit<McpServerInput, "env"> {
+  env: Record<string, string | null>;
+}
+
 /** 落盘形态：env 值逐个加密（base64），磁盘上无明文凭据 */
 interface StoredServer {
   id: string;
@@ -39,6 +44,11 @@ export interface McpStore {
   snapshot(): Promise<McpSnapshot>;
   /** 新建 server 并落盘；env 非空且 safeStorage 不可用时拒绝（不落明文） */
   createServer(input: McpServerInput): Promise<McpServerConfig>;
+  updateServer(
+    id: string,
+    input: McpServerUpdateInput,
+    toolNames?: readonly string[]
+  ): Promise<McpServerConfig>;
   /** 删除 server；不存在返回 not-found */
   removeServer(id: string): Promise<{ status: "removed" | "not-found" }>;
   /** 工具启停（设置页逐工具开关）；enabled=true 时从禁用表移除 */
@@ -103,7 +113,19 @@ export function createMcpStore(options: {
   }
 
   function saveFile(file: StoredFile): void {
-    writeJsonFile(filePath, file);
+    try {
+      writeJsonFile(filePath, file);
+    } catch {
+      throw new Error("MCP 配置保存失败，原配置已保留");
+    }
+  }
+
+  async function credential<T>(operation: () => Promise<T> | T): Promise<T> {
+    try {
+      return await operation();
+    } catch {
+      throw new Error("系统凭据加密存储不可用或数据损坏，已拒绝处理凭据");
+    }
   }
 
   async function toStored(
@@ -113,15 +135,15 @@ export function createMcpStore(options: {
     const encryptedEnv: Record<string, string> = {};
     const entries = Object.entries(input.env);
     if (entries.length > 0) {
-      if (!(await safeStorage.isEncryptionAvailable())) {
+      if (!(await credential(() => safeStorage.isEncryptionAvailable()))) {
         throw new Error(
           "系统加密存储（safeStorage）不可用，为避免环境变量明文落盘已拒绝保存（请清空环境变量后重试）"
         );
       }
       for (const [key, value] of entries) {
-        encryptedEnv[key] = (await safeStorage.encryptString(value)).toString(
-          "base64"
-        );
+        encryptedEnv[key] = (
+          await credential(() => safeStorage.encryptString(value))
+        ).toString("base64");
       }
     }
     return {
@@ -136,8 +158,8 @@ export function createMcpStore(options: {
   async function toConfig(stored: StoredServer): Promise<McpServerConfig> {
     const env: Record<string, string> = {};
     for (const [key, encrypted] of Object.entries(stored.encryptedEnv)) {
-      env[key] = await safeStorage.decryptString(
-        Buffer.from(encrypted, "base64")
+      env[key] = await credential(() =>
+        safeStorage.decryptString(Buffer.from(encrypted, "base64"))
       );
     }
     return {
@@ -166,6 +188,61 @@ export function createMcpStore(options: {
       // 凭据处理期间的删除与工具启停可能已提交；重读到写回之间不再 await。
       const file = loadFile();
       saveFile({ ...file, servers: [...file.servers, stored] });
+      return config;
+    },
+
+    async updateServer(id, input, toolNames = []) {
+      const previous = loadFile().servers.find((server) => server.id === id);
+      if (!previous) throw new Error("MCP server 不存在");
+      const rawEnv = input?.env;
+      if (!rawEnv || typeof rawEnv !== "object" || Array.isArray(rawEnv)) {
+        throw new Error("MCP server 环境变量必须是键值对对象");
+      }
+      const replacements: Record<string, string> = {};
+      const retained: Record<string, string> = {};
+      for (const [key, value] of Object.entries(rawEnv)) {
+        if (value === null) {
+          if (!Object.hasOwn(previous.encryptedEnv, key))
+            throw new Error("无法保留不存在的环境变量");
+          retained[key] = previous.encryptedEnv[key]!;
+        } else if (typeof value === "string") {
+          replacements[key] = value;
+        } else {
+          throw new Error("环境变量的值必须是字符串或保留标记");
+        }
+      }
+      const validated = validateMcpServerInput({ ...input, env: replacements });
+      const stored = await toStored(validated, id);
+      stored.encryptedEnv = { ...retained, ...stored.encryptedEnv };
+      const config = await toConfig(stored);
+      const file = loadFile();
+      // 等待加密期间另一编辑/删除不得被旧快照覆盖。
+      const current = file.servers.find((server) => server.id === id);
+      if (JSON.stringify(current) !== JSON.stringify(previous))
+        throw new Error("MCP server 已变化，请重新编辑");
+      const prefix = (name: string) =>
+        `mcp_${
+          name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "_")
+            .replace(/^_+|_+$/g, "") || "server"
+        }_`;
+      const oldPrefix = prefix(previous.name);
+      const newPrefix = prefix(stored.name);
+      saveFile({
+        servers: file.servers.map((server) =>
+          server.id === id ? stored : server
+        ),
+        disabledTools: [
+          ...new Set(
+            file.disabledTools.map((name) =>
+              toolNames.includes(name) && name.startsWith(oldPrefix)
+                ? newPrefix + name.slice(oldPrefix.length)
+                : name
+            )
+          ),
+        ],
+      });
       return config;
     },
 

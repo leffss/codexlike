@@ -282,6 +282,8 @@ const api: CodexLikeApi = {
   mcp: {
     overview: () => ipcRenderer.invoke(IPC.mcp.overview),
     addServer: (input) => ipcRenderer.invoke(IPC.mcp.addServer, input),
+    updateServer: (id, input) =>
+      ipcRenderer.invoke(IPC.mcp.updateServer, id, input),
     removeServer: (id) => ipcRenderer.invoke(IPC.mcp.removeServer, id),
     reconnect: (id) => ipcRenderer.invoke(IPC.mcp.reconnect, id),
     setToolEnabled: (toolName, enabled) =>

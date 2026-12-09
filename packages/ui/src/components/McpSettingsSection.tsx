@@ -36,6 +36,10 @@ export function McpSettingsSection() {
   const [servers, setServers] = useState<McpServerView[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [envEdits, setEnvEdits] = useState<
+    Record<string, { mode: string; value: string }>
+  >({});
   const [form, setForm] = useState<McpServerForm>(EMPTY_FORM);
   const [formError, setFormError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -122,13 +126,25 @@ export function McpSettingsSection() {
     setFormError("");
     setMessage("");
     try {
-      const view = await window.codexlike.mcp.addServer(parsed);
+      const env: Record<string, string | null> = {};
+      for (const [key, edit] of Object.entries(envEdits)) {
+        if (edit.mode === "keep") env[key] = null;
+        if (edit.mode === "clear") env[key] = "";
+        if (edit.mode === "replace") env[key] = edit.value;
+      }
+      const view =
+        editingId === null
+          ? await window.codexlike.mcp.addServer(parsed)
+          : await window.codexlike.mcp.updateServer(editingId, {
+              ...parsed,
+              env: { ...env, ...parsed.env },
+            });
       setShowForm(false);
       setForm(EMPTY_FORM);
       setMessage(
         view.status === "connected"
-          ? `已添加并连接「${view.config.name}」，发现 ${view.tools.length} 个工具`
-          : `已添加「${view.config.name}」，但连接失败：${view.error ?? "未知原因"}（可稍后重连）`
+          ? `已保存并连接「${view.config.name}」，发现 ${view.tools.length} 个工具`
+          : `已保存「${view.config.name}」，但连接失败：${view.error ?? "未知原因"}（可稍后重连）`
       );
       setMessageError(view.status !== "connected");
     } catch (error) {
@@ -204,6 +220,8 @@ export function McpSettingsSection() {
             className="rounded-md bg-accent px-3 py-1.5 text-sm text-on-accent hover:bg-accent-hover disabled:opacity-50"
             onClick={() => {
               setShowForm(true);
+              setEditingId(null);
+              setEnvEdits({});
               setForm(EMPTY_FORM);
               setFormError("");
             }}
@@ -301,6 +319,33 @@ export function McpSettingsSection() {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    data-testid="mcp-edit"
+                    disabled={busy}
+                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover"
+                    onClick={() => {
+                      setEditingId(view.config.id);
+                      setForm({
+                        name: view.config.name,
+                        command: view.config.command,
+                        argsText: view.config.args.join("\n"),
+                        envText: "",
+                      });
+                      setEnvEdits(
+                        Object.fromEntries(
+                          Object.keys(view.config.env).map((key) => [
+                            key,
+                            { mode: "keep", value: "" },
+                          ])
+                        )
+                      );
+                      setFormError("");
+                      setShowForm(true);
+                    }}
+                  >
+                    编辑
+                  </button>
                   <button
                     type="button"
                     data-testid="mcp-reconnect"
@@ -413,10 +458,52 @@ export function McpSettingsSection() {
               onChange={(e) => setForm({ ...form, argsText: e.target.value })}
             />
           </label>
+          {editingId !== null &&
+            Object.entries(envEdits).map(([key, edit]) => (
+              <label
+                key={key}
+                className="flex items-center gap-2 text-xs text-fg-muted"
+              >
+                {key}（已保存，值已隐藏）
+                <select
+                  aria-label={`${key} 处理方式`}
+                  data-testid={`mcp-env-action-${key}`}
+                  value={edit.mode}
+                  onChange={(e) =>
+                    setEnvEdits({
+                      ...envEdits,
+                      [key]: { ...edit, mode: e.target.value },
+                    })
+                  }
+                >
+                  <option value="keep">保留原值</option>
+                  <option value="replace">替换</option>
+                  <option value="clear">清空值</option>
+                  <option value="remove">删除变量</option>
+                </select>
+                {edit.mode === "replace" && (
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    aria-label={`${key} 新值`}
+                    data-testid={`mcp-env-value-${key}`}
+                    value={edit.value}
+                    onChange={(e) =>
+                      setEnvEdits({
+                        ...envEdits,
+                        [key]: { ...edit, value: e.target.value },
+                      })
+                    }
+                  />
+                )}
+              </label>
+            ))}
           <label className="flex flex-col gap-1 text-xs text-fg-muted">
-            环境变量（每行 KEY=VALUE；经加密存储）
+            环境变量（新增或替换，每行 KEY=VALUE；经加密存储）
             <textarea
               data-testid="mcp-form-env"
+              autoComplete="off"
+              style={{ WebkitTextSecurity: "disc" } as React.CSSProperties}
               rows={2}
               className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               placeholder={"API_TOKEN=xxx\nDEBUG=1"}

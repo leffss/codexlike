@@ -70,7 +70,7 @@ export function parseMcpServerForm(form: McpServerForm): McpFormParseResult {
     const eq = line.indexOf("=");
     if (eq <= 0) {
       return {
-        error: `环境变量格式应为 KEY=VALUE（每行一个）：「${line}」不合法`,
+        error: "环境变量格式应为 KEY=VALUE（每行一个）",
       };
     }
   }

@@ -128,7 +128,11 @@ describe("writeJsonFile", () => {
         throw full;
       });
 
-      await expect(fixture.save("新配置")).rejects.toBe(full);
+      if (kind === "MCP")
+        await expect(fixture.save("新配置")).rejects.toThrow(
+          "MCP 配置保存失败，原配置已保留"
+        );
+      else await expect(fixture.save("新配置")).rejects.toBe(full);
       expect(await fixture.read()).toEqual(before);
       expect(readdirSync(dir)).toEqual([fixture.fileName]);
     }
@@ -153,7 +157,11 @@ describe("writeJsonFile", () => {
         throw denied;
       });
 
-      await expect(fixture.save("新配置")).rejects.toBe(denied);
+      if (kind === "MCP")
+        await expect(fixture.save("新配置")).rejects.toThrow(
+          "MCP 配置保存失败，原配置已保留"
+        );
+      else await expect(fixture.save("新配置")).rejects.toBe(denied);
       expect(await fixture.read()).toEqual(before);
       expect(readdirSync(dir)).toEqual([fixture.fileName]);
       await fixture.save("重试配置");
@@ -161,6 +169,34 @@ describe("writeJsonFile", () => {
       expect(readdirSync(dir)).toEqual([fixture.fileName]);
     }
   );
+
+  it("编辑 MCP 替换失败时保留原凭据、隐藏错误细节，重试成功", async () => {
+    const dir = makeTempDir();
+    const store = createMcpStore({ dir, safeStorage });
+    const original = await store.createServer({
+      name: "before",
+      command: "node",
+      args: [],
+      env: { TOKEN: "before-fixture" },
+    });
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw new Error("fixture-sensitive-io-error");
+    });
+    const input = {
+      name: "after",
+      command: "node",
+      args: [],
+      env: { TOKEN: "after-fixture" },
+    };
+    await expect(store.updateServer(original.id, input)).rejects.toThrow(
+      "MCP 配置保存失败，原配置已保留"
+    );
+    expect((await store.snapshot()).servers).toEqual([original]);
+    await store.updateServer(original.id, input);
+    expect((await store.snapshot()).servers[0]?.env).toEqual({
+      TOKEN: "after-fixture",
+    });
+  });
 
   it("临时路径排他创建失败不清理未取得所有权的文件，旧配置仍可读", async () => {
     const dir = makeTempDir();

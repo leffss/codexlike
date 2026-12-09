@@ -65,6 +65,54 @@ const fakeServerInput = {
 };
 
 describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂）", () => {
+  it("普通状态与新增结果只返回环境变量名称，不返回凭据", async () => {
+    const service = newService();
+    const added = await service.addServer({
+      ...fakeServerInput,
+      env: { TOKEN: "fixture-private-token" },
+    });
+    expect(added.config.env).toEqual({ TOKEN: "" });
+    expect(JSON.stringify(await service.overview())).not.toContain(
+      "fixture-private-token"
+    );
+  });
+
+  it("编辑并重连后下一次任务工具使用新配置，改名保留启停", async () => {
+    const service = newService();
+    const added = await service.addServer(fakeServerInput);
+    await service.setToolEnabled("mcp_fake_crash", false);
+    const updated = await service.updateServer(added.config.id, {
+      ...fakeServerInput,
+      name: "edited",
+      env: { TOKEN: "fixture-new" },
+    });
+    expect(updated.status).toBe("connected");
+    expect(service.taskTools().map((tool) => tool.name)).toEqual([
+      "mcp_edited_echo",
+      "mcp_edited_slow_echo",
+    ]);
+    expect(service.taskTools()[0]?.permission).toBe("command");
+    expect(JSON.stringify(updated)).not.toContain("fixture-new");
+  });
+
+  it("改名只迁移当前服务器的工具开关，不修改相似前缀服务器", async () => {
+    const service = newService();
+    const first = await service.addServer(fakeServerInput);
+    await service.addServer({ ...fakeServerInput, name: "fake other" });
+    await service.setToolEnabled("mcp_fake_crash", false);
+    await service.setToolEnabled("mcp_fake_other_echo", false);
+    await service.updateServer(first.config.id, {
+      ...fakeServerInput,
+      name: "new",
+    });
+    expect(service.taskTools().map((tool) => tool.name)).not.toContain(
+      "mcp_fake_other_echo"
+    );
+    expect(service.taskTools().map((tool) => tool.name)).not.toContain(
+      "mcp_new_crash"
+    );
+  });
+
   it("startup 自动连接已配置 server；addServer 即时连接，overview 可见状态与工具", async () => {
     const service = newService();
     const added = await service.addServer(fakeServerInput);
@@ -127,9 +175,13 @@ describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂
 
     readable = false;
     // main 捕获 startup 的受控错误后仍可建窗；overview 继续拒绝交给现有错误 UI。
-    await expect(service.startup()).rejects.toThrow("凭据读取失败");
+    await expect(service.startup()).rejects.toThrow(
+      "系统凭据加密存储不可用或数据损坏"
+    );
     expect(service.taskTools([builtin])).toEqual([builtin]);
-    await expect(service.overview()).rejects.toThrow("凭据读取失败");
+    await expect(service.overview()).rejects.toThrow(
+      "系统凭据加密存储不可用或数据损坏"
+    );
     expect(readFileSync(path, "utf8")).toBe(before);
 
     readable = true;
@@ -184,10 +236,16 @@ describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂
       };
 
       readable = false;
-      await expect(service.startup()).rejects.toThrow("凭据读取失败");
-      await expect(mutate()).rejects.toThrow("凭据读取失败");
+      await expect(service.startup()).rejects.toThrow(
+        "系统凭据加密存储不可用或数据损坏"
+      );
+      await expect(mutate()).rejects.toThrow(
+        "系统凭据加密存储不可用或数据损坏"
+      );
       expect(readFileSync(path, "utf8")).toBe(before);
-      await expect(service.overview()).rejects.toThrow("凭据读取失败");
+      await expect(service.overview()).rejects.toThrow(
+        "系统凭据加密存储不可用或数据损坏"
+      );
       expect(service.taskTools()).toEqual([]);
 
       readable = true;

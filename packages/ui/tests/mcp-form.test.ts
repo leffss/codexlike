@@ -51,14 +51,14 @@ describe("parseMcpServerForm（设置页 MCP 表单 → 配置）", () => {
     ).toBe("请填写启动命令");
   });
 
-  it("环境变量行缺 = 号：返回中文错误并指明行内容", () => {
+  it("环境变量行缺 = 号：返回格式错误但不回显可能含秘密的行内容", () => {
     const parsed = parseMcpServerForm({
       name: "x",
       command: "node",
       argsText: "",
       envText: "GOOD=1\nBADLINE",
     });
-    expect(parsed.error).toContain("BADLINE");
+    expect(parsed.error).not.toContain("BADLINE");
     expect(parsed.error).toContain("KEY=VALUE");
   });
 

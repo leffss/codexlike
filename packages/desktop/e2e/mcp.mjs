@@ -60,8 +60,12 @@ async function setupSettings(window, port, logPath) {
   await window.getByTestId("mcp-add-server").click();
   await window.getByTestId("mcp-form-name").fill("fake");
   await window.getByTestId("mcp-form-command").fill(process.execPath);
-  await window.getByTestId("mcp-form-args").fill(`${FIXTURE}\nsnapshot`);
-  await window.getByTestId("mcp-form-env").fill(`FAKE_MCP_CALL_LOG=${logPath}`);
+  await window.getByTestId("mcp-form-args").fill(`${FIXTURE}\nnormal`);
+  await window
+    .getByTestId("mcp-form-env")
+    .fill(
+      `FAKE_MCP_CALL_LOG=${logPath}\nREPLACE_FIXTURE=old-fixture\nCLEAR_FIXTURE=clear-fixture`
+    );
   await window.getByTestId("mcp-form-submit").click();
 
   // 连接成功：状态徽标「已连接」+ 工具发现（3 个）
@@ -75,6 +79,40 @@ async function setupSettings(window, port, logPath) {
   console.log(
     "[e2e] 设置页：MCP server 已连接，工具发现可见（mcp_fake_echo 等 3 个）"
   );
+
+  // 编辑既有 stdio：旧凭据不进入渲染状态；保留日志变量，替换/清空假凭据。
+  const overview = await window.evaluate(() => window.codexlike.mcp.overview());
+  assert(
+    Object.values(overview.servers[0].config.env).every((v) => v === ""),
+    "状态查询隐藏凭据"
+  );
+  await window.getByTestId("mcp-edit").click();
+  await window.getByTestId("mcp-form-name").fill("edited");
+  await window.getByTestId("mcp-form-command").fill(process.execPath);
+  await window.getByTestId("mcp-form-args").fill(`${FIXTURE}\nsnapshot`);
+  await window
+    .getByTestId("mcp-env-action-REPLACE_FIXTURE")
+    .selectOption("replace");
+  await window
+    .getByTestId("mcp-env-value-REPLACE_FIXTURE")
+    .fill("replacement-fixture");
+  await window
+    .getByTestId("mcp-env-action-CLEAR_FIXTURE")
+    .selectOption("clear");
+  await window.getByTestId("mcp-form-submit").click();
+  await window
+    .getByTestId("mcp-status-edited")
+    .getByText("已连接")
+    .waitFor({ timeout: 30_000 });
+  await window.getByText("mcp_edited_echo").first().waitFor();
+  await window.getByTestId("mcp-edit").click();
+  await window.getByTestId("mcp-form-name").fill("fake");
+  await window.getByTestId("mcp-form-submit").click();
+  await window
+    .getByTestId("mcp-status-fake")
+    .getByText("已连接")
+    .waitFor({ timeout: 30_000 });
+  console.log("[e2e] 编辑改名并重连，凭据保持遮蔽");
 
   // 逐工具启停：禁用 crash → 再启用（对任务生效的开关真实可切换）
   const crashToggle = window.getByTestId("mcp-tool-toggle-mcp_fake_crash");

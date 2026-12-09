@@ -8,7 +8,8 @@
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:subagents（先 pnpm build）。
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { DESKTOP_DIR } from "./launch-target.mjs";
 import process from "node:process";
 
 import {
@@ -80,6 +81,18 @@ async function main() {
       const request = JSON.parse(body);
       // 子代理请求：独立上下文（system 为子代理固定指令）
       if (isSubagentRequest(request)) {
+        if (
+          !request.messages.some(
+            (message) =>
+              message.role === "tool" &&
+              messageText(message).includes("echo: subagent-mcp-fixture")
+          )
+        ) {
+          ctx.toolCallRound("subagent-mcp", "mcp_edited_echo", {
+            text: "subagent-mcp-fixture",
+          });
+          return;
+        }
         ctx.textRound(`${REPORT_MARKER}：调研完成，共 3 个入口。`);
         return;
       }
@@ -115,6 +128,37 @@ async function main() {
       apiKey: "sk-e2e",
       models: ["mock-model"],
     });
+
+    // 编辑后的 stdio 配置也供子代理使用，走真实 UI 与协议进程。
+    await window.getByTestId("settings-category-integrations").click();
+    await window.getByTestId("mcp-add-server").click();
+    await window.getByTestId("mcp-form-name").fill("before_edit");
+    await window.getByTestId("mcp-form-command").fill(process.execPath);
+    await window
+      .getByTestId("mcp-form-args")
+      .fill(
+        resolve(
+          DESKTOP_DIR,
+          "..",
+          "agent-core",
+          "tests",
+          "mcp",
+          "fixtures",
+          "fake-mcp-server.mjs"
+        )
+      );
+    await window.getByTestId("mcp-form-submit").click();
+    await window
+      .getByTestId("mcp-status-before_edit")
+      .getByText("已连接")
+      .waitFor({ timeout: 30_000 });
+    await window.getByTestId("mcp-edit").click();
+    await window.getByTestId("mcp-form-name").fill("edited");
+    await window.getByTestId("mcp-form-submit").click();
+    await window
+      .getByTestId("mcp-status-edited")
+      .getByText("已连接")
+      .waitFor({ timeout: 30_000 });
 
     // 2) 子代理配置区（已移入「执行环境」分类）：并发上限改为 2 保存（对后续任务生效）
     await window.getByTestId("settings-category-execution").click();
@@ -212,6 +256,16 @@ async function main() {
     assert(
       subagentRequests.length > 0,
       "未观察到子代理模型请求（独立上下文未发生）"
+    );
+    assert(
+      subagentRequests.some((request) =>
+        request.messages.some(
+          (message) =>
+            message.role === "tool" &&
+            messageText(message).includes("echo: subagent-mcp-fixture")
+        )
+      ),
+      "子代理实际调用编辑后的 MCP 工具"
     );
     for (const request of subagentRequests) {
       assert(

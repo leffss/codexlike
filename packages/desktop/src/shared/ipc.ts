@@ -71,7 +71,7 @@ import type {
   OpenerView,
 } from "../openers/opener-settings-store";
 import type { McpServerView } from "../mcp/mcp-service";
-import type { McpServerInput } from "../mcp/mcp-store";
+import type { McpServerInput, McpServerUpdateInput } from "../mcp/mcp-store";
 import type { ThemeName } from "../theme/theme-settings-store";
 import type { TraySettings } from "../tray/tray-settings-store";
 import type { ExitState } from "../lifecycle/application-exit";
@@ -108,7 +108,7 @@ export type { TerminalSettings };
 export type { TerminalShell };
 // 工作区打开器（GLOSSARY）：候选/打开通道的公共形状
 export type { OpenerView, OpenerListResult, OpenerOpenInput, OpenerOpenResult };
-export type { McpServerView, McpServerInput };
+export type { McpServerView, McpServerInput, McpServerUpdateInput };
 export type { ThemeName };
 // 托盘驻留（ADR 0025）：设置通道的公共形状
 export type { TraySettings };
@@ -330,6 +330,7 @@ export const IPC = {
   mcp: {
     overview: "mcp:overview",
     addServer: "mcp:add-server",
+    updateServer: "mcp:update-server",
     removeServer: "mcp:remove-server",
     reconnect: "mcp:reconnect",
     setToolEnabled: "mcp:set-tool-enabled",
@@ -1066,6 +1067,10 @@ export interface CodexLikeApi {
     overview(): Promise<{ servers: McpServerView[] }>;
     /** 添加 server（保存配置并立即连接）；输入不合法以中文异常抛回 */
     addServer(input: McpServerInput): Promise<McpServerView>;
+    updateServer(
+      id: string,
+      input: McpServerUpdateInput
+    ): Promise<McpServerView>;
     /** 删除 server（断开连接）；不存在返回 false */
     removeServer(id: string): Promise<boolean>;
     /** 手动重连（崩溃/启动失败后的显式重连入口） */

@@ -1,8 +1,9 @@
 // ADR 0027：全新隔离目录首次保存凭据后立即强杀，下一进程必须能够解密。
 // 不预热、无固定等待、只用假凭据；Profile/Search/MCP 分别作为首个加密写入。
 import { execFile } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -10,8 +11,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
+import { DESKTOP_DIR } from "./launch-target.mjs";
 import { assert, closeApp, launchApp } from "./helpers.mjs";
 
 async function killTestApp(app) {
@@ -29,6 +31,24 @@ async function killTestApp(app) {
   await exited;
 }
 
+const fixture = resolve(
+  DESKTOP_DIR,
+  "..",
+  "agent-core",
+  "tests",
+  "mcp",
+  "fixtures",
+  "fake-mcp-server.mjs"
+);
+function credentialArgs(secret, proofPath) {
+  return [
+    fixture,
+    "credential-proof",
+    proofPath,
+    createHash("sha256").update(secret).digest("hex"),
+  ];
+}
+
 async function scenario(kind) {
   const homeDir = mkdtempSync(join(tmpdir(), `codexlike-credential-${kind}-`));
   mkdirSync(join(homeDir, "workspace"));
@@ -39,7 +59,7 @@ async function scenario(kind) {
     app = first.app;
     // 公开保存 Promise 成功即强杀，中间没有 sleep/正常退出/预热或额外模型请求。
     const savedId = await first.window.evaluate(
-      async ({ kind, secret }) => {
+      async ({ kind, secret, command, args }) => {
         if (kind === "profile") {
           const saved = await window.codexlike.providerProfiles.create({
             name: "Credential Durability",
@@ -56,13 +76,18 @@ async function scenario(kind) {
         const saved = await window.codexlike.mcp.addServer({
           name: "Credential Durability",
           // 明确无网络、无真实工具；启动失败状态仍须完整保留加密配置。
-          command: "codexlike-credential-test-nonexistent-command",
-          args: [],
+          command,
+          args,
           env: { TEST_SYNTHETIC_CREDENTIAL: secret },
         });
         return saved.config.id;
       },
-      { kind, secret }
+      {
+        kind,
+        secret,
+        command: process.execPath,
+        args: credentialArgs(secret, join(homeDir, "mcp-proof")),
+      }
     );
     await killTestApp(app);
     app = null;
@@ -75,6 +100,7 @@ async function scenario(kind) {
           : "mcp-servers.json";
     const before = readFileSync(join(homeDir, file), "utf8");
     assert(!before.includes(secret), `${kind} 凭据不得以明文落盘`);
+    rmSync(join(homeDir, "mcp-proof"), { force: true });
     const second = await launchApp({ homeDir });
     app = second.app;
     const matches = await second.window.evaluate(
@@ -96,11 +122,16 @@ async function scenario(kind) {
         return (
           servers.length === 1 &&
           servers[0].config.id === savedId &&
-          servers[0].config.env.TEST_SYNTHETIC_CREDENTIAL === secret
+          servers[0].config.env.TEST_SYNTHETIC_CREDENTIAL === ""
         );
       },
       { kind, savedId, secret }
     );
+    if (kind === "mcp")
+      assert(
+        existsSync(join(homeDir, "mcp-proof")),
+        "新进程 MCP fixture 收到相同凭据"
+      );
     assert(matches, `${kind} 首次保存后立即强杀，重启必须能解密相同凭据`);
     assert(
       readFileSync(join(homeDir, file), "utf8") === before,
@@ -155,8 +186,8 @@ async function legacyCompatibility() {
           {
             id: "legacy-mcp",
             name: "Legacy",
-            command: "codexlike-credential-test-nonexistent-command",
-            args: [],
+            command: process.execPath,
+            args: credentialArgs(secret, join(homeDir, "legacy-mcp-proof")),
             encryptedEnv: { TEST_SYNTHETIC_CREDENTIAL: encrypted },
           },
         ],
@@ -179,9 +210,13 @@ async function legacyCompatibility() {
         profiles[0]?.apiKey === value &&
         profiles[0]?.models[0]?.id === "legacy-model" &&
         search.apiKey === value &&
-        mcp.servers[0]?.config.env.TEST_SYNTHETIC_CREDENTIAL === value
+        mcp.servers[0]?.config.env.TEST_SYNTHETIC_CREDENTIAL === ""
       );
     }, secret);
+    assert(
+      existsSync(join(homeDir, "legacy-mcp-proof")),
+      "旧格式 MCP 凭据传给真实服务器"
+    );
     assert(matches, "三个旧格式凭据及旧单模型格式必须可读");
     for (const [file, original] of originals) {
       assert(
