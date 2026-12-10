@@ -25,3 +25,10 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 02 → 03 衔接（2026-12-10）
+
+- 全局配置输入已支持 `type: "http"`、`url`、`headers`；无 type 仍为 stdio。运行时 `McpServerConfig` 为兼容既有接口，将 HTTP 的 command/args/env 归一为空；HTTP 输入可省略这些 stdio 字段。工作区读取层应先判断 type，不依据 command 空值猜类型。
+- `validateMcpHttpConfig` 为 agent-core 的纯校验出口，store 与实际 HTTP transport 共用。HTTPS/回环例外、禁止 URL userinfo/fragment、大小写重复及协议管理 Headers 由此收口；工作区声明与 secret 展开后也必须校验，信任前不能调用 transport。
+- `mcp-store` 新增独立 `encryptedHeaders` 字段，沿用系统凭据 Adapter、原子提交和无明文回退；service 的 env/headers 视图仅保留键、值为空。Header 编辑 null=保留、字符串=替换、空串=清空、缺键=删除，不能将遮蔽视图值写回。
+- 全局工具身份和作用域仍沿用旧实现，03 负责隔离/撞名；HTTP 工具仍 command 权限，经统一结果快照回看。`mcp-http.mjs` 是全局 HTTP JSON/SSE Electron 模板，`MCP_HTTP_SSE=1` 选择 SSE；Header 控件 testid 为 `mcp-header-action-<KEY>` / `mcp-header-value-<KEY>`，新增入口为 `mcp-form-type/url/headers`。

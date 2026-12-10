@@ -2,6 +2,9 @@ import type { McpServerInput } from "@codexlike/desktop/ipc";
 
 /** 设置页 MCP server 表单的文本态（参数/环境变量是多行文本框） */
 export interface McpServerForm {
+  type?: "stdio" | "http";
+  url?: string;
+  headersText?: string;
   name: string;
   command: string;
   argsText: string;
@@ -61,6 +64,33 @@ export function parseMcpServerForm(form: McpServerForm): McpFormParseResult {
   const name = form.name.trim();
   if (name === "") {
     return { error: "请填写 server 名称" };
+  }
+  if (form.type === "http") {
+    const headers: Record<string, string> = {};
+    for (const line of (form.headersText ?? "")
+      .split(/\r?\n/)
+      .filter((line) => line.trim() !== "")) {
+      const eq = line.indexOf("=");
+      if (eq <= 0) return { error: "Headers 格式应为 KEY=VALUE（每行一个）" };
+      const key = line.slice(0, eq).trim();
+      if (
+        Object.keys(headers).some(
+          (saved) => saved.toLowerCase() === key.toLowerCase()
+        )
+      )
+        return { error: "Header 名称重复" };
+      headers[key] = line.slice(eq + 1);
+    }
+    return {
+      error: undefined,
+      name,
+      type: "http",
+      url: form.url?.trim() ?? "",
+      headers,
+      command: "",
+      args: [],
+      env: {},
+    };
   }
   const command = form.command.trim();
   if (command === "") {

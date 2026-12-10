@@ -21,7 +21,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
-  /** 只保留 env 名称；值均为空字符串，不代表实际凭据已清空。 */
+  /** 只保留 env / headers 名称；值均为空字符串，不代表实际凭据已清空。 */
   config: McpServerConfig;
   status: McpServerStatus;
   error: string | null;
@@ -99,6 +99,13 @@ export function createMcpService(options: {
     return {
       config: {
         ...config,
+        ...(config.headers
+          ? {
+              headers: Object.fromEntries(
+                Object.keys(config.headers).map((key) => [key, ""])
+              ),
+            }
+          : {}),
         env: Object.fromEntries(
           Object.keys(config.env).map((key) => [key, ""])
         ),

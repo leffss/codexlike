@@ -20,6 +20,9 @@ const STATUS_LABEL: Record<
 };
 
 const EMPTY_FORM: McpServerForm = {
+  type: "stdio",
+  url: "",
+  headersText: "",
   name: "",
   command: "",
   argsText: "",
@@ -137,7 +140,10 @@ export function McpSettingsSection() {
           ? await window.codexlike.mcp.addServer(parsed)
           : await window.codexlike.mcp.updateServer(editingId, {
               ...parsed,
-              env: { ...env, ...parsed.env },
+              env: form.type === "http" ? {} : { ...env, ...parsed.env },
+              ...(form.type === "http"
+                ? { headers: { ...env, ...parsed.headers } }
+                : {}),
             });
       setShowForm(false);
       setForm(EMPTY_FORM);
@@ -205,10 +211,10 @@ export function McpSettingsSection() {
         <div>
           <h2 className="text-base font-medium text-fg">MCP servers</h2>
           <p className="text-xs text-fg-muted">
-            stdio 方式接入第三方工具服务器（Model Context Protocol）；
-            发现的工具以 mcp_
+            通过 stdio 或 Streamable HTTP 接入第三方工具服务器（Model Context
+            Protocol）； 发现的工具以 mcp_
             前缀并入工具注册表，可逐工具启停（对之后的任务消息即时生效）；
-            环境变量经系统加密存储。MCP
+            环境变量与 Headers 经系统加密存储。MCP
             工具按命令级权限处理——协作模式下调用会弹审批卡片。
           </p>
         </div>
@@ -315,7 +321,9 @@ export function McpSettingsSection() {
                     {view.config.name}
                   </p>
                   <p className="truncate font-mono text-xs text-fg-muted">
-                    {view.config.command} {view.config.args.join(" ")}
+                    {view.config.type === "http"
+                      ? view.config.url
+                      : `${view.config.command} ${view.config.args.join(" ")}`}
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-1">
@@ -327,6 +335,9 @@ export function McpSettingsSection() {
                     onClick={() => {
                       setEditingId(view.config.id);
                       setForm({
+                        type: view.config.type ?? "stdio",
+                        url: view.config.url ?? "",
+                        headersText: "",
                         name: view.config.name,
                         command: view.config.command,
                         argsText: view.config.args.join("\n"),
@@ -334,10 +345,11 @@ export function McpSettingsSection() {
                       });
                       setEnvEdits(
                         Object.fromEntries(
-                          Object.keys(view.config.env).map((key) => [
-                            key,
-                            { mode: "keep", value: "" },
-                          ])
+                          Object.keys(
+                            view.config.type === "http"
+                              ? (view.config.headers ?? {})
+                              : view.config.env
+                          ).map((key) => [key, { mode: "keep", value: "" }])
                         )
                       );
                       setFormError("");
@@ -425,6 +437,20 @@ export function McpSettingsSection() {
           data-testid="mcp-server-form"
           className="flex flex-col gap-3 rounded-lg bg-surface-muted px-4 py-3"
         >
+          <label className="flex flex-col gap-1 text-xs text-fg-muted">
+            连接方式
+            <select
+              data-testid="mcp-form-type"
+              value={form.type ?? "stdio"}
+              onChange={(e) => {
+                setForm({ ...form, type: e.target.value as "stdio" | "http" });
+                setEnvEdits({});
+              }}
+            >
+              <option value="stdio">stdio</option>
+              <option value="http">Streamable HTTP</option>
+            </select>
+          </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
               名称（决定工具前缀 mcp_名称_工具）
@@ -436,28 +462,45 @@ export function McpSettingsSection() {
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
               />
             </label>
+            {form.type !== "http" && (
+              <label className="flex flex-col gap-1 text-xs text-fg-muted">
+                启动命令（可执行文件）
+                <input
+                  data-testid="mcp-form-command"
+                  className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
+                  placeholder="如 node 或 npx"
+                  value={form.command}
+                  onChange={(e) =>
+                    setForm({ ...form, command: e.target.value })
+                  }
+                />
+              </label>
+            )}
+          </div>
+          {form.type === "http" && (
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
-              启动命令（可执行文件）
+              MCP URL（远端 HTTPS；回环地址允许 HTTP）
               <input
-                data-testid="mcp-form-command"
-                className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
-                placeholder="如 node 或 npx"
-                value={form.command}
-                onChange={(e) => setForm({ ...form, command: e.target.value })}
+                data-testid="mcp-form-url"
+                className="rounded-md bg-surface px-2.5 py-1.5 text-sm text-fg"
+                value={form.url ?? ""}
+                onChange={(e) => setForm({ ...form, url: e.target.value })}
               />
             </label>
-          </div>
-          <label className="flex flex-col gap-1 text-xs text-fg-muted">
-            参数（每行一个）
-            <textarea
-              data-testid="mcp-form-args"
-              rows={2}
-              className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
-              placeholder={"server.js\n--stdio"}
-              value={form.argsText}
-              onChange={(e) => setForm({ ...form, argsText: e.target.value })}
-            />
-          </label>
+          )}
+          {form.type !== "http" && (
+            <label className="flex flex-col gap-1 text-xs text-fg-muted">
+              参数（每行一个）
+              <textarea
+                data-testid="mcp-form-args"
+                rows={2}
+                className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
+                placeholder={"server.js\n--stdio"}
+                value={form.argsText}
+                onChange={(e) => setForm({ ...form, argsText: e.target.value })}
+              />
+            </label>
+          )}
           {editingId !== null &&
             Object.entries(envEdits).map(([key, edit]) => (
               <label
@@ -467,7 +510,7 @@ export function McpSettingsSection() {
                 {key}（已保存，值已隐藏）
                 <select
                   aria-label={`${key} 处理方式`}
-                  data-testid={`mcp-env-action-${key}`}
+                  data-testid={`mcp-${form.type === "http" ? "header" : "env"}-action-${key}`}
                   value={edit.mode}
                   onChange={(e) =>
                     setEnvEdits({
@@ -479,14 +522,14 @@ export function McpSettingsSection() {
                   <option value="keep">保留原值</option>
                   <option value="replace">替换</option>
                   <option value="clear">清空值</option>
-                  <option value="remove">删除变量</option>
+                  <option value="remove">删除</option>
                 </select>
                 {edit.mode === "replace" && (
                   <input
                     type="password"
                     autoComplete="new-password"
                     aria-label={`${key} 新值`}
-                    data-testid={`mcp-env-value-${key}`}
+                    data-testid={`mcp-${form.type === "http" ? "header" : "env"}-value-${key}`}
                     value={edit.value}
                     onChange={(e) =>
                       setEnvEdits({
@@ -499,16 +542,28 @@ export function McpSettingsSection() {
               </label>
             ))}
           <label className="flex flex-col gap-1 text-xs text-fg-muted">
-            环境变量（新增或替换，每行 KEY=VALUE；经加密存储）
+            {form.type === "http" ? "Headers" : "环境变量"}（新增或替换，每行
+            KEY=VALUE；经加密存储）
             <textarea
-              data-testid="mcp-form-env"
+              data-testid={
+                form.type === "http" ? "mcp-form-headers" : "mcp-form-env"
+              }
               autoComplete="off"
               style={{ WebkitTextSecurity: "disc" } as React.CSSProperties}
               rows={2}
               className="rounded-md bg-surface px-2.5 py-1.5 font-mono text-sm text-fg outline-none transition-shadow duration-150 ease-out focus:input-focus-ring"
               placeholder={"API_TOKEN=xxx\nDEBUG=1"}
-              value={form.envText}
-              onChange={(e) => setForm({ ...form, envText: e.target.value })}
+              value={
+                form.type === "http" ? (form.headersText ?? "") : form.envText
+              }
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  ...(form.type === "http"
+                    ? { headersText: e.target.value }
+                    : { envText: e.target.value }),
+                })
+              }
             />
           </label>
           {formError !== "" && (
