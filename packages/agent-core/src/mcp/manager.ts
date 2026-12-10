@@ -1,12 +1,13 @@
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { createLegacyHttpTransport } from "./legacy-http";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
-  StdioClientTransport,
-  getDefaultEnvironment,
-} from "@modelcontextprotocol/sdk/client/stdio.js";
+  openMcpConnection,
+  object,
+  McpRequestNotSentError,
+  McpRemoteError,
+  type McpConnection,
+  type McpOperationOptions,
+} from "./connection";
 
 import {
   DEFAULT_MCP_CALL_TIMEOUT_SECONDS,
@@ -19,6 +20,7 @@ import type {
   McpDiscoveredTool,
   McpServerConfig,
   McpServerState,
+  McpProtocolInfo,
 } from "./types";
 
 export type { McpServerConfig, McpServerState } from "./types";
@@ -64,6 +66,13 @@ export interface McpManager {
    * 因此任务中途 server 崩溃重启，模型下一轮仍可调用其工具。
    */
   tools(): ToolDefinition[];
+  /** Era-aware operations for resources, prompts and other supported server methods. */
+  request(
+    serverId: string,
+    method: string,
+    params: Record<string, unknown>,
+    options: McpOperationOptions
+  ): Promise<Record<string, unknown>>;
   /** 断开全部连接（应用退出时调用） */
   close(): Promise<void>;
 }
@@ -78,8 +87,7 @@ function normalizeSegment(value: string): string {
 }
 
 interface Connection {
-  client: Client;
-  transport: Transport;
+  client: McpConnection;
   tools: McpDiscoveredTool[];
 }
 
@@ -93,6 +101,7 @@ interface Entry {
   enabled: boolean;
   /** 最后一次成功发现到的工具（断线后保留，支撑惰性重连） */
   tools: McpDiscoveredTool[];
+  protocol?: McpProtocolInfo;
   status: McpServerState["status"];
   error: string | null;
 }
@@ -101,7 +110,11 @@ interface Entry {
 function contentToOutput(raw: unknown): { output: string; isError: boolean } {
   const result =
     typeof raw === "object" && raw !== null
-      ? (raw as { content?: unknown; isError?: unknown })
+      ? (raw as {
+          content?: unknown;
+          isError?: unknown;
+          structuredContent?: unknown;
+        })
       : {};
   const isError = result.isError === true;
   const parts = Array.isArray(result.content) ? result.content : [];
@@ -116,6 +129,9 @@ function contentToOutput(raw: unknown): { output: string; isError: boolean } {
     .map((part) => part.text);
   if (texts.length > 0) {
     return { output: texts.join("\n"), isError };
+  }
+  if (Object.hasOwn(result, "structuredContent")) {
+    return { output: JSON.stringify(result.structuredContent), isError };
   }
   return {
     output: isError
@@ -183,47 +199,38 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     // 收集子进程 stderr 尾部：server 启动即崩时（如环境变量非法）真正的
     // traceback 只在 stderr，不收集的话用户只看到「Connection closed」。
     const stderrTail = createStderrTail(4096);
-    const transport =
-      config.type === "http"
-        ? createLegacyHttpTransport(config)
-        : new StdioClientTransport({
-            command: config.command,
-            args: config.args,
-            cwd: config.cwd,
-            // 在 SDK 基础白名单（PATH/HOME 等）之上合并用户 env：子进程能找到可执行文件
-            env: { ...getDefaultEnvironment(), ...config.env },
-            stderr: "pipe",
-          });
-    if (transport instanceof StdioClientTransport)
-      transport.stderr?.on("data", (chunk: Buffer) => {
-        stderrTail.push(chunk);
-      });
-    const client = new Client(
-      { name: "codexlike", version: "0.1.0" },
-      { capabilities: {} }
-    );
-
-    // server 进程退出/崩溃：清理活动连接但保留最后已知工具（调用时惰性重连）
-    transport.onclose = () => {
-      if (entry.connection?.client === client) {
-        entry.connection = null;
-        entry.status = "disconnected";
-        entry.error = `MCP server「${config.name}」连接已断开，将在下次工具调用时自动重连`;
-      }
-    };
-
+    let client: McpConnection | undefined;
     try {
-      // 连接超时逐次解析：每次 establish（显式 connect 或惰性重连）读当前值
       const connectTimeoutMs = resolveConnectTimeoutMs();
-      await client.connect(transport, { timeout: connectTimeoutMs, signal });
+      client = await openMcpConnection(
+        config,
+        { timeout: connectTimeoutMs, signal },
+        {
+          stderr: (chunk) => stderrTail.push(chunk),
+          onclose: () => {
+            if (entry.connection?.client === client) {
+              entry.connection = null;
+              entry.status = "disconnected";
+              entry.error = `MCP server「${config.name}」连接已断开，将在下次工具调用时自动重连`;
+            }
+          },
+        }
+      );
       signal.throwIfAborted();
       const list = () =>
-        client.listTools(undefined, { timeout: connectTimeoutMs, signal });
+        client!.discovery.capabilities.tools
+          ? client!.request(
+              "tools/list",
+              {},
+              { timeout: connectTimeoutMs, signal }
+            )
+          : Promise.resolve({ tools: [] });
       const listed = await list().catch(async (error: unknown) => {
         // A single bounded retry is reserved for transport loss on this read-only query.
         if (
           config.type !== "http" ||
           signal.aborted ||
+          error instanceof McpRemoteError ||
           !(
             error instanceof TypeError ||
             (error instanceof McpError &&
@@ -237,23 +244,30 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       });
       signal.throwIfAborted();
       const serverName = normalizeSegment(config.name);
-      const tools: McpDiscoveredTool[] = (listed.tools ?? []).map((tool) => ({
-        serverId: config.id,
-        serverName,
-        originalName: tool.name,
-        name: `mcp_${serverName}_${normalizeSegment(tool.name)}`,
-        description:
-          tool.description && tool.description.trim() !== ""
-            ? tool.description
-            : `MCP server「${config.name}」提供的工具 ${tool.name}`,
-        parameters: (tool.inputSchema ?? {
-          type: "object",
-        }) as McpDiscoveredTool["parameters"],
-      }));
-      return { client, transport, tools };
+      const tools: McpDiscoveredTool[] = (
+        Array.isArray(listed.tools) ? listed.tools : []
+      ).map((raw) => {
+        const tool = object(raw);
+        if (typeof tool.name !== "string") throw new Error("MCP 工具名称无效");
+        return {
+          serverId: config.id,
+          serverName,
+          originalName: tool.name,
+          name: `mcp_${serverName}_${normalizeSegment(tool.name)}`,
+          description:
+            typeof tool.description === "string" &&
+            tool.description.trim() !== ""
+              ? tool.description
+              : `MCP server「${config.name}」提供的工具 ${tool.name}`,
+          parameters: (tool.inputSchema ?? {
+            type: "object",
+          }) as McpDiscoveredTool["parameters"],
+        };
+      });
+      return { client, tools };
     } catch (error) {
       // 连接失败：确保子进程（若已 spawn）被回收
-      await client.close().catch(() => undefined);
+      await client?.close().catch(() => undefined);
       // 原始 cause 可能包含环境变量凭据，不能跨错误边界保留。
       // eslint-disable-next-line preserve-caught-error
       throw new Error(
@@ -316,6 +330,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       }
       entry.connection = connection;
       entry.tools = connection.tools;
+      entry.protocol = connection.client.discovery;
       entry.status = "connected";
       entry.error = null;
       return connection;
@@ -378,6 +393,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         status: entry.status,
         tools: entry.tools,
         error: entry.error,
+        ...(entry.protocol ? { protocol: entry.protocol } : {}),
       };
     },
 
@@ -402,6 +418,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           status: entry.status,
           tools: entry.tools,
           error: entry.error,
+          ...(entry.protocol ? { protocol: entry.protocol } : {}),
         };
       });
     },
@@ -426,6 +443,14 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         }
       }
       return result;
+    },
+
+    async request(serverId, method, params, requestOptions) {
+      const config = options.servers().find((server) => server.id === serverId);
+      if (!config) throw new Error(`MCP server ${serverId} 不存在`);
+      const entry = entryOf(serverId);
+      const connection = await ensureConnection(config, entry);
+      return connection.client.request(method, params, requestOptions);
     },
 
     async close() {
@@ -465,14 +490,26 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             throw new Error(`MCP server「${config.name}」已删除`);
           const connection = await ensureConnection(currentConfig, entry);
           sent = true;
-          const result = await connection.client.callTool(
+          const result = await connection.client.request(
+            "tools/call",
             { name: discovered.originalName, arguments: asRecord(args) },
-            undefined,
             {
               timeout: callTimeoutMs,
               signal: context.signal ?? undefined,
+              owner: {
+                taskId: context.taskId,
+                subagentId: context.executorId ?? undefined,
+                operationId: context.toolCallId ?? crypto.randomUUID(),
+                generation,
+              },
             }
           );
+          if (result.resultType === "input_required")
+            return {
+              output:
+                "MCP 服务器请求补充信息；当前客户端尚未启用信息征询，操作未继续。",
+              isError: true,
+            };
           const output = contentToOutput(result);
           if (output.isError)
             output.output = redactCredentials(currentConfig, output.output);
@@ -482,11 +519,12 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             output: redactCredentials(
               config,
               sent &&
-                config.type === "http" &&
+                !(error instanceof McpRemoteError) &&
+                !(error instanceof McpRequestNotSentError) &&
                 (!(error instanceof McpError) ||
                   error.code === ErrorCode.ConnectionClosed ||
                   error.code === ErrorCode.RequestTimeout)
-                ? `MCP 工具 ${discovered.name} 结果未知：请求可能已在服务器执行，未自动重放。请先核对远端状态。`
+                ? `${describeCallError(discovered.name, callTimeoutMs, error)}；结果未知：请求可能已在服务器执行，未自动重放。请先核对远端状态。`
                 : describeCallError(discovered.name, callTimeoutMs, error)
             ),
             isError: true,

@@ -26,3 +26,8 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 07 衔接（2026-12-10）
+
+- HTTP 已由 `mcp/connection.ts` 先做现代 server/discover，再仅对400非现代错误回退 `createLegacyHttpTransport`。OAuth 需要覆盖这里的现代 fetch 与旧 SDK transport 两条路径，不能仅为 legacy-http 添加 authProvider 就声称全协议登录。
+- 两条路径仍严格向精确 MCP endpoint 发送配置 Headers，拒绝重定向。认证发现/token/registration 应使用独立 fetch，不复用服务器静态 Headers。05 不实现401 challenge协调、token刷新或任何交互登录；07 应在 adapter 增加认证续接边界并保留网络不确定工具不重放规则。

@@ -38,10 +38,20 @@ export interface McpDiscoveredTool {
 
 /** 一个 server 的连接状态快照（IPC 返回给设置页） */
 export interface McpServerState {
+  protocol?: McpProtocolInfo;
   serverId: string;
   status: McpServerStatus;
   /** 发现到的全部工具（含被禁用的；启停状态由宿主层叠加） */
   tools: McpDiscoveredTool[];
   /** failed / disconnected 时的中文原因；正常为 null */
   error: string | null;
+}
+
+export interface McpProtocolInfo {
+  era: "legacy" | "modern";
+  protocolVersion: string;
+  capabilities: Record<string, unknown>;
+  serverInfo?: unknown;
+  ttlMs?: number;
+  cacheScope?: "public" | "private";
 }

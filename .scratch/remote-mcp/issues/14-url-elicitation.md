@@ -25,3 +25,8 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 14 衔接（2026-12-10）
+
+- 先复用13 的 adapter 协调器；现代 InputRequiredResult 与旧 SDK 反向请求是不同路径。05 不宣告 URL elicitation，也不会因工具的协议错误或传输不确定性自动重放。
+- 现代错误识别只把 -32020/-32021/-32022 作为发现阶段的现代证据；旧 -32042 不能当现代续接信号。旧 elicitationId/complete 通知须留在 legacy adapter 内，不能套进现代 requestState。
