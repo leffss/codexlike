@@ -28,6 +28,8 @@
 
 ## 一手协议参考
 
+- 2026-12-10 的匿名端点发现实测见 [真实服务基线](./real-service-baseline.md)；它不替代工单 15 的最终应用接入验收。
+
 - [版本与兼容](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)
 - [2026-07-28 变更](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [旧协议 Elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
