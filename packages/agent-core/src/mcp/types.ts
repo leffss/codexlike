@@ -4,6 +4,7 @@ import type { ToolParametersSchema } from "../tools/types";
  * Missing type is the backwards-compatible stdio configuration. */
 export interface McpServerConfig {
   type?: "stdio" | "http";
+  authMode?: "static" | "oauth";
   url?: string;
   headers?: Record<string, string>;
   /** Host-owned working directory for workspace stdio declarations. */

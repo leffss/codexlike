@@ -44,3 +44,9 @@
 - 工具传输不确定性不自动重放；本地未发送的参数拒绝、收到的现代远端协议错误与本地连接/超时错误可区分。tools/list 只对可识别传输错误最多重试一次。McpRemoteError 保留 code/data 供未来协议协调器使用。
 - `McpServerState.protocol` 与桌面 view.protocol 保留协议版本、era、服务端能力及现代 cache hints；设置页 data-testid=mcp-protocol 呈现版本与服务端声明。仅空客户端能力被宣告；资源/提示产品入口、订阅、OAuth 和信息征询分别归后续票，不能从服务端 capabilities 推断客户端已经支持。
 - 依据已重读的官方 [发现](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)、[版本规则](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)、[HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)、[stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)、[基础消息](https://modelcontextprotocol.io/specification/2026-07-28/basic) 与 [工具](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)，并检查安装 SDK 的实际 Client、Transport 与 schema 声明。公开 SaaS 工具调用仍由15验收。
+
+## 04 实现接入边界（2026-12-10）
+
+- `${ENV_NAME}` / `${secret:NAME}` 仅做声明值替换，无 shell/default/嵌套语法；缺项和非法引用使对应声明不可接入。完整引用实现和 owner-scoped 加密 CRUD 在 desktop workspace MCP store/secret store，运行配置与 `displayConfig` 分离。
+- workspace store `prepare(path?)` 负责可等待的凭据解密屏障；同步 `inspect` 只读缓存。路径省略是全局 owner，显式工作区是其 canonical runtime owner，两者绝不互相兜底。service startup/overview/trust/reconnect 等异步入口负责加载，taskTools 仍同步且不隐式放行未完成加载。
+- `authMode` 的 static/OAuth 互斥校验已就位；实际 OAuth 仍属 07。06 应接管秘密变化时的失效/在途保护，详情见 06/07 票面 Comments。

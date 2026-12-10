@@ -12,6 +12,24 @@ export function registerMcpHandlers(service: McpService): void {
       throw new Error("工作区路径必须是非空字符串");
     return value;
   }
+  ipcMain.handle(IPC.mcp.secretNames, (_e, workspacePath: unknown) =>
+    service.secretNames(path(workspacePath))
+  );
+  ipcMain.handle(
+    IPC.mcp.setSecret,
+    (_e, name: unknown, value: unknown, workspacePath: unknown) => {
+      if (typeof name !== "string" || typeof value !== "string")
+        throw new Error("私有凭据参数无效");
+      return service.setSecret(name, value, path(workspacePath));
+    }
+  );
+  ipcMain.handle(
+    IPC.mcp.removeSecret,
+    (_e, name: unknown, workspacePath: unknown) => {
+      if (typeof name !== "string") throw new Error("私有凭据名称无效");
+      return service.removeSecret(name, path(workspacePath));
+    }
+  );
   ipcMain.handle(IPC.mcp.overview, (_e, workspacePath: unknown) =>
     service.overview(path(workspacePath))
   );

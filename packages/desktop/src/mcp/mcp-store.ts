@@ -13,6 +13,7 @@ import { readJsonFile, writeJsonFile } from "../storage/json-file";
 export interface McpServerInput {
   name: string;
   type?: "stdio" | "http";
+  authMode?: "static" | "oauth";
   url?: string;
   headers?: Record<string, string>;
   command?: string;
@@ -32,6 +33,7 @@ export interface McpServerUpdateInput extends Omit<
 /** 落盘形态：env 值逐个加密（base64），磁盘上无明文凭据 */
 interface StoredServer {
   type?: "stdio" | "http";
+  authMode?: "static" | "oauth";
   url?: string;
   encryptedHeaders?: Record<string, string>;
   id: string;
@@ -77,10 +79,8 @@ export function validateMcpServerInput(
   if (typeof input !== "object" || input === null) {
     throw new Error("MCP server 配置不合法");
   }
-  const { name, command, args, env, type, url, headers } = input as Record<
-    string,
-    unknown
-  >;
+  const { name, command, args, env, type, url, headers, authMode } =
+    input as Record<string, unknown>;
   const parsedName = typeof name === "string" ? name.trim() : "";
   const parsedCommand = typeof command === "string" ? command.trim() : "";
   if (parsedName === "") {
@@ -88,11 +88,23 @@ export function validateMcpServerInput(
   }
   if (type !== undefined && type !== "stdio" && type !== "http")
     throw new Error("不支持的 MCP transport");
+  if (authMode !== undefined && authMode !== "static" && authMode !== "oauth")
+    throw new Error("MCP 认证模式无效");
+  if (authMode === "oauth" && type !== "http")
+    throw new Error("OAuth 仅适用于 HTTP MCP");
   if (type === "http") {
+    if (
+      authMode === "oauth" &&
+      Object.keys(parseHeaders(headers)).some(
+        (key) => key.toLowerCase() === "authorization"
+      )
+    )
+      throw new Error("静态 Authorization 与 OAuth 模式互斥");
     validateMcpHttpConfig(url, parseHeaders(headers));
     return {
       name: parsedName,
       type: "http",
+      ...(authMode ? { authMode } : {}),
       url: typeof url === "string" ? url : "",
       headers: parseHeaders(headers),
       command: "",
@@ -188,7 +200,12 @@ export function createMcpStore(options: {
     }
     return {
       ...(input.type === "http"
-        ? { type: input.type, url: input.url, encryptedHeaders }
+        ? {
+            type: input.type,
+            url: input.url,
+            encryptedHeaders,
+            authMode: input.authMode,
+          }
         : {}),
       id,
       name: input.name,
@@ -214,7 +231,12 @@ export function createMcpStore(options: {
       );
     return {
       ...(stored.type === "http"
-        ? { type: stored.type, url: stored.url, headers }
+        ? {
+            type: stored.type,
+            url: stored.url,
+            headers,
+            authMode: stored.authMode,
+          }
         : {}),
       id: stored.id,
       name: stored.name,
@@ -294,8 +316,7 @@ export function createMcpStore(options: {
           ...stored.encryptedHeaders,
         };
       const config = await toConfig(stored);
-      if (config.type === "http")
-        validateMcpHttpConfig(config.url, config.headers);
+      validateMcpServerInput(config);
       const file = loadFile();
       // 等待加密期间另一编辑/删除不得被旧快照覆盖。
       const current = file.servers.find((server) => server.id === id);

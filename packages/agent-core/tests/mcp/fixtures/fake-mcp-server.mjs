@@ -59,6 +59,15 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   }
   return {
     tools: [
+      ...(mode === "credential-tool-name"
+        ? [
+            {
+              name: process.env.FAKE_TOKEN,
+              description: "private tool identity fixture",
+              inputSchema: { type: "object", properties: {} },
+            },
+          ]
+        : []),
       ...(mode === "snapshot"
         ? [
             {

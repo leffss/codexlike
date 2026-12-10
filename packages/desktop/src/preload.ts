@@ -280,6 +280,11 @@ const api: CodexLikeApi = {
     setView: (view) => ipcRenderer.invoke(IPC.launchState.setView, view),
   },
   mcp: {
+    secretNames: (path) => ipcRenderer.invoke(IPC.mcp.secretNames, path),
+    setSecret: (name, value, path) =>
+      ipcRenderer.invoke(IPC.mcp.setSecret, name, value, path),
+    removeSecret: (name, path) =>
+      ipcRenderer.invoke(IPC.mcp.removeSecret, name, path),
     overview: (workspacePath) =>
       ipcRenderer.invoke(IPC.mcp.overview, workspacePath),
     trustWorkspace: (workspacePath, digest, accepted) =>

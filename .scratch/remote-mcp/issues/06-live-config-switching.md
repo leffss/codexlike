@@ -32,3 +32,11 @@
 - 03 执行包装防止跨工作区和已变化/未信任的工作区旧定义；没有 watcher，也没有 manager 在途调用排空。当前 trust/reject 会 close 工作区 manager，06 需替换为 generation/停止新调用/保留在途语义，并补全旧全局定义被新增工作区覆盖时的执行守卫。
 - malformed 文件暂保守阻止全局能力，避免失效时静默 fallback；06 可保留已知声明名精确隔离受影响服务器，其他服务器应继续。不要将03关闭策略视为06验收已完成。
 - `mcp-workspace.mjs` 已覆盖真实两个目录、全局同名覆盖、首消息前信任、主任务/子代理、相对 stdio cwd、拒绝、失效和四次重启；扩展运行中切换场景。
+
+### 04 → 06 衔接（2026-12-10）
+
+- `createWorkspaceMcpStore({dir,safeStorage})` 现在持有 owner-scoped 私有凭据。`prepare(path?)` 是可等待的解密加载屏障，`inspect(path)` / `taskTools` 仍同步：未加载或损坏的引用关闭接入，不能异步偷跑加载后以旧值或全局值继续。
+- `WorkspaceMcpDeclaration.config` 是仅主进程使用的解析后运行配置；`displayConfig` 保留 command/args/url 声明并遮蔽 env/headers。service 的普通 overview/reconnect 返回声明配置，不能直接 spread 运行配置到 IPC。digest 继续绑定原文件与解析后配置，凭据/环境值改变会使原信任失效。
+- `setSecret/removeSecret(name, ..., workspacePath?)` 仅作用所属范围；04 修改后先关闭对应工作区 manager（全局改动关闭全局 manager）。06 应将这处收口为受影响服务器失效、保留在途结果的统一机制，04 不宣称已经实现文件 watcher 或在途调用保护。不得因秘密更新关闭不相关服务器。
+- `redact(value,path?,preserveIdentity?)` 保留历史解析值以遮蔽迟到响应；视图使用 `preserveIdentity=true` 保留 host id/digest/path，模型内容与执行结果使用完整遮蔽。不要把短凭据的字符串替换应用到信任挑战或服务器 ID。
+- 新 `mcp-secrets.mjs` 通过真实 Electron UI 覆盖首次消息前缺项、A/B 同名不同秘密、更新/删除、禁止全局回退、stdio/HTTP 调用及 DPAPI 重启；`mcp-workspace.mjs` 的主任务/子代理范围回归仍保留。
