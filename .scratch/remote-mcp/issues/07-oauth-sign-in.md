@@ -39,3 +39,11 @@
 - named-secret CRUD 为 `service.secretNames/setSecret/removeSecret`；只有显式保存输入携带秘密值，普通 IPC 仅返回名称和遮蔽声明。`inspect(workspace)` 只查该工作区，`resolveConfig(globalConfig)` 只查全局，不以任务工作区决定全局服务器账号，也不从工作区回退全局。OAuth token/client-secret 存储需另建服务及授权身份命名空间，不能作为可列出的普通 named secret 混入设置列表。
 - `${ENV_NAME}` / `${secret:NAME}` 支持 command/args/url/env/headers 声明值；引用结果不能回写 `.mcp.json`。`displayConfig` 与运行 `config` 分开，diagnostic/schema/result 遮蔽通过 workspace store redactor；新 OAuth 交互错误也必须沿用安全边界，不能回传 token 或 client secret。
 - 设置 UI testid：`mcp-secret-scope/name/value/save/row/edit/delete/owner`，密码输入保存后清空，更新不回填原值。`mcp-secrets.mjs` 是双工作区真实加密重启模板；04 凭据不可用/损坏/Windows 只读目标导致原子替换失败的公开 store/service 用例见 `mcp-secrets.test.ts`。
+
+### 13 → 07 衔接（2026-12-11）
+
+- `@codexlike/agent-core/node` 导出 `McpOperationBudget`；`McpOperationOptions.budget` 可传入同一逻辑操作预算。接口为 signal、remaining、pause()→一次性 resume()、dispose()；用单调时钟累计实际执行时间，嵌套人等候最后一次 resume 才重新计时，绝不按续接次数重置。外部提供者负责 dispose。
+- OAuth 人等候须复用该 budget.pause()/resume()，不能另起完整 callTimeout。现代 wire 收到 budget 时只听其 signal、不另起会在人等候时继续走的固定定时器；发现/连接本身仍有有限超时。若登录发生在 ensureConnection 前，07 在逻辑操作入口创建预算并继续传入。保持 abort 即使停钟也有效。
+- 13 只宣告 elicitation.form，不实现登录/敏感凭据收集；表单 schema/message 的明显凭据请求拒绝，普通答复单独落交互历史，不进入 QuestionAnswerSnapshot 或模型用户消息。07 认证发现/token fetch 不得复用静态服务器 Headers。
+
+- 补充：外部提供 budget 在成功后不会被 adapter abort/dispose；legacy 用独立 human-wait abort controller 清理早到操作完成/关闭时遗留的反向请求，同时尊重 SDK reverse extra.signal。认证协调器可在成功后检查同一个 budget.signal 并自行 dispose。

@@ -1,3 +1,4 @@
+import type { McpFormInput } from "./mcp-elicitation";
 /** 用户交互的跨进程契约：审批与问答共用生命周期，业务响应保持各自语义。 */
 export type InteractionSource =
   { kind: "main" } | { kind: "subagent"; subagentId: string; task: string };
@@ -40,8 +41,15 @@ export interface QuestionsInteractionRequest extends InteractionRequestBase {
   questions: InteractiveQuestion[];
 }
 
+export interface McpFormInteractionRequest
+  extends InteractionRequestBase, McpFormInput {
+  kind: "mcp-form";
+}
+
 export type InteractionRequest =
-  ApprovalInteractionRequest | QuestionsInteractionRequest;
+  | ApprovalInteractionRequest
+  | QuestionsInteractionRequest
+  | McpFormInteractionRequest;
 
 export interface QuestionAnswer {
   questionId: string;
@@ -51,6 +59,7 @@ export interface QuestionAnswer {
 }
 
 export type InteractionResponse =
+  | ({ kind: "mcp-form" } & import("./mcp-elicitation").McpElicitationResult)
   | { kind: "approval"; decision: "approve"; scope?: "once" | "task" }
   | { kind: "approval"; decision: "reject"; scope?: never }
   | { kind: "questions"; answers: QuestionAnswer[] };

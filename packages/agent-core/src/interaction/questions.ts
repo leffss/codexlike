@@ -1,4 +1,5 @@
 import type { ToolDefinition } from "../tools/types";
+import { validateMcpFormContent } from "./mcp-elicitation";
 import type {
   InteractionRecord,
   InteractionRequest,
@@ -108,6 +109,22 @@ export function parseInteractionResponse(
   request: InteractionRequest,
   input: unknown
 ): InteractionResponse {
+  if (request.kind === "mcp-form") {
+    const r = object(input, ["kind", "action", "content"], "MCP 表单响应");
+    if (r.kind !== "mcp-form") throw new Error("交互响应类型与请求不匹配");
+    if (r.action === "accept")
+      return {
+        kind: "mcp-form",
+        action: "accept",
+        content: validateMcpFormContent(request.schema, r.content),
+      };
+    if (
+      (r.action !== "decline" && r.action !== "cancel") ||
+      r.content !== undefined
+    )
+      throw new Error("MCP 表单响应无效");
+    return { kind: "mcp-form", action: r.action };
+  }
   const response = object(
     input,
     request.kind === "approval"

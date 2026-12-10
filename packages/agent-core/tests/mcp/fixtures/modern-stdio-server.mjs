@@ -68,7 +68,7 @@ input.on("line", (line) => {
     if (
       meta?.["io.modelcontextprotocol/protocolVersion"] !== "2026-07-28" ||
       JSON.stringify(meta?.["io.modelcontextprotocol/clientCapabilities"]) !==
-        "{}"
+        '{"elicitation":{"form":{}}}'
     )
       return fail(-32602, "Required per-request metadata missing");
   }

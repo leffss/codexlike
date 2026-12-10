@@ -10,6 +10,7 @@ import {
   type QuestionDraft,
 } from "../lib/interaction-draft";
 import { ComposerRegion } from "./ComposerRegion";
+import { McpElicitationForm } from "./McpElicitationForm";
 
 const actionClass =
   "rounded-md px-3 py-2 text-sm text-fg hover:bg-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-50";
@@ -102,6 +103,14 @@ export function InteractionPanel(props: {
           </button>
         </header>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col break-words [overflow-wrap:anywhere]">
+          {request.kind === "mcp-form" && (
+            <McpElicitationForm
+              key={request.id}
+              request={request}
+              disabled={disabled}
+              onRespond={props.onRespond}
+            />
+          )}
           {request.kind === "approval" && (
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               <h2 className="text-sm font-medium">

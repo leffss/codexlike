@@ -40,3 +40,8 @@
 - `setSecret/removeSecret(name, ..., workspacePath?)` 仅作用所属范围；04 修改后先关闭对应工作区 manager（全局改动关闭全局 manager）。06 应将这处收口为受影响服务器失效、保留在途结果的统一机制，04 不宣称已经实现文件 watcher 或在途调用保护。不得因秘密更新关闭不相关服务器。
 - `redact(value,path?,preserveIdentity?)` 保留历史解析值以遮蔽迟到响应；视图使用 `preserveIdentity=true` 保留 host id/digest/path，模型内容与执行结果使用完整遮蔽。不要把短凭据的字符串替换应用到信任挑战或服务器 ID。
 - 新 `mcp-secrets.mjs` 通过真实 Electron UI 覆盖首次消息前缺项、A/B 同名不同秘密、更新/删除、禁止全局回退、stdio/HTTP 调用及 DPAPI 重启；`mcp-workspace.mjs` 的主任务/子代理范围回归仍保留。
+
+### 13 → 06 衔接（2026-12-11）
+
+- `McpConnection.request` 是**完整逻辑操作**边界：现代 MRTR 循环与人等候均在同一次调用内，保留同一连接；旧版独立初始化的 operation-owned channel 也直到同次调用结束才关闭。租约必须包住整个 manager.request / tool.execute，而非单个 wire POST，不能把旧 requestState 带到新连接。
+- `McpManager.request` 为 owner 覆盖当前 entry.generation；资源票09的 generation:0 占位不作权威来源。工具旧定义仍用捕获 generation 防止新操作使用失效定义。06 的退休连接须等完整逻辑操作收尾，再 close；直接 close 会中止该连接所有表单。

@@ -30,3 +30,10 @@
 
 - 先复用13 的 adapter 协调器；现代 InputRequiredResult 与旧 SDK 反向请求是不同路径。05 不宣告 URL elicitation，也不会因工具的协议错误或传输不确定性自动重放。
 - 现代错误识别只把 -32020/-32021/-32022 作为发现阶段的现代证据；旧 -32042 不能当现代续接信号。旧 elicitationId/complete 通知须留在 legacy adapter 内，不能套进现代 requestState。
+
+### 13 → 14 衔接（2026-12-11）
+
+- 适配器 `mcp/connection.ts::elicitForm` 是输入模式分派扩展点：现代 MRTR inputRequests 和旧 ElicitRequestSchema handler 都到这里。14 增 URL 分派与自身 host input/response union，复用 owner、安全无 owner decline、budget.pause、signal 与同一逻辑操作寿命；不要用旧入站 requestId 推断 toolCallId。
+- legacy 共享发现连接一律 decline；有可靠 host owner + elicit 回调的 tools/call、resources/read、prompts/get 使用独立初始化的单操作通道，发出操作前的反向请求仍 decline。通道成本为每个操作额外进程/HTTP会话，禁止退回“当前任务”猜归属；不能维持此边界的服务应明确失败。
+- UI `InteractionPanel` 新增 kind=mcp-form，`McpElicitationForm` accept/decline/cancel，来源含 serverName 与主/子代理，operationId 可查看；`InteractionHistory` 只读，重启走既有 pending→cancelled，不恢复 waiter。表单不在任务自动批准范围、不追加模型问答快照。URL 另扩 union/响应校验/历史，不能把 URL 接受当已完成。
+- testid: mcp-elicitation-form、mcp-field-<name>、mcp-elicitation-{accept,decline,cancel}、mcp-elicitation-error；原 interaction-source/count/composer-stop 不变。

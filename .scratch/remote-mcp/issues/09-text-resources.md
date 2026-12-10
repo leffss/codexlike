@@ -38,3 +38,8 @@
 - 能力归属必须使用实际 `record.workspacePath` / 子代理 `port.workspacePath`；bootstrap 的任务工具工厂现传上下文，`mcp-service.taskTools(builtin,path)` 解析全局与该目录的有效覆盖。不要从渲染器当前选择或 workspaceOriginPath 推断资源 owner。
 - service 持有全局 manager + 规范路径的工作区 manager；新增资源 API 应复用同一有效来源/信任门禁，不创建绕过信任的连接。工作区 config.id 是路径+声明名摘要，全局 ID 是独立 UUID；资源 URI 单独不足以标识来源。
 - 设置 `overview(path)` 返回 source/overridden 与遮蔽 workspace snapshot；无效/未信任覆盖不回退全局。实际调用/附加必须再次以宿主 owner 验证，不信任 renderer 回传的 source。
+
+### 13 → 09 衔接（2026-12-11）
+
+- 资源工具 `op(context)` 请转发 `elicit: context.requestMcpElicitation`；taskId/executorId/toolCallId 均取运行 context，manager.request 覆盖权威 generation（不沿用占位0）。没有运行 task/operation 的 UI 预览不弹表单并 decline，不能从当前查看任务推断来源。完整逻辑请求持有同一连接，MRTR续接在 adapter 内完成。
+- manager 新增 `redact(text)` 宿主注入点；service 已把04当前/历史范围凭据 redactor 传给全局和工作区 managers。表单 message/title/description 遮蔽，敏感字段标识/enum/default 拒绝；host ID保持原样。不要将私有凭据列表传到 renderer。

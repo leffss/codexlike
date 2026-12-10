@@ -79,6 +79,7 @@ export {
 export type { McpManager, McpManagerOptions } from "./mcp/manager";
 export type { McpConnection, McpOperationOptions } from "./mcp/connection";
 export { McpRemoteError, McpRequestNotSentError } from "./mcp/connection";
+export { McpOperationBudget } from "./mcp/operation-budget";
 // AGENTS.md 发现（依赖 node:fs / git 探测，Node 宿主专用）
 export {
   AGENTS_MD_MAX_BYTES,
