@@ -26,3 +26,11 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 13 衔接（2026-12-10）
+
+- 双版本判断与线协议集中于 `mcp/connection.ts::openMcpConnection`；现代使用独立 wire，旧版保留 SDK1.32.2 Client。`McpManager.request` 提供共同方法边界，`McpOperationOptions.owner` 已传入 taskId/subagentId/operationId/config generation；serverId 与范围由宿主 scoped manager 确定。请在适配器内增加交互协调，而非让任务/设置入口分支旧 Client/现代 wire。
+- 目前两种协议均只声明空 clientCapabilities；没有表单协调器，绝不提前宣告 elicitation。现代 input_required 保留原字段返回，工具适配器明确报告尚未启用并停止，没有自动续接。13 需在此接管校验 inputRequests、回显/清除 opaque requestState、inputResponses 及有界续接，完成后才宣告支持。
+- 旧 Client 在适配器内部创建；13 在内部安装 SDK handler，无法证明发起操作归属时明确拒绝，不能用入站 requestId 猜发起 toolCallId。stdio 探测使用负数 ID，旧 SDK 从非负数分配 ID；已实测迟到探测响应不碰撞旧 tools/list。不得取消这条隔离。
+- 当前 wire 时钟仅覆盖实际远端请求；13 需应用层 active-time 管理并在等待用户时停钟。SDK 没有公开 pause/resume timeout；取消要关闭交互并阻止迟到回答，重启不可自动重放。
+- 网络故障工具结果未知与协议续接分开；03 的工作区/服务器稳定身份与 task/executor/toolCallId 仍须由宿主传入，不能从模型参数或现代 requestState 推导。

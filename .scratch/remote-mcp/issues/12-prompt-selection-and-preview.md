@@ -25,3 +25,9 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 12 衔接（2026-12-10）
+
+- 用 `McpManager.request(serverId, 'prompts/list'|'prompts/get'|'completion/complete', params, {timeout,signal,owner})` 扩展服务入口；adapter 处理新旧协议，设置/任务入口不应猜线协议。服务能力在 `McpServerState.protocol.capabilities`，现代/旧版 HTTP 资源/提示共同边界已由真实服务覆盖。
+- 现代请求每次带版本/客户端能力/身份 _meta；prompts/get 的 Mcp-Name 按规范编码，参数与续接字段不在业务中手写线协议。现代 input_required 会完整返回供13 的适配器协调器处理，当前仅工具入口给出明确未启用信息征询错误。
+- 未在05 实现提示选择、分页、预览、补全或 MRTR；12 仍须自身验收这些产品行为。不要用现代请求适配器的单响应 SSE 读取路径冒充订阅。

@@ -25,3 +25,10 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 09 衔接（2026-12-10）
+
+- `McpManager.request(serverId, method, params, McpOperationOptions)` 是共同调用边界；已连接的现代/旧版 HTTP 以及 stdio 都走 `mcp/connection.ts`，业务入口不要创建 SDK Client 或自行添加 `_meta`/协议 Header。`states().protocol` 提供 era、实际协议版本和原始服务端 capabilities。无 tools 能力的资源/提示服务也可成功连接，不会发送 tools/list。
+- 该方法原样保留 complete/input_required 的 resultType；旧版缺省被正规化为 complete，现代缺省或未知值拒绝。09 负责资源领域的结果校验/预算/快照与读取类审批；不能把 input_required 当作资源成功，13 将在适配器中接入 MRTR。
+- 通用 request 不重试任何操作。现有连接发现 tools/list 只对传输故障最多重试一次；09 可为只读资源查询增加明确有界恢复，不能扩大为工具重放。HTTP 请求默认精确 endpoint + manual redirect；8 MiB 响应上限，取消以 AbortSignal 传播。
+- `mcp-dual-era.test.ts` 使用真实本地服务检验资源/提示的共同调用形状及现代 Mcp-Name UTF-8 Header 编码；没有实现09 的资源产品入口。
