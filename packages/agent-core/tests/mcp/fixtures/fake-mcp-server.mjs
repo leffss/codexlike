@@ -8,6 +8,7 @@
 // 由 StdioServerTransport 驱动：stdin 收 JSON-RPC、stdout 回包、stderr 日志。
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
@@ -16,6 +17,14 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 
 const mode = process.argv[2] ?? "normal";
+if (
+  mode === "credential-proof" &&
+  createHash("sha256")
+    .update(process.env.TEST_SYNTHETIC_CREDENTIAL ?? "")
+    .digest("hex") === process.argv[4]
+) {
+  writeFileSync(process.argv[3], "credential received");
+}
 // 生命周期测试只记录本次临时目录中的 PID，便于红测失败时仍精准回收。
 const lifecycleDir = process.env.FAKE_MCP_LIFECYCLE_DIR;
 if (lifecycleDir) {
@@ -24,7 +33,9 @@ if (lifecycleDir) {
 process.stdin.on("end", () => process.exit(0));
 
 if (mode === "die-immediately") {
-  process.stderr.write("fake-mcp-server: 启动即退出\n");
+  process.stderr.write(
+    `fake-mcp-server: 启动即退出 ${process.env.FAKE_TOKEN ?? ""}\n`
+  );
   process.exit(1);
 }
 

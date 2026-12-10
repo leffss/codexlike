@@ -336,6 +336,7 @@ function installBrowserStub(): void {
     mcp: {
       overview: async () => ({ servers: [] }),
       addServer: async () => null,
+      updateServer: async () => null,
       removeServer: async () => false,
       reconnect: async () => null,
       setToolEnabled: async () => {},

@@ -43,6 +43,81 @@ afterEach(() => {
 });
 
 describe("mcp store（server 配置 + 工具启停，env 值加密落盘）", () => {
+  it("编辑保留、替换、清空凭据并在重启后恢复，改名保留工具禁用状态", async () => {
+    const dir = makeTempDir();
+    const store = createMcpStore({ dir, safeStorage: fakeSafeStorage });
+    const created = await store.createServer({
+      ...fakeInput,
+      env: {
+        KEEP: "keep-fixture",
+        REPLACE: "old-fixture",
+        CLEAR: "clear-fixture",
+      },
+    });
+    await store.setToolEnabled("mcp_fake_server_echo", false);
+    await store.updateServer(
+      created.id,
+      {
+        name: "renamed",
+        command: "node2",
+        args: ["new.js"],
+        env: { KEEP: null, REPLACE: "replacement-fixture", CLEAR: "" },
+      },
+      ["mcp_fake_server_echo"]
+    );
+    const restored = await createMcpStore({
+      dir,
+      safeStorage: fakeSafeStorage,
+    }).snapshot();
+    expect(restored).toEqual({
+      servers: [
+        {
+          ...created,
+          name: "renamed",
+          command: "node2",
+          args: ["new.js"],
+          env: {
+            KEEP: "keep-fixture",
+            REPLACE: "replacement-fixture",
+            CLEAR: "",
+          },
+        },
+      ],
+      disabledTools: ["mcp_renamed_echo"],
+    });
+  });
+
+  it.each(["unavailable", "encrypt", "decrypt"])(
+    "编辑凭据 %s 失败保持原配置且不泄露底层错误",
+    async (failure) => {
+      const dir = makeTempDir();
+      const store = createMcpStore({ dir, safeStorage: fakeSafeStorage });
+      const created = await store.createServer(fakeInput);
+      const failing = createMcpStore({
+        dir,
+        safeStorage: {
+          ...fakeSafeStorage,
+          isEncryptionAvailable: async () => failure !== "unavailable",
+          encryptString: async (value: string) => {
+            if (failure === "encrypt") throw new Error("fixture-private-error");
+            return fakeSafeStorage.encryptString(value);
+          },
+          decryptString: async (value: Buffer) => {
+            if (failure === "decrypt") throw new Error("fixture-private-error");
+            return fakeSafeStorage.decryptString(value);
+          },
+        },
+      });
+      await expect(
+        failing.updateServer(created.id, {
+          ...fakeInput,
+          env: { FAKE_TOKEN: "replacement-fixture" },
+        })
+      ).rejects.not.toThrow("fixture-private-error");
+      expect((await store.snapshot()).servers).toEqual([created]);
+    }
+  );
+
   it("createServer 后 list 返回明文 env，数据文件中检索不到明文值", async () => {
     const dir = makeTempDir();
     const store = createMcpStore({ dir, safeStorage: fakeSafeStorage });
@@ -188,7 +263,7 @@ describe("mcp store（server 配置 + 工具启停，env 值加密落盘）", ()
 
       await expect(
         failing.createServer({ ...fakeInput, name: "new" })
-      ).rejects.toThrow("凭据处理失败");
+      ).rejects.toThrow("系统凭据加密存储不可用或数据损坏");
       expect(readFileSync(path, "utf8")).toBe(before);
       expect(await original.snapshot()).toEqual({
         servers: [saved],

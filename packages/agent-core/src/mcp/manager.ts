@@ -231,9 +231,23 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     } catch (error) {
       // 连接失败：确保子进程（若已 spawn）被回收
       await client.close().catch(() => undefined);
-      throw new Error(describeConnectError(config, error, stderrTail.text()), {
-        cause: error,
-      });
+      // 原始 cause 可能包含环境变量凭据，不能跨错误边界保留。
+      // eslint-disable-next-line preserve-caught-error
+      throw new Error(
+        redactCredentials(
+          config,
+          describeConnectError(
+            config,
+            new Error(
+              redactCredentials(
+                config,
+                error instanceof Error ? error.message : String(error)
+              )
+            ),
+            redactCredentials(config, stderrTail.text())
+          )
+        )
+      );
     }
   }
 
@@ -433,7 +447,10 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           return contentToOutput(result);
         } catch (error) {
           return {
-            output: describeCallError(discovered.name, callTimeoutMs, error),
+            output: redactCredentials(
+              config,
+              describeCallError(discovered.name, callTimeoutMs, error)
+            ),
             isError: true,
           };
         }
@@ -519,4 +536,14 @@ function describeConnectError(
     return `MCP server「${config.name}」连接超时：进程启动或初始化未在规定时间内完成（命令：${config.command}）${detail}`;
   }
   return `MCP server「${config.name}」连接失败：${message}（命令：${config.command}）${detail}`;
+}
+
+/** 服务器诊断可回显环境变量；错误进入状态或模型前移除已知凭据。 */
+function redactCredentials(config: McpServerConfig, text: string): string {
+  for (const secret of Object.values(config.env)
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)) {
+    text = text.split(secret).join("[已隐藏]");
+  }
+  return text;
 }

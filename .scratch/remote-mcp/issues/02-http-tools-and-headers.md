@@ -25,3 +25,10 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 01 → 02 衔接（2026-12-09）
+
+- stdio 编辑的接入点为 `McpServerUpdateInput`、store/service `updateServer`、`IPC.mcp.updateServer` 与 `McpSettingsSection` 的 `editingId` / `envEdits`。`env` 的 null=保留、字符串=替换、空串=清空、缺键=删除，扩展 Headers 时复用显式意图，勿将状态视图空串当真实凭据写回。
+- 所有 service 返回的 `config.env` 仅保留键名、值为空字符串；主进程 store `snapshot()` 仍是解密运行时配置。HTTP 扩展应继续划清该边界，而非把 Header 明文并入 `McpServerView`。store 加密及写入错误已收敛为受控错误；manager 的 `redactCredentials` 当前仅处理 stdio env，HTTP 须扩展脱敏来源与重定向保护。
+- 改名时 service 将发现过的完整工具名传给 store，原子迁移这些工具的禁用记录；不能简单按服务器名字前缀替换，会误改相似前缀的其他服务器。未发现过的旧开关记录保持原名，后续工具身份/工作区归属设计应继续覆盖此场景。
+- UI testid：`mcp-edit`、`mcp-env-action-<KEY>`、`mcp-env-value-<KEY>`；保存仍用 `mcp-form-submit`。`mcp.mjs`、`subagents.mjs` 现在均覆盖编辑后真实 MCP 调用；凭据耐久性 fixture 的 `credential-proof` 模式通过哈希证明收到原值，不能恢复依赖明文 overview 的旧断言。

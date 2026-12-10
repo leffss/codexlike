@@ -58,6 +58,19 @@ afterAll(async () => {
 });
 
 describe("McpManager 工具发现（连接 stdio server → listTools）", () => {
+  it("启动失败的 stderr 不泄露配置凭据", async () => {
+    const servers = [
+      fakeServer({
+        args: [FIXTURE, "die-immediately"],
+        env: { FAKE_TOKEN: "fixture-private-stderr" },
+      }),
+    ];
+    const manager = newManager({ servers: () => servers });
+    const state = await manager.connect("srv-1");
+    expect(state.status).toBe("failed");
+    expect(state.error).not.toContain("fixture-private-stderr");
+  });
+
   it("连接成功后发现工具，名称加 mcp_<server>_ 前缀，schema 与说明透传", async () => {
     const servers = [fakeServer()];
     const manager = newManager({ servers: () => servers });
