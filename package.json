@@ -87,7 +87,8 @@
     "lint": "eslint .",
     "test:e2e:all": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:all",
     "test:e2e:tool-result-specials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:tool-result-specials",
-    "test:e2e:mcp-http": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-http"
+    "test:e2e:mcp-http": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-http",
+    "test:e2e:mcp-modern-stdio": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-modern-stdio"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

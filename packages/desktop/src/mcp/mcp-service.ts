@@ -4,6 +4,7 @@ import {
   type McpManager,
   type McpServerConfig,
   type McpServerStatus,
+  type McpServerState,
   type TimeoutOption,
 } from "@codexlike/agent-core/node";
 import type { ToolDefinition } from "@codexlike/agent-core";
@@ -21,6 +22,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
+  protocol?: McpServerState["protocol"];
   /** 只保留 env / headers 名称；值均为空字符串，不代表实际凭据已清空。 */
   config: McpServerConfig;
   status: McpServerStatus;
@@ -111,6 +113,7 @@ export function createMcpService(options: {
         ),
       },
       status: state?.status ?? "disconnected",
+      ...(state?.protocol ? { protocol: state.protocol } : {}),
       error: state?.error ?? null,
       tools: (state?.tools ?? []).map((tool) => ({
         ...tool,

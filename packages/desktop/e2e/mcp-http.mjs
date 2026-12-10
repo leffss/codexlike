@@ -12,8 +12,13 @@ import {
 } from "./helpers.mjs";
 
 const peer = await startHttpMcpFixture({
+  era: process.env.MCP_HTTP_ERA ?? "legacy",
   token: "Bearer electron-http-secret",
   streaming: process.env.MCP_HTTP_SSE === "1",
+});
+const incompatible = await startHttpMcpFixture({
+  era: "modern",
+  mode: "future",
 });
 const provider = await startMockProvider((ctx, { index }) => {
   if (index % 2 === 1)
@@ -54,6 +59,13 @@ try {
     .getByTestId("mcp-status-remote")
     .getByText("已连接")
     .waitFor({ timeout: 30000 });
+  await window
+    .getByTestId("mcp-protocol")
+    .getByText(
+      process.env.MCP_HTTP_ERA === "modern" ? "2026-07-28" : "2025-11-25",
+      { exact: false }
+    )
+    .waitFor();
   assert(
     !JSON.stringify(
       await window.evaluate(() => window.codexlike.mcp.overview())
@@ -82,7 +94,13 @@ try {
   await window.getByTestId("mcp-server-form").waitFor({ state: "hidden" });
   await window.getByTestId("mcp-status-remote").getByText("已连接").waitFor();
   const editedInitialize = peer.requests
-    .filter((r) => r.rpc?.method === "initialize")
+    .filter(
+      (r) =>
+        r.rpc?.method ===
+        (process.env.MCP_HTTP_ERA === "modern"
+          ? "server/discover"
+          : "initialize")
+    )
     .at(-1);
   assert(
     editedInitialize.headers["x-replace"] === "new" &&
@@ -90,6 +108,22 @@ try {
       editedInitialize.headers["x-delete"] === undefined,
     "HTTP Header edit intents reach the peer"
   );
+  if (process.env.MCP_HTTP_ERA === "modern") {
+    await window.getByTestId("mcp-add-server").click();
+    await window.getByTestId("mcp-form-type").selectOption("http");
+    await window.getByTestId("mcp-form-name").fill("incompatible");
+    await window.getByTestId("mcp-form-url").fill(incompatible.url);
+    await window.getByTestId("mcp-form-submit").click();
+    await window
+      .getByTestId("mcp-status-incompatible")
+      .getByText("连接失败")
+      .waitFor();
+    await window.getByText("2099-01-01", { exact: false }).first().waitFor();
+    assert(
+      incompatible.requests.length === 1,
+      "Incompatible modern peer never falls back to initialize"
+    );
+  }
   await window.getByTestId("settings-back").click();
   await prepareDraft(window, { approvalMode: "ask" });
   await window.getByTestId("composer-input").fill("Use HTTP tool");
@@ -159,6 +193,7 @@ try {
 } finally {
   if (app) await closeApp(app);
   await peer.close();
+  await incompatible.close();
   provider.server.close();
   rmSync(homeDir, { recursive: true, force: true });
 }
