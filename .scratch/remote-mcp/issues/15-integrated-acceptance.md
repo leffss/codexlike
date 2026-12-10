@@ -27,3 +27,9 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 13 → 15 衔接（2026-12-11）
+
+- 新旧 form 已有真实 stdio 协议夹具 `tests/mcp/fixtures/elicitation-server.mjs` 与 public manager 测试 `mcp-elicitation.test.ts`；覆盖接受/拒绝/取消、owner/并发、未知 schema、安全无 owner decline、迟到答复、停钟保留已用执行时间与 MRTR 最新 state/input key 续接。`mcp-elicitation.mjs` Electron 同时跑现代与旧版，主任务、双子代理并发、停止、强杀重启不重放。
+- 声明支持有界扁平 object：string/number/integer/boolean、enum/enumNames/oneOf 单选、items.enum/items.anyOf 多选、required/default、数值/长度/选项数范围、email/uri/date/date-time。未知关键字（含 pattern）、嵌套、非枚举数组、任意 additionalProperties 明确拒绝；不宣称完整 JSON Schema。凭据名称/标题/说明及明显凭据 message 拒绝；UI 提示仅填普通信息。
+- 09 的资源工具 op(context) 还需 `elicit: context.requestMcpElicitation` 才可接入任务表单；generation 由 manager 权威覆盖。UI 资源预览没有运行任务 owner 时应拒绝，不能从当前选中任务补归属。本票没有复制资源/认证实现。

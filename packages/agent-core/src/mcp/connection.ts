@@ -8,12 +8,20 @@ import {
   McpError,
   ResultSchema,
   ContentBlockSchema,
+  ElicitRequestSchema,
   type JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { createLegacyHttpTransport } from "./legacy-http";
 import { validateMcpHttpConfig } from "./http-config";
 import type { McpProtocolInfo, McpServerConfig } from "./types";
+import { McpOperationBudget } from "./operation-budget";
+import {
+  validateMcpFormSchema,
+  validateMcpFormContent,
+  type McpFormInput,
+  type McpElicitationResult,
+} from "../interaction/mcp-elicitation";
 import {
   prepareToolSchema,
   projectedHeaders,
@@ -33,6 +41,14 @@ export class McpRemoteError extends McpError {}
 export interface McpOperationOptions {
   timeout: number;
   signal?: AbortSignal;
+  /** Shared across logical continuations; future authentication waits reuse pause(). */
+  budget?: McpOperationBudget;
+  /** Host credential redactor, including historical values for this scope. */
+  redact?: (text: string) => string;
+  elicit?: (
+    input: McpFormInput,
+    signal?: AbortSignal
+  ) => Promise<McpElicitationResult>;
   /** Stable application identity, separate from JSON-RPC IDs. Never inferred from inbound IDs. */
   owner?: {
     taskId: string;
@@ -42,9 +58,9 @@ export interface McpOperationOptions {
   };
 }
 
-/** Era decisions, metadata and wire validation belong here, never in task/settings code.
- * Requests return the discriminator intact so future MRTR coordination can own continuation.
- * No automatic replay of operations, authentication, or human interactions occurs here.
+/** One logical operation retains this connection across protocol continuations and human waits.
+ * Era decisions, metadata and wire validation never leak into task/settings code.
+ * Network failures never replay operations. Authentication is a separate continuation seam.
  */
 export interface McpConnection {
   discovery: McpProtocolInfo;
@@ -178,6 +194,126 @@ type WireRequest = (
   options: McpOperationOptions
 ) => Promise<Record<string, unknown>>;
 
+async function elicitForm(
+  config: McpServerConfig,
+  raw: unknown,
+  options: McpOperationOptions,
+  budget: McpOperationBudget,
+  signal: AbortSignal = budget.signal
+): Promise<McpElicitationResult> {
+  if (!options.owner || !options.elicit) return { action: "decline" };
+  const params = { ...object(raw) };
+  if (params.mode !== undefined && params.mode !== "form")
+    throw new McpRequestNotSentError("MCP 不支持此信息征询模式");
+  if (typeof params.message !== "string" || params.message.length > 16000)
+    throw new McpRequestNotSentError("MCP 表单说明无效");
+  if (
+    typeof params.message === "string" &&
+    /password|api.?key|access.?token|refresh.?token|payment credentials|密码|密钥|支付凭据/i.test(
+      params.message
+    )
+  )
+    throw new McpRequestNotSentError(
+      "MCP 表单仅收集普通信息，敏感凭据须使用安全外部流程"
+    );
+  try {
+    validateMcpFormSchema(params.requestedSchema);
+  } catch (error) {
+    throw new McpRequestNotSentError(
+      error instanceof Error ? error.message : "MCP 表单 schema 无效",
+      { cause: error }
+    );
+  }
+  const secrets = [
+    ...Object.values(config.env),
+    ...Object.values(config.headers ?? {}),
+  ]
+    .flatMap((value) => [
+      value,
+      value.trim(),
+      ...(/^Bearer /i.test(value) ? [value.slice(7)] : []),
+    ])
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length);
+  const clean = (value: string) => {
+    const safe = secrets.reduce(
+      (text, secret) => text.split(secret).join("[已遮蔽]"),
+      value
+    );
+    return options.redact?.(safe) ?? safe;
+  };
+  const scrubSchema = (value: unknown, key = ""): unknown => {
+    if (typeof value === "string") {
+      const safe = clean(value);
+      if (safe !== value && key !== "title" && key !== "description")
+        throw new McpRequestNotSentError(
+          "MCP 表单字段标识或选项含敏感凭据，未展示"
+        );
+      return safe;
+    }
+    if (Array.isArray(value))
+      return value.map((item) => scrubSchema(item, key));
+    if (value && typeof value === "object")
+      return Object.fromEntries(
+        Object.entries(value).map(([k, v]) => {
+          if (clean(k) !== k)
+            throw new McpRequestNotSentError(
+              "MCP 表单字段标识含敏感凭据，未展示"
+            );
+          return [k, scrubSchema(v, k)];
+        })
+      );
+    return value;
+  };
+  const message = clean(params.message);
+  params.requestedSchema = scrubSchema(params.requestedSchema);
+  let schema: Record<string, unknown>;
+  try {
+    schema = validateMcpFormSchema(params.requestedSchema);
+  } catch (error) {
+    throw new McpRequestNotSentError(
+      error instanceof Error ? error.message : "MCP 表单 schema 无效",
+      { cause: error }
+    );
+  }
+  signal.throwIfAborted();
+  const resume = budget.pause();
+  let abort: (() => void) | undefined;
+  try {
+    const answer = options.elicit(
+      {
+        serverId: config.id,
+        serverName: config.name,
+        operationId: options.owner.operationId,
+        generation: options.owner.generation,
+        message,
+        schema,
+      },
+      signal
+    );
+    const result = await Promise.race([
+      answer,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      }),
+    ]);
+    signal.throwIfAborted();
+    if (result.action === "accept")
+      return {
+        action: "accept",
+        content: validateMcpFormContent(schema, result.content),
+      };
+    if (result.action !== "decline" && result.action !== "cancel")
+      throw new McpRequestNotSentError("MCP 表单答复无效");
+    return { action: result.action };
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+    resume();
+  }
+}
+
 /** Opens a bounded, safe discovery request, preserving the legacy SDK path verbatim on fallback. */
 export async function openMcpConnection(
   config: McpServerConfig,
@@ -190,6 +326,7 @@ export async function openMcpConnection(
   let transport: Transport | undefined;
   let closed = false;
   const activeHttp = new Set<AbortController>();
+  const activeBudgets = new Set<McpOperationBudget>();
   const toolSchemas = new Map<string, McpToolSchema>();
   const pending = new Map<
     number,
@@ -197,6 +334,10 @@ export async function openMcpConnection(
   >();
   const close = async () => {
     closed = true;
+    for (const budget of activeBudgets)
+      budget.controller.abort(
+        new McpError(ErrorCode.ConnectionClosed, "Connection closed")
+      );
     for (const controller of activeHttp) controller.abort();
     for (const waiter of pending.values())
       waiter.reject(
@@ -242,13 +383,15 @@ export async function openMcpConnection(
     const abort = () => controller.abort(requestOptions.signal?.reason);
     requestOptions.signal?.addEventListener("abort", abort, { once: true });
     if (requestOptions.signal?.aborted) abort();
-    const timeout = setTimeout(
-      () =>
-        controller.abort(
-          new McpError(ErrorCode.RequestTimeout, "Request timed out")
-        ),
-      requestOptions.timeout
-    );
+    const timeout = requestOptions.budget
+      ? undefined
+      : setTimeout(
+          () =>
+            controller.abort(
+              new McpError(ErrorCode.RequestTimeout, "Request timed out")
+            ),
+          requestOptions.timeout
+        );
     const body = {
       jsonrpc: "2.0" as const,
       id,
@@ -258,7 +401,9 @@ export async function openMcpConnection(
         _meta: {
           ...((params._meta as Record<string, unknown> | undefined) ?? {}),
           "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
-          "io.modelcontextprotocol/clientCapabilities": {},
+          "io.modelcontextprotocol/clientCapabilities": {
+            elicitation: { form: {} },
+          },
           "io.modelcontextprotocol/clientInfo": CLIENT_INFO,
         },
       },
@@ -402,7 +547,14 @@ export async function openMcpConnection(
           },
         };
     if (httpEndpoint) transport = legacyTransport;
-    const client = new Client(CLIENT_INFO, { capabilities: {} });
+    const client = new Client(CLIENT_INFO, {
+      capabilities: { elicitation: { form: {} } },
+    });
+    // Discovery/shared channels have no originating operation. Never guess the active task.
+    client.setRequestHandler(ElicitRequestSchema, async () => ({
+      action: "decline",
+    }));
+    const operationClients = new Set<Client>();
     let legacyVersion = "";
     const setVersion =
       legacyTransport.setProtocolVersion?.bind(legacyTransport);
@@ -422,6 +574,80 @@ export async function openMcpConnection(
           serverInfo,
         },
         request: async (method, params, requestOptions) => {
+          if (
+            requestOptions.owner &&
+            requestOptions.elicit &&
+            ["tools/call", "resources/read", "prompts/get"].includes(method)
+          ) {
+            // A separate initialized channel contains exactly one originating operation.
+            // Inbound request IDs identify only the reverse request, not the host tool call.
+            const owned = new Client(CLIENT_INFO, {
+              capabilities: { elicitation: { form: {} } },
+            });
+            operationClients.add(owned);
+            const budget =
+              requestOptions.budget ??
+              new McpOperationBudget(
+                requestOptions.timeout,
+                requestOptions.signal
+              );
+            activeBudgets.add(budget);
+            let sent = false;
+            const humanWaits = new Set<AbortController>();
+            owned.setRequestHandler(
+              ElicitRequestSchema,
+              async (input, extra) => {
+                if (!sent || budget.signal.aborted)
+                  return { action: "decline" };
+                const wait = new AbortController();
+                humanWaits.add(wait);
+                try {
+                  return await elicitForm(
+                    config,
+                    input.params,
+                    requestOptions,
+                    budget,
+                    AbortSignal.any([budget.signal, wait.signal, extra.signal])
+                  );
+                } finally {
+                  humanWaits.delete(wait);
+                }
+              }
+            );
+            const channel = httpEndpoint
+              ? createLegacyHttpTransport(config)
+              : new StdioClientTransport({
+                  command: config.command,
+                  args: config.args,
+                  cwd: config.cwd,
+                  env: { ...getDefaultEnvironment(), ...config.env },
+                  stderr: "pipe",
+                });
+            try {
+              await owned.connect(channel, {
+                timeout: options.timeout,
+                signal: budget.signal,
+              });
+              budget.signal.throwIfAborted();
+              sent = true;
+              const result = await owned.request(
+                { method, params },
+                ResultSchema,
+                { signal: budget.signal, timeout: 2147483647 }
+              );
+              budget.signal.throwIfAborted();
+              return { ...result, resultType: "complete" };
+            } finally {
+              sent = false;
+              // Peer completion/closure may race a reverse request; no waiter outlives its operation.
+              for (const wait of humanWaits)
+                wait.abort(new Error("MCP operation ended"));
+              operationClients.delete(owned);
+              activeBudgets.delete(budget);
+              if (!requestOptions.budget) budget.dispose();
+              await owned.close().catch(() => undefined);
+            }
+          }
           const result =
             method === "tools/list"
               ? await client.listTools(params, requestOptions)
@@ -443,7 +669,14 @@ export async function openMcpConnection(
             throw new Error("MCP 旧协议 resultType 不支持");
           return { ...result, resultType: "complete" };
         },
-        close: () => client.close(),
+        close: async () => {
+          for (const budget of activeBudgets)
+            budget.controller.abort(
+              new McpError(ErrorCode.ConnectionClosed, "Connection closed")
+            );
+          await Promise.all([...operationClients].map((c) => c.close()));
+          await client.close();
+        },
       };
     } catch (legacyError) {
       await close();
@@ -491,22 +724,89 @@ export async function openMcpConnection(
             );
           }
         }
-        const result = await wire(method, params, requestOptions);
-        if (result.resultType === "input_required") {
-          if (!["tools/call", "resources/read", "prompts/get"].includes(method))
-            throw new Error("MCP 此方法不支持 input_required");
-          if (
-            result.requestState !== undefined &&
-            typeof result.requestState !== "string"
-          )
-            throw new Error("MCP input_required requestState 无效");
-          if (result.inputRequests !== undefined) object(result.inputRequests);
-          if (
-            result.requestState === undefined &&
-            result.inputRequests === undefined
-          )
-            throw new Error("MCP input_required 缺少输入请求或续接状态");
-          return result;
+        const budget =
+          requestOptions.budget ??
+          new McpOperationBudget(requestOptions.timeout, requestOptions.signal);
+        activeBudgets.add(budget);
+        let result: Record<string, unknown>;
+        try {
+          let continuation = params;
+          for (let round = 0; ; round++) {
+            budget.signal.throwIfAborted();
+            result = await wire(method, continuation, {
+              ...requestOptions,
+              budget,
+              signal: budget.signal,
+              timeout: budget.remaining,
+            });
+            if (result.resultType !== "input_required") break;
+            if (
+              !["tools/call", "resources/read", "prompts/get"].includes(
+                method
+              ) ||
+              round >= 16
+            )
+              throw new McpRequestNotSentError(
+                "MCP 不支持或超过信息征询续接上限"
+              );
+            if (
+              result.requestState !== undefined &&
+              typeof result.requestState !== "string"
+            )
+              throw new McpRequestNotSentError("MCP requestState 无效");
+            if (
+              result.requestState === undefined &&
+              result.inputRequests === undefined
+            )
+              throw new McpRequestNotSentError(
+                "MCP input_required 缺少输入请求或续接状态"
+              );
+            const inputs =
+              result.inputRequests === undefined
+                ? {}
+                : object(result.inputRequests);
+            if (Object.keys(inputs).length > 16)
+              throw new McpRequestNotSentError("MCP 输入请求过多");
+            const responses = Object.fromEntries(
+              await Promise.all(
+                Object.entries(inputs).map(async ([id, raw]) => {
+                  const input = object(raw);
+                  if (input.method !== "elicitation/create")
+                    throw new McpRequestNotSentError("MCP 不支持此输入请求");
+                  return [
+                    id,
+                    await elicitForm(
+                      config,
+                      input.params,
+                      requestOptions,
+                      budget
+                    ),
+                  ];
+                })
+              )
+            );
+            budget.signal.throwIfAborted();
+            const {
+              inputResponses: _oldResponses,
+              requestState: _oldState,
+              ...original
+            } = params;
+            continuation = {
+              ...original,
+              ...(result.inputRequests === undefined
+                ? {}
+                : { inputResponses: responses }),
+              ...(result.requestState === undefined
+                ? {}
+                : { requestState: result.requestState }),
+            };
+          }
+        } catch (error) {
+          budget.controller.abort(error);
+          throw error;
+        } finally {
+          activeBudgets.delete(budget);
+          if (!requestOptions.budget) budget.dispose();
         }
         if (method === "tools/list") {
           if (!Array.isArray(result.tools))

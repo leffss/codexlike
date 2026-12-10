@@ -36,6 +36,8 @@ export const MCP_DEFAULT_CONNECT_TIMEOUT_MS =
   DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS * 1000;
 
 export interface McpManagerOptions {
+  /** Keep known credentials out of human interaction display/history. */
+  redact?: (text: string) => string;
   /** 逐次解析当前 server 配置（设置页改配置免重启对下一次连接生效） */
   servers: () => McpServerConfig[];
   /** 被禁用工具的全名集合（逐次解析，逐工具启停对之后的任务生效） */
@@ -450,7 +452,13 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       if (!config) throw new Error(`MCP server ${serverId} 不存在`);
       const entry = entryOf(serverId);
       const connection = await ensureConnection(config, entry);
-      return connection.client.request(method, params, requestOptions);
+      return connection.client.request(method, params, {
+        ...requestOptions,
+        redact: options.redact,
+        owner: requestOptions.owner
+          ? { ...requestOptions.owner, generation: entry.generation }
+          : undefined,
+      });
     },
 
     async close() {
@@ -496,20 +504,18 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             {
               timeout: callTimeoutMs,
               signal: context.signal ?? undefined,
-              owner: {
-                taskId: context.taskId,
-                subagentId: context.executorId ?? undefined,
-                operationId: context.toolCallId ?? crypto.randomUUID(),
-                generation,
-              },
+              elicit: context.requestMcpElicitation,
+              redact: options.redact,
+              owner: context.toolCallId
+                ? {
+                    taskId: context.taskId,
+                    subagentId: context.executorId ?? undefined,
+                    operationId: context.toolCallId,
+                    generation,
+                  }
+                : undefined,
             }
           );
-          if (result.resultType === "input_required")
-            return {
-              output:
-                "MCP 服务器请求补充信息；当前客户端尚未启用信息征询，操作未继续。",
-              isError: true,
-            };
           const output = contentToOutput(result);
           if (output.isError)
             output.output = redactCredentials(currentConfig, output.output);

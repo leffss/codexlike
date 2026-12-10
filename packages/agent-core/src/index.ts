@@ -356,3 +356,13 @@ export {
 } from "./task/proposed-plan";
 
 export { validateMcpHttpConfig } from "./mcp/http-config";
+export {
+  mcpFormFields,
+  validateMcpFormContent,
+} from "./interaction/mcp-elicitation";
+export type {
+  McpFormInput,
+  McpFormContent,
+  McpElicitationResult,
+  McpFormField,
+} from "./interaction/mcp-elicitation";

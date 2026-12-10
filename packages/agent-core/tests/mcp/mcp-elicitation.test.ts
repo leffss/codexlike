@@ -1,0 +1,453 @@
+import { afterEach, expect, it } from "vitest";
+import { fileURLToPath } from "node:url";
+import { createMcpManager } from "../../src/mcp/manager";
+import { McpOperationBudget } from "../../src/mcp/operation-budget";
+const managers: ReturnType<typeof createMcpManager>[] = [];
+function manager(
+  era: string,
+  timeout = 1000,
+  env: Record<string, string> = {}
+) {
+  const m = createMcpManager({
+    servers: () => [
+      {
+        id: "forms",
+        name: "Forms",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          era,
+        ],
+        env,
+      },
+    ],
+    callTimeoutMs: timeout,
+  });
+  managers.push(m);
+  return m;
+}
+const context = {
+  workspacePath: process.cwd(),
+  taskId: "task",
+  toolCallId: "call",
+  approvalMode: "full-access" as const,
+};
+afterEach(async () => {
+  for (const m of managers.splice(0)) await m.close();
+});
+it.each(["modern", "legacy"])(
+  "%s successful operation preserves the caller-owned budget signal",
+  async (era) => {
+    const m = manager(era);
+    await m.connect("forms");
+    const budget = new McpOperationBudget(1000);
+    try {
+      const result = await m.request(
+        "forms",
+        "tools/call",
+        { name: "form", arguments: {} },
+        {
+          timeout: 1000,
+          budget,
+          signal: budget.signal,
+          owner: { taskId: "task", operationId: "call", generation: 0 },
+          elicit: async () => ({ action: "decline" }),
+        }
+      );
+      expect(result.resultType).toBe("complete");
+      expect(budget.signal.aborted).toBe(false);
+    } finally {
+      budget.dispose();
+    }
+  }
+);
+it.each(["modern", "legacy"])(
+  "%s redacts configured credentials from form display without changing host operation identity",
+  async (era) => {
+    const secret = "synthetic-private-value-3782";
+    const m = manager(era, 1000, {
+      TEST_CREDENTIAL: secret,
+      MCP_FORM_MESSAGE: `Provide ordinary name (${secret})`,
+      MCP_FORM_SCHEMA: JSON.stringify({
+        type: "object",
+        properties: { name: { type: "string", title: `Display ${secret}` } },
+      }),
+    });
+    await m.connect("forms");
+    let seen: unknown;
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        requestMcpElicitation: async (input) => {
+          seen = input;
+          return { action: "accept", content: { name: "Alice" } };
+        },
+      }
+    );
+    expect(result.isError).toBe(false);
+    expect(JSON.stringify(seen)).not.toContain(secret);
+    expect(seen).toMatchObject({
+      operationId: "call",
+      serverId: "forms",
+      schema: { properties: { name: { type: "string" } } },
+    });
+  }
+);
+it("rejects credential-bearing enum values instead of changing protocol identities", async () => {
+  const secret = "synthetic-private-value-3782";
+  const m = manager("modern", 1000, {
+    TEST_CREDENTIAL: secret,
+    MCP_FORM_SCHEMA: JSON.stringify({
+      type: "object",
+      properties: { name: { type: "string", enum: [secret] } },
+    }),
+  });
+  await m.connect("forms");
+  let shown = false;
+  const result = await m.tools()[0]!.execute(
+    {},
+    {
+      ...context,
+      requestMcpElicitation: async () => {
+        shown = true;
+        return { action: "decline" };
+      },
+    }
+  );
+  expect(shown).toBe(false);
+  expect(result.isError).toBe(true);
+  expect(result.output).not.toContain(secret);
+});
+it("MRTR echoes only the latest opaque state and only the current input identifiers", async () => {
+  const m = manager("modern", 1000, { MCP_CONTINUATION_CHAIN: "1" });
+  await m.connect("forms");
+  const seen: string[] = [];
+  const result = await m.tools()[0]!.execute(
+    {},
+    {
+      ...context,
+      requestMcpElicitation: async (input) => {
+        seen.push(input.message);
+        return { action: "decline" };
+      },
+    }
+  );
+  expect(seen).toEqual(["Your name", "Next name"]);
+  expect(result.isError).toBe(false);
+  const params = JSON.parse(result.output);
+  expect(params).not.toHaveProperty("requestState");
+  expect(params.inputResponses).toEqual({ next: { action: "decline" } });
+  expect(params.name).toBe("form");
+  expect(params.arguments).toEqual({});
+});
+it.each(["modern", "legacy"])(
+  "%s operation sends only its user's form answer to its operation-owned channel",
+  async (era) => {
+    const m = createMcpManager({
+      servers: () => [
+        {
+          id: "forms",
+          name: "Forms",
+          command: process.execPath,
+          args: [
+            fileURLToPath(
+              new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+            ),
+            era,
+          ],
+          env: {},
+        },
+      ],
+    });
+    managers.push(m);
+    expect((await m.connect("forms")).status).toBe("connected");
+    const seen: unknown[] = [];
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        workspacePath: process.cwd(),
+        taskId: "task-1",
+        toolCallId: "call-1",
+        approvalMode: "full-access",
+        requestMcpElicitation: async (r) => {
+          seen.push(r);
+          return { action: "accept", content: { name: "Alice" } };
+        },
+      }
+    );
+    expect(seen).toMatchObject([
+      {
+        serverId: "forms",
+        serverName: "Forms",
+        operationId: "call-1",
+        message: "Your name",
+      },
+    ]);
+    expect(result).toEqual({
+      isError: false,
+      output: '{"action":"accept","content":{"name":"Alice"}}',
+    });
+  }
+);
+it.each(["modern", "legacy"])(
+  "%s human waiting pauses the operation deadline",
+  async (era) => {
+    const m = manager(era, 200);
+    await m.connect("forms");
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        requestMcpElicitation: async () => {
+          await new Promise((r) => setTimeout(r, 350));
+          return { action: "decline" };
+        },
+      }
+    );
+    expect(result).toEqual({ isError: false, output: '{"action":"decline"}' });
+  }
+);
+it("modern continuation retains execution time already spent before human waiting", async () => {
+  const m = manager("modern", 110, { MCP_STEP_DELAY: "70" });
+  await m.connect("forms");
+  const result = await m.tools()[0]!.execute(
+    {},
+    {
+      ...context,
+      requestMcpElicitation: async () => {
+        await new Promise((r) => setTimeout(r, 180));
+        return { action: "cancel" };
+      },
+    }
+  );
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("超时");
+});
+it.each(["modern", "legacy"])(
+  "%s stop settles even if an answer arrives late",
+  async (era) => {
+    const m = manager(era);
+    await m.connect("forms");
+    const stop = new AbortController();
+    let shown!: () => void;
+    const appeared = new Promise<void>((r) => {
+      shown = r;
+    });
+    let answer!: (result: { action: "decline" }) => void;
+    const pending = m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        signal: stop.signal,
+        requestMcpElicitation: () => {
+          shown();
+          return new Promise((r) => {
+            answer = r;
+          });
+        },
+      }
+    );
+    await appeared;
+    stop.abort(new Error("stopped"));
+    const result = await Promise.race([
+      pending,
+      new Promise<never>((_, r) =>
+        setTimeout(() => r(new Error("stop did not settle")), 800)
+      ),
+    ]);
+    expect(result.isError).toBe(true);
+    answer({ action: "decline" });
+  }
+);
+it.each(["modern", "legacy"])(
+  "%s concurrent operations retain independent task, child and answer ownership",
+  async (era) => {
+    const m = manager(era);
+    await m.connect("forms");
+    const tool = m.tools()[0]!;
+    const answers = await Promise.all(
+      ["A", "B"].map((name, index) =>
+        tool.execute(
+          {},
+          {
+            ...context,
+            taskId: `task-${name}`,
+            toolCallId: `op-${name}`,
+            executorId: index ? "child-B" : null,
+            requestMcpElicitation: async (input) => {
+              expect(input.operationId).toBe(`op-${name}`);
+              await new Promise((r) => setTimeout(r, index ? 10 : 50));
+              return { action: "accept", content: { name: `Answer ${name}` } };
+            },
+          }
+        )
+      )
+    );
+    expect(answers.map((a) => JSON.parse(a.output).content.name)).toEqual([
+      "Answer A",
+      "Answer B",
+    ]);
+  }
+);
+it.each(["modern", "legacy"])(
+  "%s requests without an operation owner decline without a human waiter",
+  async (era) => {
+    const m = manager(era);
+    await m.connect("forms");
+    let shown = false;
+    const result = await m.request(
+      "forms",
+      "tools/call",
+      { name: "form", arguments: {} },
+      {
+        timeout: 1000,
+        elicit: async () => {
+          shown = true;
+          return { action: "accept", content: { name: "Wrong" } };
+        },
+      }
+    );
+    expect(shown).toBe(false);
+    expect(result.content).toEqual([
+      { type: "text", text: '{"action":"decline"}' },
+    ]);
+  }
+);
+it.each([
+  [
+    "single enum",
+    {
+      name: {
+        type: "string",
+        oneOf: [
+          { const: "blue", title: "Blue" },
+          { const: "red", title: "Red" },
+        ],
+      },
+    },
+    { name: "blue" },
+    false,
+  ],
+  [
+    "invalid single enum",
+    { name: { type: "string", enum: ["blue"] } },
+    { name: "red" },
+    true,
+  ],
+  [
+    "multiselect",
+    {
+      name: {
+        type: "array",
+        items: {
+          anyOf: [
+            { const: "a", title: "A" },
+            { const: "b", title: "B" },
+          ],
+        },
+        minItems: 1,
+        maxItems: 2,
+      },
+    },
+    { name: ["a", "b"] },
+    false,
+  ],
+  [
+    "duplicate multiselect",
+    { name: { type: "array", items: { type: "string", enum: ["a", "b"] } } },
+    { name: ["a", "a"] },
+    true,
+  ],
+  [
+    "out of range",
+    { name: { type: "integer", minimum: 18, maximum: 99 } },
+    { name: 17 },
+    true,
+  ],
+  [
+    "integer",
+    { name: { type: "integer", minimum: 18, maximum: 99 } },
+    { name: 21 },
+    false,
+  ],
+  ["boolean", { name: { type: "boolean" } }, { name: false }, false],
+  [
+    "unknown constraint",
+    { name: { type: "string", pattern: ".*" } },
+    { name: "ok" },
+    true,
+  ],
+  ["credential", { apiKey: { type: "string" } }, { apiKey: "synthetic" }, true],
+] as const)(
+  "validates %s before protocol continuation",
+  async (_label, properties, content, isError) => {
+    const m = manager("modern", 1000, {
+      MCP_FORM_SCHEMA: JSON.stringify({
+        type: "object",
+        properties,
+        required: Object.keys(properties),
+      }),
+    });
+    await m.connect("forms");
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        requestMcpElicitation: async () => ({
+          action: "accept",
+          content: structuredClone(
+            content
+          ) as import("../../src/interaction/mcp-elicitation").McpFormContent,
+        }),
+      }
+    );
+    expect(result.isError).toBe(isError);
+    if (!isError)
+      expect(JSON.parse(result.output)).toEqual({ action: "accept", content });
+  }
+);
+it("refuses unsupported nested schemas without showing a form", async () => {
+  const m = createMcpManager({
+    servers: () => [
+      {
+        id: "forms",
+        name: "Forms",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          "modern",
+        ],
+        env: {
+          MCP_FORM_SCHEMA: JSON.stringify({
+            type: "object",
+            properties: { name: { type: "object" } },
+          }),
+        },
+      },
+    ],
+  });
+  managers.push(m);
+  await m.connect("forms");
+  let shown = false;
+  const r = await m.tools()[0]!.execute(
+    {},
+    {
+      workspacePath: process.cwd(),
+      taskId: "task",
+      toolCallId: "call",
+      approvalMode: "full-access",
+      requestMcpElicitation: async () => {
+        shown = true;
+        return { action: "accept", content: { name: "wrong" } };
+      },
+    }
+  );
+  expect(shown).toBe(false);
+  expect(r.isError).toBe(true);
+  expect(r.output).toContain("不支持");
+});

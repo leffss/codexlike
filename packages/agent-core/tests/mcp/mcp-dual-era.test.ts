@@ -58,7 +58,7 @@ it("modern HTTP discovers capabilities and calls tools without initialization", 
   expect(peer.requests[2].headers["mcp-name"]).toBe("echo");
   expect(peer.requests[2].rpc.params._meta).toEqual({
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-    "io.modelcontextprotocol/clientCapabilities": {},
+    "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
     "io.modelcontextprotocol/clientInfo": {
       name: "codexlike",
       version: "0.1.0",
@@ -183,12 +183,7 @@ it.each(["error--32020", "error--32021", "error--32022", "future"])(
   }
 );
 
-it.each([
-  "missing-result-type",
-  "unknown-result-type",
-  "input-required",
-  "malformed-content",
-])(
+it.each(["missing-result-type", "unknown-result-type", "malformed-content"])(
   "%s is an explicit tool failure, never empty success or replay",
   async (mode) => {
     const peer = await startHttpMcpFixture({ era: "modern", mode });
@@ -217,6 +212,38 @@ it.each([
     expect(peer.calls()).toBe(1);
   }
 );
+
+it("state-only input-required continuation is bounded without replaying on a network failure", async () => {
+  const peer = await startHttpMcpFixture({
+    era: "modern",
+    mode: "input-required",
+  });
+  cleanup.push(() => peer.close());
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "m",
+        name: "m",
+        type: "http",
+        url: peer.url,
+        command: "",
+        args: [],
+        env: {},
+      },
+    ],
+  });
+  cleanup.push(() => manager.close());
+  await manager.connect("m");
+  const result = await manager
+    .tools()[0]!
+    .execute(
+      { text: "once" },
+      { workspacePath: process.cwd(), taskId: "t", approvalMode: "assist" }
+    );
+  expect(result.isError).toBe(true);
+  expect(result.output).toContain("续接上限");
+  expect(peer.calls()).toBe(17);
+});
 
 it("modern peer error -32000 is distinct from local SDK connection loss and never replayed", async () => {
   const peer = await startHttpMcpFixture({

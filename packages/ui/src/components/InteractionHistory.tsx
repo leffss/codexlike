@@ -36,7 +36,11 @@ export function InteractionHistory({
                 ? "已批准（任务授权批量通过）"
                 : "已批准（本次）"
               : "已拒绝"
-          : "已回答";
+          : response?.kind === "mcp-form"
+            ? { accept: "已接受", decline: "已拒绝", cancel: "已取消" }[
+                response.action
+              ]
+            : "已回答";
   return (
     <li
       data-testid="interaction-history"
@@ -66,7 +70,11 @@ export function InteractionHistory({
               {status}
             </span>
             {" · "}
-            {request.kind === "approval" ? "执行审批" : "交互问答"}
+            {request.kind === "approval"
+              ? "执行审批"
+              : request.kind === "mcp-form"
+                ? `MCP 信息征询 · ${request.serverName}`
+                : "交互问答"}
             {" · "}
             {request.source.kind === "main"
               ? "主代理"
@@ -82,6 +90,15 @@ export function InteractionHistory({
             <pre className="whitespace-pre-wrap break-all rounded-lg bg-surface p-2 text-code-fg">
               {request.command}
             </pre>
+          ) : request.kind === "mcp-form" ? (
+            <div>
+              <p>{request.message}</p>
+              <p>操作 {request.operationId}</p>
+              {response?.kind === "mcp-form" &&
+                response.action === "accept" && (
+                  <pre>{JSON.stringify(response.content, null, 2)}</pre>
+                )}
+            </div>
           ) : (
             request.questions.map((question) => {
               const answer =

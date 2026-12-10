@@ -110,6 +110,11 @@ export function createMcpService(options: {
     if (!entry) {
       const created = { snapshot, manager: undefined as unknown as McpManager };
       created.manager = createMcpManager({
+        redact: (text) =>
+          options.workspaceStore?.redact(
+            options.workspaceStore.redact(text),
+            snapshot.workspacePath
+          ) ?? text,
         servers: () =>
           created.snapshot.trusted && !created.snapshot.error
             ? created.snapshot.servers.flatMap((server) =>
@@ -153,6 +158,7 @@ export function createMcpService(options: {
   }
 
   const manager: McpManager = createMcpManager({
+    redact: (text) => options.workspaceStore?.redact(text) ?? text,
     servers: () => configs,
     disabledTools: () => disabledTools,
     callTimeoutMs: options.callTimeoutMs,

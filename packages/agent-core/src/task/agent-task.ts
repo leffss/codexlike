@@ -451,13 +451,18 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
   function requestInteraction(
     request:
       | Omit<
+          Extract<InteractionRequest, { kind: "mcp-form" }>,
+          "id" | "taskId" | "turnId" | "createdAt"
+        >
+      | Omit<
           Extract<InteractionRequest, { kind: "questions" }>,
           "id" | "taskId" | "turnId" | "createdAt"
         >
       | Omit<
           Extract<InteractionRequest, { kind: "approval" }>,
           "id" | "taskId" | "turnId" | "createdAt"
-        >
+        >,
+    interactionSignal?: AbortSignal
   ) {
     if (!activeUser || terminated)
       return Promise.resolve<InteractionRecord>({
@@ -481,7 +486,9 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         turnId: activeUser.id,
         createdAt: now(),
       },
-      activeSignal
+      interactionSignal && activeSignal
+        ? AbortSignal.any([interactionSignal, activeSignal])
+        : (interactionSignal ?? activeSignal)
     );
   }
   const questionsTool = createQuestionsTool((questions, toolCallId) =>
@@ -1252,6 +1259,25 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         thinkingEffort: effort,
                         collaborationMode,
                         model,
+                        requestMcpElicitation: async (
+                          input,
+                          interactionSignal
+                        ) => {
+                          const result = await requestInteraction(
+                            {
+                              ...input,
+                              kind: "mcp-form",
+                              toolCallId: call.hostCallId,
+                              source: { kind: "main" },
+                            },
+                            interactionSignal
+                          );
+                          return !signal.aborted &&
+                            result.status === "resolved" &&
+                            result.response?.kind === "mcp-form"
+                            ? result.response
+                            : { action: "cancel" };
+                        },
                       })
                     );
                     output = executed.output;
@@ -1272,6 +1298,25 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       thinkingEffort: effort,
                       collaborationMode,
                       model,
+                      requestMcpElicitation: async (
+                        input,
+                        interactionSignal
+                      ) => {
+                        const result = await requestInteraction(
+                          {
+                            ...input,
+                            kind: "mcp-form",
+                            toolCallId: call.hostCallId,
+                            source: { kind: "main" },
+                          },
+                          interactionSignal
+                        );
+                        return !signal.aborted &&
+                          result.status === "resolved" &&
+                          result.response?.kind === "mcp-form"
+                          ? result.response
+                          : { action: "cancel" };
+                      },
                       requestManualApproval: async (description) => {
                         const approval = await requestInteraction({
                           kind: "approval",

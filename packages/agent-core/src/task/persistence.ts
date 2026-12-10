@@ -1356,7 +1356,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
         const waiting = records.some(
           (record) =>
             record.status === "pending" &&
-            (record.request.kind === "questions" || record.request.manualOnly)
+            (record.request.kind !== "approval" || record.request.manualOnly)
         );
         db.prepare(
           "UPDATE tasks SET auto_approve = 1, status = ?, updated_at = ? WHERE id = ?"
