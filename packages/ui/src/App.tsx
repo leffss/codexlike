@@ -201,6 +201,40 @@ function AppShell(props: {
   const [workspaceState] = useState(() =>
     createWorkspaceState(window.codexlike.workbench)
   );
+  const [mcpWorkspacePath, setMcpWorkspacePath] = useState<string | null>(null);
+  const initialMcpTarget = useRef(
+    props.initialView === "settings" ? props.initialTarget : null
+  );
+  const workspaceReported = useRef(false);
+  const reportMcpWorkspace = useCallback((path: string | null) => {
+    workspaceReported.current = true;
+    setMcpWorkspacePath(path);
+  }, []);
+  useEffect(() => {
+    let active = true;
+    const target = initialMcpTarget.current;
+    if (!target) return;
+    void (async () => {
+      let path: string | undefined;
+      if (target.kind === "task")
+        path = (await window.codexlike.tasks.list()).find(
+          (task) => task.id === target.taskId
+        )?.workspacePath;
+      else {
+        const entry = await window.codexlike.workbench.read(target);
+        path = entry.value.workspacePath;
+        if (!path && target.projectId)
+          path = (await window.codexlike.projects.list()).find(
+            (project) => project.id === target.projectId
+          )?.workspacePath;
+      }
+      if (active && !workspaceReported.current)
+        setMcpWorkspacePath(path ?? null);
+    })().catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   // 设置页期间仍接收交互终态；后台任务切回不会复活已完成请求。
   useEffect(
     () =>
@@ -229,6 +263,7 @@ function AppShell(props: {
 
   const workspacePage = (
     <WorkspacePage
+      onWorkspaceChanged={reportMcpWorkspace}
       state={workspaceState}
       onOpenSettings={() => switchViewWithReport("settings", setView)}
       initialTarget={props.initialTarget}
@@ -243,7 +278,12 @@ function AppShell(props: {
       chrome={chrome}
     />
   );
-  const settingsPage = <SettingsPage onInitialReady={signalInitialReady} />;
+  const settingsPage = (
+    <SettingsPage
+      onInitialReady={signalInitialReady}
+      workspacePath={mcpWorkspacePath ?? undefined}
+    />
+  );
 
   return (
     // 页根即窗口桌面：p-2（8px）为卡片壳与窗口边缘的留白（2026-11-26

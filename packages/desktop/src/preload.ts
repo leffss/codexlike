@@ -280,14 +280,28 @@ const api: CodexLikeApi = {
     setView: (view) => ipcRenderer.invoke(IPC.launchState.setView, view),
   },
   mcp: {
-    overview: () => ipcRenderer.invoke(IPC.mcp.overview),
+    overview: (workspacePath) =>
+      ipcRenderer.invoke(IPC.mcp.overview, workspacePath),
+    trustWorkspace: (workspacePath, digest, accepted) =>
+      ipcRenderer.invoke(
+        IPC.mcp.trustWorkspace,
+        workspacePath,
+        digest,
+        accepted
+      ),
     addServer: (input) => ipcRenderer.invoke(IPC.mcp.addServer, input),
     updateServer: (id, input) =>
       ipcRenderer.invoke(IPC.mcp.updateServer, id, input),
     removeServer: (id) => ipcRenderer.invoke(IPC.mcp.removeServer, id),
-    reconnect: (id) => ipcRenderer.invoke(IPC.mcp.reconnect, id),
-    setToolEnabled: (toolName, enabled) =>
-      ipcRenderer.invoke(IPC.mcp.setToolEnabled, toolName, enabled),
+    reconnect: (id, workspacePath) =>
+      ipcRenderer.invoke(IPC.mcp.reconnect, id, workspacePath),
+    setToolEnabled: (toolName, enabled, workspacePath) =>
+      ipcRenderer.invoke(
+        IPC.mcp.setToolEnabled,
+        toolName,
+        enabled,
+        workspacePath
+      ),
   },
   onTaskEvent: (listener) => {
     const handler: (

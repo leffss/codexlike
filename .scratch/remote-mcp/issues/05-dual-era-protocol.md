@@ -32,3 +32,8 @@
 - HTTP fetch 只向精确配置 endpoint 注入静态 Headers，并强制 manual redirects；所有重定向均拒绝，同源 `/auth` 也不发送。未使用 `requestInit.headers`，不得改回该路径，因 SDK 会将其合并到 OAuth metadata/token/registration；认证网络需要独立路径。共用纯 URL/Header 验证为 `validateMcpHttpConfig`。
 - `manager` 的 tools/list 仅针对网络 TypeError/SDK connection closed/timeout 有一次有限重试，工具没有自动重放。HTTP 工具已进入 SDK 调用后遭遇传输/超时等非确定响应时，返回“结果未知”并要求核对远端；05 的版本探测与后续协议续接必须保留此边界，不可借真实 tools/call 探测协议。
 - 本地夹具 `tests/mcp/fixtures/http-mcp-server.mjs` 由 client 测试与 Electron 共用，支持 JSON/SSE、匿名或静态凭据、断线/版本拒绝/重定向；可扩展现代模式。HTTP E2E JSON 与 `MCP_HTTP_SSE=1` 两次都覆盖审批、重启和原次结果回看，既有 stdio mcp.mjs 保持通过。
+
+### 03 → 05 合并注意（2026-12-10）
+
+- 03 为 `McpServerConfig` 新增宿主可选 cwd，工作区 stdio 必须在实际目录启动；manager stdio transport 仅新增 `cwd: config.cwd`。协议双栈装配请两支都保留 cwd。
+- 03 的 `mcp-service.viewOf(config, selectedManager)` 供全局与各工作区 manager 共用；05 新增 state.protocol / view.protocol 后需在此转发。工作区 overview 也调用此函数，不另起无 owner 连接。

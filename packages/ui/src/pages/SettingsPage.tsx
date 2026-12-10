@@ -31,7 +31,9 @@ import { useTheme } from "../lib/theme";
 import { useFinalTextOnly } from "../lib/final-text-only";
 import { SettingsLayout } from "./SettingsLayout";
 
-export function SettingsPage(props: { onInitialReady?: () => void } = {}) {
+export function SettingsPage(
+  props: { onInitialReady?: () => void; workspacePath?: string } = {}
+) {
   const [profilesVersion, setProfilesVersion] = useState(0);
   const onInitialReadyRef = useRef(props.onInitialReady);
   onInitialReadyRef.current = props.onInitialReady;
@@ -55,7 +57,7 @@ export function SettingsPage(props: { onInitialReady?: () => void } = {}) {
         execution: <ExecutionSettingsSection />,
         terminal: <TerminalSettingsSection />,
         search: <SearchSettingsSection />,
-        mcp: <McpSettingsSection />,
+        mcp: <McpSettingsSection workspacePath={props.workspacePath} />,
       }}
     />
   );

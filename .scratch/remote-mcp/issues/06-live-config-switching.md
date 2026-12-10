@@ -24,3 +24,11 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 03 → 06 衔接（2026-12-10）
+
+- 工作区来源在 `workspace-mcp-store.inspect` 每次同步读取，service 的 `workspace(path)` 更新每工作区 snapshot，分别持有 manager；信任摘要/开关保存在 `mcp-workspace-state.json`，共享 `.mcp.json` 从不导入全局配置。
+- 主任务工具工厂签名变为 `(context: {workspacePath}) => ToolDefinition[]`，manager 建 task 时绑定实际 record，冷估算也传 record；子代理工厂传 `SubagentHostPort`。agent-task/subagent 模型循环仍只在消息/委派开始捕获一次，06 必须覆盖每次请求边界。
+- 03 执行包装防止跨工作区和已变化/未信任的工作区旧定义；没有 watcher，也没有 manager 在途调用排空。当前 trust/reject 会 close 工作区 manager，06 需替换为 generation/停止新调用/保留在途语义，并补全旧全局定义被新增工作区覆盖时的执行守卫。
+- malformed 文件暂保守阻止全局能力，避免失效时静默 fallback；06 可保留已知声明名精确隔离受影响服务器，其他服务器应继续。不要将03关闭策略视为06验收已完成。
+- `mcp-workspace.mjs` 已覆盖真实两个目录、全局同名覆盖、首消息前信任、主任务/子代理、相对 stdio cwd、拒绝、失效和四次重启；扩展运行中切换场景。

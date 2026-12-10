@@ -329,6 +329,7 @@ export const IPC = {
   /** MCP servers（工单 12）：配置 + 连接状态 + 工具启停 */
   mcp: {
     overview: "mcp:overview",
+    trustWorkspace: "mcp:trust-workspace",
     addServer: "mcp:add-server",
     updateServer: "mcp:update-server",
     removeServer: "mcp:remove-server",
@@ -1064,7 +1065,15 @@ export interface CodexLikeApi {
   };
   mcp: {
     /** 全部 MCP server：配置 + 连接状态 + 发现到的工具（含启停） */
-    overview(): Promise<{ servers: McpServerView[] }>;
+    overview(workspacePath?: string): Promise<{
+      servers: McpServerView[];
+      workspace?: import("../mcp/workspace-mcp-store").WorkspaceMcpSnapshot;
+    }>;
+    trustWorkspace(
+      workspacePath: string,
+      digest: string,
+      accepted: boolean
+    ): Promise<void>;
     /** 添加 server（保存配置并立即连接）；输入不合法以中文异常抛回 */
     addServer(input: McpServerInput): Promise<McpServerView>;
     updateServer(
@@ -1074,9 +1083,13 @@ export interface CodexLikeApi {
     /** 删除 server（断开连接）；不存在返回 false */
     removeServer(id: string): Promise<boolean>;
     /** 手动重连（崩溃/启动失败后的显式重连入口） */
-    reconnect(id: string): Promise<McpServerView>;
-    /** 工具启停：对后续任务消息即时生效 */
-    setToolEnabled(toolName: string, enabled: boolean): Promise<void>;
+    reconnect(id: string, workspacePath?: string): Promise<McpServerView>;
+    /** 工具启停：省略路径为全局；显式路径只改工作区，失效不会回退全局。 */
+    setToolEnabled(
+      toolName: string,
+      enabled: boolean,
+      workspacePath?: string
+    ): Promise<void>;
   };
   /** 订阅任务事件流（task:events channel）；返回取消订阅函数 */
   onTaskEvent(listener: (envelope: TaskEventEnvelope) => void): () => void;
