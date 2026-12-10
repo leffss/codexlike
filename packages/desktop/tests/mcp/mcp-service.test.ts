@@ -1,3 +1,5 @@
+// @ts-expect-error shared JS protocol fixture
+import { startHttpMcpFixture } from "../../../agent-core/tests/mcp/fixtures/http-mcp-server.mjs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +65,64 @@ const fakeServerInput = {
   args: [FIXTURE],
   env: {},
 };
+
+it("HTTP and stdio coexist while views hide headers and restart reconnects with real credentials", async () => {
+  const peer = await startHttpMcpFixture({
+    token: "Bearer service-secret",
+    streaming: true,
+  });
+  try {
+    const service = newService();
+    const saved = await service.addServer({
+      name: "remote",
+      type: "http",
+      url: peer.url,
+      headers: { Authorization: "Bearer service-secret" },
+    });
+    expect(saved.status).toBe("connected");
+    await service.addServer(fakeServerInput);
+    expect(service.taskTools().map((tool) => tool.name)).toContain(
+      "mcp_remote_echo"
+    );
+    const stdio = service
+      .taskTools()
+      .find((tool) => tool.name === "mcp_fake_echo")!;
+    expect(
+      await runTool(
+        stdio,
+        { text: "coexisting" },
+        {
+          workspacePath: process.cwd(),
+          approvalMode: "assist",
+          taskId: "stdio",
+        }
+      )
+    ).toEqual({ output: "echo: coexisting", isError: false });
+
+    expect(saved.config.headers).toEqual({ Authorization: "" });
+    expect(JSON.stringify(await service.overview())).not.toContain(
+      "service-secret"
+    );
+    await service.shutdown();
+    const restarted = createMcpService({
+      store: createMcpStore({ dir: tempDir, safeStorage: fakeSafeStorage }),
+    });
+    services.push(restarted);
+    await restarted.startup();
+    const overview = await restarted.overview();
+    expect(overview.servers[0]?.status).toBe("connected");
+    expect(
+      await runTool(
+        restarted.taskTools()[0]!,
+        { text: "restart" },
+        { workspacePath: process.cwd(), approvalMode: "assist", taskId: "http" }
+      )
+    ).toEqual({ output: "http echo: restart", isError: false });
+  } finally {
+    await Promise.all(services.map((s) => s.shutdown()));
+    await peer.close();
+  }
+});
 
 describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂）", () => {
   it("普通状态与新增结果只返回环境变量名称，不返回凭据", async () => {

@@ -86,7 +86,8 @@
     "check:e2e-scripts": "node scripts/check-e2e-scripts.mjs",
     "lint": "eslint .",
     "test:e2e:all": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:all",
-    "test:e2e:tool-result-specials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:tool-result-specials"
+    "test:e2e:tool-result-specials": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:tool-result-specials",
+    "test:e2e:mcp-http": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-http"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

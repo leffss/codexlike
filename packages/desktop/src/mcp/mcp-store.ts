@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 
-import type { McpServerConfig } from "@codexlike/agent-core";
+import {
+  validateMcpHttpConfig,
+  type McpServerConfig,
+} from "@codexlike/agent-core";
 
 import type { SafeStorageLike } from "../profiles/profile-store";
 import { readJsonFile, writeJsonFile } from "../storage/json-file";
@@ -9,18 +12,28 @@ import { readJsonFile, writeJsonFile } from "../storage/json-file";
 /** 新增/编辑 server 的输入（IPC 边界校验后进入存储层） */
 export interface McpServerInput {
   name: string;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
+  type?: "stdio" | "http";
+  url?: string;
+  headers?: Record<string, string>;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
 }
 
 /** 编辑中 null 明确保留原值；空字符串替换为空值；省略 key 则删除。 */
-export interface McpServerUpdateInput extends Omit<McpServerInput, "env"> {
-  env: Record<string, string | null>;
+export interface McpServerUpdateInput extends Omit<
+  McpServerInput,
+  "env" | "headers"
+> {
+  env?: Record<string, string | null>;
+  headers?: Record<string, string | null>;
 }
 
 /** 落盘形态：env 值逐个加密（base64），磁盘上无明文凭据 */
 interface StoredServer {
+  type?: "stdio" | "http";
+  url?: string;
+  encryptedHeaders?: Record<string, string>;
   id: string;
   name: string;
   command: string;
@@ -58,15 +71,34 @@ export interface McpStore {
 const FILE_NAME = "mcp-servers.json";
 
 /** 输入校验（IPC 边界不信任渲染进程） */
-export function validateMcpServerInput(input: unknown): McpServerInput {
+export function validateMcpServerInput(
+  input: unknown
+): Omit<McpServerConfig, "id"> {
   if (typeof input !== "object" || input === null) {
     throw new Error("MCP server 配置不合法");
   }
-  const { name, command, args, env } = input as Record<string, unknown>;
+  const { name, command, args, env, type, url, headers } = input as Record<
+    string,
+    unknown
+  >;
   const parsedName = typeof name === "string" ? name.trim() : "";
   const parsedCommand = typeof command === "string" ? command.trim() : "";
   if (parsedName === "") {
     throw new Error("MCP server 名称不能为空");
+  }
+  if (type !== undefined && type !== "stdio" && type !== "http")
+    throw new Error("不支持的 MCP transport");
+  if (type === "http") {
+    validateMcpHttpConfig(url, parseHeaders(headers));
+    return {
+      name: parsedName,
+      type: "http",
+      url: typeof url === "string" ? url : "",
+      headers: parseHeaders(headers),
+      command: "",
+      args: [],
+      env: {},
+    };
   }
   if (parsedCommand === "") {
     throw new Error("MCP server 启动命令不能为空");
@@ -129,7 +161,7 @@ export function createMcpStore(options: {
   }
 
   async function toStored(
-    input: McpServerInput,
+    input: Omit<McpServerConfig, "id">,
     id: string
   ): Promise<StoredServer> {
     const encryptedEnv: Record<string, string> = {};
@@ -146,7 +178,18 @@ export function createMcpStore(options: {
         ).toString("base64");
       }
     }
+    const encryptedHeaders: Record<string, string> = {};
+    for (const [key, value] of Object.entries(input.headers ?? {})) {
+      if (!(await credential(() => safeStorage.isEncryptionAvailable())))
+        throw new Error("系统凭据加密存储不可用，已拒绝保存 Headers");
+      encryptedHeaders[key] = (
+        await credential(() => safeStorage.encryptString(value))
+      ).toString("base64");
+    }
     return {
+      ...(input.type === "http"
+        ? { type: input.type, url: input.url, encryptedHeaders }
+        : {}),
       id,
       name: input.name,
       command: input.command,
@@ -162,7 +205,17 @@ export function createMcpStore(options: {
         safeStorage.decryptString(Buffer.from(encrypted, "base64"))
       );
     }
+    const headers: Record<string, string> = {};
+    for (const [key, encrypted] of Object.entries(
+      stored.encryptedHeaders ?? {}
+    ))
+      headers[key] = await credential(() =>
+        safeStorage.decryptString(Buffer.from(encrypted, "base64"))
+      );
     return {
+      ...(stored.type === "http"
+        ? { type: stored.type, url: stored.url, headers }
+        : {}),
       id: stored.id,
       name: stored.name,
       command: stored.command,
@@ -194,7 +247,7 @@ export function createMcpStore(options: {
     async updateServer(id, input, toolNames = []) {
       const previous = loadFile().servers.find((server) => server.id === id);
       if (!previous) throw new Error("MCP server 不存在");
-      const rawEnv = input?.env;
+      const rawEnv = input?.env ?? (input?.type === "http" ? {} : undefined);
       if (!rawEnv || typeof rawEnv !== "object" || Array.isArray(rawEnv)) {
         throw new Error("MCP server 环境变量必须是键值对对象");
       }
@@ -211,10 +264,38 @@ export function createMcpStore(options: {
           throw new Error("环境变量的值必须是字符串或保留标记");
         }
       }
-      const validated = validateMcpServerInput({ ...input, env: replacements });
+      if (
+        input.headers !== undefined &&
+        (typeof input.headers !== "object" ||
+          input.headers === null ||
+          Array.isArray(input.headers))
+      )
+        throw new Error("Headers 必须是键值对对象");
+      const headerReplacements: Record<string, string> = {};
+      const headerRetained: Record<string, string> = {};
+      for (const [key, value] of Object.entries(input.headers ?? {})) {
+        if (value === null) {
+          if (!Object.hasOwn(previous.encryptedHeaders ?? {}, key))
+            throw new Error("无法保留不存在的 Header");
+          headerRetained[key] = previous.encryptedHeaders![key]!;
+        } else if (typeof value === "string") headerReplacements[key] = value;
+        else throw new Error("Header 值必须是字符串或保留标记");
+      }
+      const validated = validateMcpServerInput({
+        ...input,
+        env: replacements,
+        headers: headerReplacements,
+      });
       const stored = await toStored(validated, id);
       stored.encryptedEnv = { ...retained, ...stored.encryptedEnv };
+      if (stored.type === "http")
+        stored.encryptedHeaders = {
+          ...headerRetained,
+          ...stored.encryptedHeaders,
+        };
       const config = await toConfig(stored);
+      if (config.type === "http")
+        validateMcpHttpConfig(config.url, config.headers);
       const file = loadFile();
       // 等待加密期间另一编辑/删除不得被旧快照覆盖。
       const current = file.servers.find((server) => server.id === id);
@@ -270,4 +351,16 @@ export function createMcpStore(options: {
       });
     },
   };
+}
+
+function parseHeaders(value: unknown): Record<string, string> {
+  if (value === undefined) return {};
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new Error("Headers 必须是键值对对象");
+  const result: Record<string, string> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (typeof item !== "string") throw new Error("Header 值必须是字符串");
+    result[key] = item;
+  }
+  return result;
 }

@@ -354,3 +354,5 @@ export {
   parseProposedPlanRanges,
   latestProposedPlan,
 } from "./task/proposed-plan";
+
+export { validateMcpHttpConfig } from "./mcp/http-config";

@@ -42,6 +42,116 @@ afterEach(() => {
   }
 });
 
+it("HTTP Headers are encrypted and survive store restart and retained edits", async () => {
+  const dir = makeTempDir();
+  const store = createMcpStore({ dir, safeStorage: fakeSafeStorage });
+  const saved = await store.createServer({
+    name: "remote",
+    type: "http",
+    url: "https://example.com/mcp",
+    headers: { Authorization: "Bearer private-http-token" },
+  });
+  expect(saved).toMatchObject({
+    type: "http",
+    url: "https://example.com/mcp",
+    headers: { Authorization: "Bearer private-http-token" },
+  });
+  expect(readFileSync(join(dir, "mcp-servers.json"), "utf8")).not.toContain(
+    "private-http-token"
+  );
+  const restarted = createMcpStore({ dir, safeStorage: fakeSafeStorage });
+  expect((await restarted.snapshot()).servers).toEqual([saved]);
+  const edited = await restarted.updateServer(saved.id, {
+    name: "edited",
+    type: "http",
+    url: "https://example.com/mcp",
+    headers: { Authorization: null, "X-API-Key": "key-two" },
+    env: {},
+  });
+  expect(edited.headers).toEqual({
+    Authorization: "Bearer private-http-token",
+    "X-API-Key": "key-two",
+  });
+});
+
+it.each<{ url: string; headers: Record<string, string> }>([
+  { url: "http://example.com/mcp", headers: {} },
+  { url: "https://user:password@example.com/mcp", headers: {} },
+  { url: "https://example.com/mcp#fragment", headers: {} },
+  { url: "https://example.com/mcp", headers: { "Mcp-Session-Id": "override" } },
+  { url: "https://example.com/mcp", headers: { "Content-Type": "override" } },
+  { url: "https://example.com/mcp", headers: { "Mcp-Param-test": "override" } },
+  { url: "https://example.com/mcp", headers: { "X-Key": "a\r\nb" } },
+  {
+    url: "https://example.com/mcp",
+    headers: { Authorization: "one", authorization: "two" },
+  },
+])(
+  "rejects unsafe HTTP configuration before persistence: %j",
+  async (input) => {
+    const store = createMcpStore({
+      dir: makeTempDir(),
+      safeStorage: fakeSafeStorage,
+    });
+    await expect(
+      store.createServer({ name: "unsafe", type: "http", ...input })
+    ).rejects.toThrow();
+    expect((await store.snapshot()).servers).toEqual([]);
+  }
+);
+
+it("HTTP edits need no stdio fields and reject malformed Headers without changing the saved server", async () => {
+  const store = createMcpStore({
+    dir: makeTempDir(),
+    safeStorage: fakeSafeStorage,
+  });
+  const saved = await store.createServer({
+    name: "remote",
+    type: "http",
+    url: "https://example.com/mcp",
+  });
+  await store.updateServer(saved.id, {
+    name: "edited",
+    type: "http",
+    url: "https://example.com/mcp",
+    headers: { "X-Key": "new" },
+  });
+  const before = await store.snapshot();
+  await expect(
+    store.updateServer(saved.id, {
+      name: "unsafe",
+      type: "http",
+      url: "https://example.com/mcp",
+      env: {},
+      // @ts-expect-error IPC supplies an invalid Headers shape
+      headers: ["invalid"],
+    })
+  ).rejects.toThrow();
+  expect(await store.snapshot()).toEqual(before);
+});
+
+it("retained and replacement Headers are validated together before an edit is committed", async () => {
+  const store = createMcpStore({
+    dir: makeTempDir(),
+    safeStorage: fakeSafeStorage,
+  });
+  const saved = await store.createServer({
+    name: "remote",
+    type: "http",
+    url: "https://example.com/mcp",
+    headers: { Authorization: "old-secret" },
+  });
+  await expect(
+    store.updateServer(saved.id, {
+      name: "edited",
+      type: "http",
+      url: "https://example.com/mcp",
+      headers: { Authorization: null, authorization: "new-secret" },
+    })
+  ).rejects.toThrow("重复");
+  expect((await store.snapshot()).servers).toEqual([saved]);
+});
+
 describe("mcp store（server 配置 + 工具启停，env 值加密落盘）", () => {
   it("编辑保留、替换、清空凭据并在重启后恢复，改名保留工具禁用状态", async () => {
     const dir = makeTempDir();

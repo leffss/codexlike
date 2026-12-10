@@ -1,3 +1,7 @@
+import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { createLegacyHttpTransport } from "./legacy-http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import {
   StdioClientTransport,
@@ -75,7 +79,7 @@ function normalizeSegment(value: string): string {
 
 interface Connection {
   client: Client;
-  transport: StdioClientTransport;
+  transport: Transport;
   tools: McpDiscoveredTool[];
 }
 
@@ -179,16 +183,20 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     // 收集子进程 stderr 尾部：server 启动即崩时（如环境变量非法）真正的
     // traceback 只在 stderr，不收集的话用户只看到「Connection closed」。
     const stderrTail = createStderrTail(4096);
-    const transport = new StdioClientTransport({
-      command: config.command,
-      args: config.args,
-      // 在 SDK 基础白名单（PATH/HOME 等）之上合并用户 env：子进程能找到可执行文件
-      env: { ...getDefaultEnvironment(), ...config.env },
-      stderr: "pipe",
-    });
-    transport.stderr?.on("data", (chunk: Buffer) => {
-      stderrTail.push(chunk);
-    });
+    const transport =
+      config.type === "http"
+        ? createLegacyHttpTransport(config)
+        : new StdioClientTransport({
+            command: config.command,
+            args: config.args,
+            // 在 SDK 基础白名单（PATH/HOME 等）之上合并用户 env：子进程能找到可执行文件
+            env: { ...getDefaultEnvironment(), ...config.env },
+            stderr: "pipe",
+          });
+    if (transport instanceof StdioClientTransport)
+      transport.stderr?.on("data", (chunk: Buffer) => {
+        stderrTail.push(chunk);
+      });
     const client = new Client(
       { name: "codexlike", version: "0.1.0" },
       { capabilities: {} }
@@ -199,7 +207,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       if (entry.connection?.client === client) {
         entry.connection = null;
         entry.status = "disconnected";
-        entry.error = `MCP server「${config.name}」进程已退出，将在下次工具调用时自动重连`;
+        entry.error = `MCP server「${config.name}」连接已断开，将在下次工具调用时自动重连`;
       }
     };
 
@@ -208,9 +216,23 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       const connectTimeoutMs = resolveConnectTimeoutMs();
       await client.connect(transport, { timeout: connectTimeoutMs, signal });
       signal.throwIfAborted();
-      const listed = await client.listTools(undefined, {
-        timeout: connectTimeoutMs,
-        signal,
+      const list = () =>
+        client.listTools(undefined, { timeout: connectTimeoutMs, signal });
+      const listed = await list().catch(async (error: unknown) => {
+        // A single bounded retry is reserved for transport loss on this read-only query.
+        if (
+          config.type !== "http" ||
+          signal.aborted ||
+          !(
+            error instanceof TypeError ||
+            (error instanceof McpError &&
+              [ErrorCode.ConnectionClosed, ErrorCode.RequestTimeout].includes(
+                error.code
+              ))
+          )
+        )
+          throw error;
+        return list();
       });
       signal.throwIfAborted();
       const serverName = normalizeSegment(config.name);
@@ -241,7 +263,11 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             new Error(
               redactCredentials(
                 config,
-                error instanceof Error ? error.message : String(error)
+                error instanceof StreamableHTTPError
+                  ? `HTTP ${error.code}: ${error.message}`
+                  : error instanceof Error
+                    ? error.message
+                    : String(error)
               )
             ),
             redactCredentials(config, stderrTail.text())
@@ -422,6 +448,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         // 调用超时逐次解析（执行设置票 07）：每次调用读当前值，无创建时快照；
         // 解析一次供调用与超时错误消息共用（错误里报告的秒数 = 实际生效值）
         const callTimeoutMs = resolveCallTimeoutMs();
+        let sent = false;
         try {
           // 惰性自动重连：连接断开（server 崩溃/重启）时先重建，再转发调用
           const entry = entryOf(config.id);
@@ -436,6 +463,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           if (currentConfig === undefined)
             throw new Error(`MCP server「${config.name}」已删除`);
           const connection = await ensureConnection(currentConfig, entry);
+          sent = true;
           const result = await connection.client.callTool(
             { name: discovered.originalName, arguments: asRecord(args) },
             undefined,
@@ -444,12 +472,21 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
               signal: context.signal ?? undefined,
             }
           );
-          return contentToOutput(result);
+          const output = contentToOutput(result);
+          if (output.isError)
+            output.output = redactCredentials(currentConfig, output.output);
+          return output;
         } catch (error) {
           return {
             output: redactCredentials(
               config,
-              describeCallError(discovered.name, callTimeoutMs, error)
+              sent &&
+                config.type === "http" &&
+                (!(error instanceof McpError) ||
+                  error.code === ErrorCode.ConnectionClosed ||
+                  error.code === ErrorCode.RequestTimeout)
+                ? `MCP 工具 ${discovered.name} 结果未知：请求可能已在服务器执行，未自动重放。请先核对远端状态。`
+                : describeCallError(discovered.name, callTimeoutMs, error)
             ),
             isError: true,
           };
@@ -529,6 +566,8 @@ function describeConnectError(
 ): string {
   const message = error instanceof Error ? error.message : String(error);
   const detail = stderrDetail(stderrTail);
+  if (config.type === "http")
+    return `MCP HTTP server「${config.name}」连接失败：${message}。仅支持兼容的 Streamable HTTP；不支持独立 HTTP+SSE。`;
   if (/ENOENT|spawn/i.test(message)) {
     return `MCP server「${config.name}」启动失败：找不到命令 ${config.command}${detail}`;
   }
@@ -540,7 +579,17 @@ function describeConnectError(
 
 /** 服务器诊断可回显环境变量；错误进入状态或模型前移除已知凭据。 */
 function redactCredentials(config: McpServerConfig, text: string): string {
-  for (const secret of Object.values(config.env)
+  const headers = Object.values(config.headers ?? {}).flatMap((value) => [
+    value,
+    value.trim(),
+  ]);
+  for (const secret of [
+    ...Object.values(config.env),
+    ...headers,
+    ...headers
+      .filter((value) => /^Bearer /i.test(value))
+      .map((value) => value.slice(7)),
+  ]
     .filter(Boolean)
     .sort((a, b) => b.length - a.length)) {
     text = text.split(secret).join("[已隐藏]");

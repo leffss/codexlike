@@ -1,7 +1,11 @@
-import type { ToolParametersSchema } from '../tools/types';
+import type { ToolParametersSchema } from "../tools/types";
 
-/** stdio MCP server 的用户配置（设置页「MCP servers」区维护） */
+/** MCP runtime configuration. HTTP normalizes unused command/args/env to empty values.
+ * Missing type is the backwards-compatible stdio configuration. */
 export interface McpServerConfig {
+  type?: "stdio" | "http";
+  url?: string;
+  headers?: Record<string, string>;
   id: string;
   /** 展示名；同时决定工具前缀（归一化为 mcp_<name>_<tool>） */
   name: string;
@@ -15,10 +19,7 @@ export interface McpServerConfig {
 
 /** server 连接生命周期状态（设置页状态徽标） */
 export type McpServerStatus =
-  | 'connecting'
-  | 'connected'
-  | 'failed'
-  | 'disconnected';
+  "connecting" | "connected" | "failed" | "disconnected";
 
 /** 连接后发现的一个 MCP 工具（尚未适配为 ToolDefinition 的原始形状） */
 export interface McpDiscoveredTool {
