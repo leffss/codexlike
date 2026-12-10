@@ -328,6 +328,9 @@ export const IPC = {
   },
   /** MCP servers（工单 12）：配置 + 连接状态 + 工具启停 */
   mcp: {
+    secretNames: "mcp:secret-names",
+    setSecret: "mcp:set-secret",
+    removeSecret: "mcp:remove-secret",
     overview: "mcp:overview",
     trustWorkspace: "mcp:trust-workspace",
     addServer: "mcp:add-server",
@@ -1064,6 +1067,13 @@ export interface CodexLikeApi {
     setView(view: LaunchView): Promise<LaunchState>;
   };
   mcp: {
+    secretNames(workspacePath?: string): Promise<string[]>;
+    setSecret(
+      name: string,
+      value: string,
+      workspacePath?: string
+    ): Promise<void>;
+    removeSecret(name: string, workspacePath?: string): Promise<void>;
     /** 全部 MCP server：配置 + 连接状态 + 发现到的工具（含启停） */
     overview(workspacePath?: string): Promise<{
       servers: McpServerView[];

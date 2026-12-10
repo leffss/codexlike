@@ -36,6 +36,9 @@ export interface McpServerView {
 }
 
 export interface McpService {
+  secretNames(workspacePath?: string): Promise<string[]>;
+  setSecret(name: string, value: string, workspacePath?: string): Promise<void>;
+  removeSecret(name: string, workspacePath?: string): Promise<void>;
   /** 全部 server 配置 + 连接状态 + 工具（含启停），设置页渲染用 */
   overview(
     workspacePath?: string
@@ -91,6 +94,8 @@ export function createMcpService(options: {
   const { store } = options;
 
   let configs: McpServerConfig[] = [];
+  let declarations: McpServerConfig[] = [];
+  const configErrors = new Map<string, string>();
   let disabledTools = new Set<string>();
   const workspaces = new Map<
     string,
@@ -140,11 +145,26 @@ export function createMcpService(options: {
   async function reload(): Promise<void> {
     try {
       const snapshot = await store.snapshot();
-      configs = snapshot.servers;
+      await options.workspaceStore?.prepare().catch(() => {});
+      declarations = snapshot.servers;
+      configErrors.clear();
+      configs = declarations.flatMap((config) => {
+        try {
+          return [options.workspaceStore?.resolveConfig(config) ?? config];
+        } catch (error) {
+          configErrors.set(
+            config.id,
+            error instanceof Error ? error.message : "MCP 引用无效"
+          );
+          return [];
+        }
+      });
       disabledTools = new Set(snapshot.disabledTools);
     } catch (error) {
       // 配置不可读不是空配置：撤下工具并关闭旧连接，磁盘不动，错误交给设置页重试。
       configs = [];
+      declarations = [];
+      configErrors.clear();
       disabledTools.clear();
       await manager.close();
       throw error;
@@ -155,11 +175,15 @@ export function createMcpService(options: {
     config: McpServerConfig,
     selected = manager
   ): Promise<McpServerView> {
+    if (selected === manager)
+      config =
+        declarations.find((declaration) => declaration.id === config.id) ??
+        config;
     const inventory = selected.states().flatMap((state) => state.tools);
     const state = selected
       .states()
       .find((candidate) => candidate.serverId === config.id);
-    return {
+    const result: McpServerView = {
       config: {
         ...config,
         ...(config.headers
@@ -173,30 +197,62 @@ export function createMcpService(options: {
           Object.keys(config.env).map((key) => [key, ""])
         ),
       },
-      status: state?.status ?? "disconnected",
+      status: configErrors.has(config.id)
+        ? "failed"
+        : (state?.status ?? "disconnected"),
       error: state?.tools.some(
         (tool) =>
           inventory.filter((candidate) => candidate.name === tool.name).length >
           1
       )
         ? "MCP 工具规范化后撞名；请修改服务器或工具名称，冲突工具已停用"
-        : (state?.error ?? null),
+        : (configErrors.get(config.id) ?? state?.error ?? null),
       tools: (state?.tools ?? []).map((tool) => ({
         ...tool,
         enabled: !disabledTools.has(tool.name),
       })),
     };
+    return options.workspaceStore?.redact(result) ?? result;
   }
 
   return {
+    async secretNames(path) {
+      if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
+      await options.workspaceStore.prepare(path);
+      return options.workspaceStore.secretNames(path);
+    },
+    async setSecret(name, value, path) {
+      if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
+      await options.workspaceStore.setSecret(name, value, path);
+      if (path) {
+        const entry = workspace(path);
+        if (entry) await entry.manager.close();
+      } else {
+        await reload();
+        await manager.close();
+      }
+    },
+    async removeSecret(name, path) {
+      if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
+      await options.workspaceStore.removeSecret(name, path);
+      if (path) {
+        const entry = workspace(path);
+        if (entry) await entry.manager.close();
+      } else {
+        await reload();
+        await manager.close();
+      }
+    },
     async overview(workspacePath) {
+      if (workspacePath)
+        await options.workspaceStore?.prepare(workspacePath).catch(() => {});
       await reload();
       const entry = workspacePath ? workspace(workspacePath) : undefined;
       const overrides = new Set(
         entry?.snapshot.servers.map((server) => server.name)
       );
       const servers: McpServerView[] = await Promise.all(
-        configs.map(async (config) => ({
+        declarations.map(async (config) => ({
           ...(await viewOf(config)),
           source: "global" as const,
           overridden: overrides.has(config.name) || !!entry?.snapshot.error,
@@ -211,7 +267,10 @@ export function createMcpService(options: {
             args: [],
             env: {},
           };
-          const view = await viewOf(config, entry.manager);
+          const view = await viewOf(
+            declaration.displayConfig ?? config,
+            entry.manager
+          );
           const disabled = new Set(options.workspaceStore?.disabledTools());
           view.tools = view.tools.map((tool) => ({
             ...tool,
@@ -226,36 +285,33 @@ export function createMcpService(options: {
             error: declaration.error ?? view.error,
           });
         }
-      return {
+      const result = {
         servers,
         ...(entry
           ? {
               workspace: {
                 ...entry.snapshot,
                 servers: entry.snapshot.servers.map((server) => ({
-                  ...server,
-                  config: server.config
-                    ? {
-                        ...server.config,
-                        env: Object.fromEntries(
-                          Object.keys(server.config.env).map((key) => [key, ""])
-                        ),
-                        headers: Object.fromEntries(
-                          Object.keys(server.config.headers ?? {}).map(
-                            (key) => [key, ""]
-                          )
-                        ),
-                      }
-                    : null,
+                  name: server.name,
+                  id: server.id,
+                  error: server.error,
+                  config: server.displayConfig ?? null,
                 })),
               },
             }
           : {}),
       };
+      return (
+        options.workspaceStore?.redact(
+          options.workspaceStore.redact(result),
+          workspacePath
+        ) ?? result
+      );
     },
 
     async trustWorkspace(path, digest, accepted) {
       if (!options.workspaceStore) throw new Error("工作区配置不可用");
+      await options.workspaceStore.prepare(path).catch(() => {});
       options.workspaceStore.trust(path, digest, accepted);
       const entry = workspace(path)!;
       await entry.manager.close();
@@ -299,6 +355,8 @@ export function createMcpService(options: {
 
     async reconnect(id, workspacePath) {
       await reload();
+      if (workspacePath)
+        await options.workspaceStore?.prepare(workspacePath).catch(() => {});
       const entry = workspacePath ? workspace(workspacePath) : undefined;
       if (entry?.snapshot.servers.some((server) => server.id === id)) {
         if (!entry.snapshot.trusted || entry.snapshot.error)
@@ -308,7 +366,16 @@ export function createMcpService(options: {
         )?.config;
         if (!config) throw new Error("工作区配置无效");
         await entry.manager.connect(id);
-        return viewOf(config, entry.manager);
+        const display =
+          entry.snapshot.servers.find((server) => server.id === id)
+            ?.displayConfig ?? config;
+        const result = await viewOf(display, entry.manager);
+        return (
+          options.workspaceStore?.redact(
+            options.workspaceStore.redact(result),
+            workspacePath
+          ) ?? result
+        );
       }
       await manager.connect(id);
       const config = configs.find((server) => server.id === id);
@@ -381,6 +448,13 @@ export function createMcpService(options: {
           )
           .map<ToolDefinition>((tool) => ({
             ...tool,
+            ...(options.workspaceStore?.redact(
+              options.workspaceStore.redact({
+                description: tool.description,
+                parameters: tool.parameters,
+              }),
+              workspacePath
+            ) ?? {}),
             async execute(args, context) {
               if (
                 workspacePath &&
@@ -397,7 +471,20 @@ export function createMcpService(options: {
                   current.snapshot.digest !== approvedDigest)
               )
                 return { isError: true, output: "工作区配置已变化或尚未信任" };
-              return tool.execute(args, context);
+              try {
+                const result = await tool.execute(args, context);
+                return (
+                  options.workspaceStore?.redact(
+                    options.workspaceStore.redact(result),
+                    workspacePath
+                  ) ?? result
+                );
+              } catch {
+                return {
+                  isError: true,
+                  output: "MCP 工具调用失败；请检查服务器状态",
+                };
+              }
             },
           })),
       ];
@@ -408,6 +495,7 @@ export function createMcpService(options: {
       await Promise.all(configs.map((config) => manager.connect(config.id)));
       await Promise.all(
         (options.workspaceStore?.workspaces() ?? []).map(async (path) => {
+          await options.workspaceStore?.prepare(path).catch(() => {});
           const entry = workspace(path)!;
           if (entry.snapshot.trusted && !entry.snapshot.error)
             await Promise.all(

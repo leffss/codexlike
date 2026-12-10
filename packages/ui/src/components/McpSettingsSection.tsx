@@ -40,6 +40,48 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
     useState<
       Awaited<ReturnType<typeof window.codexlike.mcp.overview>>["workspace"]
     >();
+  const [secretNames, setSecretNames] = useState<string[]>([]);
+  const [secretName, setSecretName] = useState("");
+  const [secretValue, setSecretValue] = useState("");
+  const [secretScope, setSecretScope] = useState<"global" | "workspace">(
+    props.workspacePath ? "workspace" : "global"
+  );
+  const [secretError, setSecretError] = useState("");
+  const [secretBusy, setSecretBusy] = useState(false);
+  const secretPath =
+    secretScope === "workspace" ? props.workspacePath : undefined;
+  const refreshSecrets = useCallback(async () => {
+    try {
+      setSecretNames(await window.codexlike.mcp.secretNames(secretPath));
+      setSecretError("");
+    } catch {
+      setSecretNames([]);
+      setSecretError("私有凭据存储不可用，请检查系统加密存储或本机凭据文件");
+    }
+  }, [secretPath]);
+  useEffect(() => {
+    setSecretValue("");
+    setSecretName("");
+    void refreshSecrets();
+  }, [refreshSecrets]);
+  async function changeSecret(remove = false, name = secretName) {
+    setSecretBusy(true);
+    setSecretError("");
+    try {
+      if (remove) await window.codexlike.mcp.removeSecret(name, secretPath);
+      else await window.codexlike.mcp.setSecret(name, secretValue, secretPath);
+      setSecretValue("");
+      setSecretName("");
+      await refreshSecrets();
+      await refresh();
+    } catch {
+      setSecretError(
+        "私有凭据保存失败；请检查名称、非空值及系统加密存储，原凭据已保留"
+      );
+    } finally {
+      setSecretBusy(false);
+    }
+  }
   const [servers, setServers] = useState<McpServerView[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -224,6 +266,84 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
 
   return (
     <section className="flex flex-col gap-3">
+      <div
+        data-testid="mcp-secrets"
+        className="rounded-lg bg-surface-muted p-3 text-sm"
+      >
+        <h3>私有凭据</h3>
+        <p>
+          使用 {"${secret:NAME}"}{" "}
+          引用；仅在所属范围查找，工作区不会回退全局。保存后请重新检视并信任配置。
+        </p>
+        <label>
+          所属范围{" "}
+          <select
+            data-testid="mcp-secret-scope"
+            value={secretScope}
+            disabled={secretBusy}
+            onChange={(e) =>
+              setSecretScope(e.target.value as "global" | "workspace")
+            }
+          >
+            <option value="global">全局</option>
+            {props.workspacePath && (
+              <option value="workspace">当前工作区</option>
+            )}
+          </select>
+        </label>
+        <p data-testid="mcp-secret-owner">{secretPath ?? "全局"}</p>
+        {secretNames.map((name) => (
+          <div key={name} data-testid="mcp-secret-row">
+            <span>{name}：已保存（值已遮蔽）</span>
+            <button
+              data-testid="mcp-secret-edit"
+              disabled={secretBusy}
+              onClick={() => {
+                setSecretName(name);
+                setSecretValue("");
+              }}
+            >
+              更新
+            </button>
+            <button
+              data-testid="mcp-secret-delete"
+              disabled={secretBusy}
+              onClick={() => void changeSecret(true, name)}
+            >
+              删除
+            </button>
+          </div>
+        ))}
+        <label>
+          名称{" "}
+          <input
+            data-testid="mcp-secret-name"
+            value={secretName}
+            disabled={secretBusy}
+            autoComplete="off"
+            onChange={(e) => setSecretName(e.target.value)}
+          />
+        </label>
+        <label>
+          秘密值{" "}
+          <input
+            data-testid="mcp-secret-value"
+            type="password"
+            value={secretValue}
+            disabled={secretBusy}
+            autoComplete="new-password"
+            onChange={(e) => setSecretValue(e.target.value)}
+          />
+        </label>
+        <button
+          data-testid="mcp-secret-save"
+          disabled={secretBusy || !secretName || !secretValue}
+          onClick={() => void changeSecret()}
+        >
+          加密保存
+        </button>
+        {secretError && <p role="alert">{secretError}</p>}
+      </div>
       {workspace && (
         <div
           data-testid="mcp-workspace-trust"
