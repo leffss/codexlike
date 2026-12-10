@@ -54,3 +54,5 @@
 - 合入最新集成 `588ff28`（含03）并解决调用适配器、viewOf、设置页和脚本索引冲突：统一 StdioClientTransport 继续使用宿主 cwd，现代探测和旧 SDK 握手共享此进程；全局及 scoped manager 的 viewOf 均转发 state.protocol，保留来源/信任/碰撞/覆盖逻辑。09/12/13 同时保留03与05交接。
 - 重新冻结安装、桌面 MCP公开接口47项、协议30项、全仓 build、定位器/脚本检查通过。真实 Electron `test:e2e:mcp-workspace` 默认旧版与 `MCP_HTTP_ERA=modern MCP_STDIO_ERA=modern` 两种模式均通过；现代模式同时断言 scoped HTTP/stdio 卡片版本，并真实执行工作区相对脚本、主任务/子代理、信任前不启动、隔离、启停及四次启动恢复。
 - 工作区新旧能力仍使用同一个时代适配边界，未额外创建无 owner 连接，也未重新实现03的工作区逻辑。后续票仍按对应工单边界接入。
+
+- 合并提交 `b80408e` 的正常钩子完整通过：core1040、desktop854、UI1010项通过，两个既有 skip；typecheck、lint、定位器/脚本检查及最终桌面/UI构建均成功。组合后的现代 HTTP 审批/结果/重启与现代子代理 ask 审批也再次实跑通过。
