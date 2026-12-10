@@ -587,6 +587,17 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                 </div>
               </div>
 
+              {view.protocol && (
+                <p data-testid="mcp-protocol" className="text-xs text-fg-muted">
+                  协议 {view.protocol.protocolVersion}（
+                  {view.protocol.era === "modern" ? "现代" : "旧版"}）
+                  {" · 服务端声明："}
+                  {Object.keys(view.protocol.capabilities).length > 0
+                    ? Object.keys(view.protocol.capabilities).join("、")
+                    : "无可选能力"}
+                </p>
+              )}
+
               {view.error !== null && (
                 <p className="rounded-md bg-danger-bg px-2 py-1.5 text-xs text-danger-fg">
                   {view.error}

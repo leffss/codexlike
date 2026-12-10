@@ -316,8 +316,7 @@ export function createMcpStore(options: {
           ...stored.encryptedHeaders,
         };
       const config = await toConfig(stored);
-      if (config.type === "http")
-        validateMcpHttpConfig(config.url, config.headers);
+      validateMcpServerInput(config);
       const file = loadFile();
       // 等待加密期间另一编辑/删除不得被旧快照覆盖。
       const current = file.servers.find((server) => server.id === id);

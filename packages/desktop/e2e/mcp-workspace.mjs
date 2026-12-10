@@ -17,7 +17,11 @@ import {
   startMockProvider,
 } from "./helpers.mjs";
 
-const peers = await Promise.all([0, 1, 2].map(() => startHttpMcpFixture()));
+const peers = await Promise.all(
+  [0, 1, 2].map(() =>
+    startHttpMcpFixture({ era: process.env.MCP_HTTP_ERA ?? "legacy" })
+  )
+);
 const [globalPeer, aPeer, bPeer] = peers;
 const homeDir = mkdtempSync(join(tmpdir(), "codexlike-e2e-mcp-workspace-"));
 const a = join(homeDir, "a"),
@@ -34,7 +38,7 @@ const lifecycle = join(homeDir, "stdio-lifecycle");
 mkdirSync(lifecycle);
 writeFileSync(
   join(a, "server.mjs"),
-  `import ${JSON.stringify(new URL("../../agent-core/tests/mcp/fixtures/fake-mcp-server.mjs", import.meta.url).href)};`
+  `import ${JSON.stringify(new URL(`../../agent-core/tests/mcp/fixtures/${process.env.MCP_STDIO_ERA === "modern" ? "modern-stdio-server.mjs" : "fake-mcp-server.mjs"}`, import.meta.url).href)};`
 );
 writeFileSync(
   join(a, ".mcp.json"),
@@ -171,6 +175,22 @@ try {
   await localCard
     .getByText("已连接", { exact: true })
     .waitFor({ timeout: 30000 });
+  await localCard
+    .getByTestId("mcp-protocol")
+    .getByText(
+      process.env.MCP_HTTP_ERA === "modern" ? "2026-07-28" : "2025-11-25",
+      { exact: false }
+    )
+    .waitFor();
+  if (process.env.MCP_STDIO_ERA === "modern") {
+    await window
+      .locator(
+        '[data-testid="mcp-server-item"][data-source="workspace"][data-server-name="localstdio"]'
+      )
+      .getByTestId("mcp-protocol")
+      .getByText("2026-07-28", { exact: false })
+      .waitFor();
+  }
   expectedStdio = true;
   assert(
     (

@@ -6,6 +6,10 @@ export async function startHttpMcpFixture({
   token,
   mode = "normal",
   redirectUrl = "/auth",
+  era = "legacy",
+  tools,
+  capabilities,
+  structuredContent,
 } = {}) {
   const requests = [];
   let calls = 0;
@@ -50,11 +54,75 @@ export async function startHttpMcpFixture({
       res.writeHead(202).end();
       return;
     }
+    if (
+      message.method === "server/discover" &&
+      era === "legacy" &&
+      mode === "legacy-json-error"
+    ) {
+      res.writeHead(400, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: { code: -32602, message: "Must initialize first" },
+        })
+      );
+      return;
+    }
+    if (
+      message.method === "server/discover" &&
+      era !== "legacy" &&
+      mode.startsWith("error-")
+    ) {
+      const code = Number(mode.slice(6));
+      res.writeHead(400, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code,
+            message: "modern error",
+            data: {
+              supported: ["2099-01-01"],
+              requested: "2026-07-28",
+              requiredCapabilities: { elicitation: { form: {} } },
+            },
+          },
+        })
+      );
+      return;
+    }
+    if (era === "modern" && message.method === "initialize") {
+      res.writeHead(400, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: message.id,
+          error: {
+            code: -32601,
+            message: "Modern server does not initialize",
+          },
+        })
+      );
+      return;
+    }
     let result;
-    if (message.method === "initialize")
+    if (message.method === "server/discover" && era !== "legacy")
+      result = {
+        resultType: "complete",
+        supportedVersions: mode === "future" ? ["2099-01-01"] : ["2026-07-28"],
+        capabilities: capabilities ?? { tools: {}, resources: {}, prompts: {} },
+        ttlMs: 0,
+        cacheScope: "private",
+        _meta: {
+          "io.modelcontextprotocol/serverInfo": {
+            name: "modern-fixture",
+            version: "1",
+          },
+        },
+      };
+    else if (message.method === "initialize")
       result = {
         protocolVersion: mode === "unsupported" ? "2099-01-01" : "2025-11-25",
-        capabilities: { tools: {} },
+        capabilities: capabilities ?? { tools: {} },
         serverInfo: { name: "http-fixture", version: "1" },
       };
     else if (message.method === "tools/list") {
@@ -67,7 +135,7 @@ export async function startHttpMcpFixture({
         return;
       }
       result = {
-        tools: [
+        tools: tools ?? [
           {
             name: "echo",
             description: "HTTP fixture echo",
@@ -81,6 +149,26 @@ export async function startHttpMcpFixture({
       };
     } else if (message.method === "tools/call") {
       calls++;
+      if (mode === "tool-rpc-error") {
+        res.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32000, message: "Peer rejected this operation" },
+          })
+        );
+        return;
+      }
+      if (mode === "malformed-content") {
+        res.writeHead(200, { "content-type": "application/json" }).end(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: message.id,
+            result: { resultType: "complete", content: [123] },
+          })
+        );
+        return;
+      }
       if (mode === "disconnect") {
         req.socket.destroy();
         return;
@@ -101,9 +189,28 @@ export async function startHttpMcpFixture({
             },
           ],
         };
+    } else if (message.method === "resources/read") {
+      result = {
+        contents: [{ uri: message.params.uri, text: "resource fixture" }],
+      };
+    } else if (message.method === "prompts/get") {
+      result = {
+        messages: [
+          { role: "user", content: { type: "text", text: "prompt fixture" } },
+        ],
+      };
     } else {
       res.writeHead(400).end();
       return;
+    }
+    if (era !== "legacy") result.resultType = "complete";
+    if (era !== "legacy" && message.method === "tools/call") {
+      if (structuredContent !== undefined)
+        result = { resultType: "complete", content: [], structuredContent };
+      if (mode === "missing-result-type") delete result.resultType;
+      if (mode === "unknown-result-type") result.resultType = "other";
+      if (mode === "input-required")
+        result = { resultType: "input_required", requestState: "opaque" };
     }
     const envelope = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
     if (streaming)

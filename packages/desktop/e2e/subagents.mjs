@@ -6,7 +6,7 @@
 // → 主模型第二轮收到报告（回流）→ 重启后嵌套卡片恢复（报告持久化）。
 // mock 固定返回委派调用，只验证提示与链路，不证明真实模型会自主选择委派。
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:subagents（先 pnpm build）。
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DESKTOP_DIR } from "./launch-target.mjs";
@@ -28,6 +28,7 @@ const SUBAGENT_SYSTEM_MARK = "CodexLike 的子代理";
 const DELEGATION_POLICY_HEADING = "## 子代理委派策略";
 const MAIN_TASK = "委派调研一下测试入口";
 const DELEGATE_CALL_ID = "call-delegate-1";
+const MODERN_MCP = process.env.MCP_STDIO_ERA === "modern";
 
 // 只提取指定角色的正文，避免工具描述或历史引用碰巧包含标记而误判请求身份。
 function messageText(message) {
@@ -144,9 +145,18 @@ async function main() {
           "tests",
           "mcp",
           "fixtures",
-          "fake-mcp-server.mjs"
+          MODERN_MCP ? "modern-stdio-server.mjs" : "fake-mcp-server.mjs"
         )
       );
+    const wireLog = join(homeDir, "modern-stdio-wire.jsonl");
+    const remoteCalls = () =>
+      readFileSync(wireLog, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .filter((request) => request.method === "tools/call");
+    if (MODERN_MCP)
+      await window.getByTestId("mcp-form-env").fill(`MCP_WIRE_LOG=${wireLog}`);
     await window.getByTestId("mcp-form-submit").click();
     await window
       .getByTestId("mcp-status-before_edit")
@@ -179,10 +189,19 @@ async function main() {
 
     // 3) 建任务 + 委派调研
     await window.getByTestId("settings-back").click();
-    await prepareDraft(window, { approvalMode: "assist" });
+    await prepareDraft(window, { approvalMode: MODERN_MCP ? "ask" : "assist" });
     const composer = window.getByTestId("composer-input");
     await composer.fill(MAIN_TASK);
     await composer.press("Enter");
+    if (MODERN_MCP) {
+      const interaction = window.getByTestId("interaction-panel");
+      await interaction.waitFor({ timeout: 20000 });
+      assert(
+        remoteCalls().length === 0,
+        "Modern subagent MCP tool waits for execution approval"
+      );
+      await interaction.getByTestId("approval-approve").click();
+    }
 
     // 4) 子代理正文迁右栏（ADR 0020）：委派后消息流建标记行（运行中窗口
     //    短，attach 即证明建卡）；等主轮最终正文后标记行转完成态，点击
@@ -200,6 +219,11 @@ async function main() {
       )
       .waitFor({ timeout: 20_000 });
     const subagentPanel = await openSubagentDetail(window);
+    if (MODERN_MCP)
+      assert(
+        remoteCalls().length === 1,
+        "One approved modern subagent MCP operation"
+      );
     const reportText = await subagentPanel
       .getByTestId("subagent-report")
       .textContent();

@@ -4,6 +4,7 @@ import {
   type McpManager,
   type McpServerConfig,
   type McpServerStatus,
+  type McpServerState,
   type TimeoutOption,
 } from "@codexlike/agent-core/node";
 import type { ToolDefinition } from "@codexlike/agent-core";
@@ -26,6 +27,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
+  protocol?: McpServerState["protocol"];
   source?: "global" | "workspace";
   overridden?: boolean;
   /** 只保留 env / headers 名称；值均为空字符串，不代表实际凭据已清空。 */
@@ -127,12 +129,27 @@ export function createMcpService(options: {
     entry.snapshot = snapshot;
     return entry;
   }
-  function safeTools(selected: McpManager): ToolDefinition[] {
+  function safeIdentity(value: unknown, path?: string) {
+    if (!options.workspaceStore) return true;
+    return (
+      JSON.stringify(
+        options.workspaceStore.redact(
+          options.workspaceStore.redact(value),
+          path
+        )
+      ) === JSON.stringify(value)
+    );
+  }
+  function safeTools(selected: McpManager, path?: string): ToolDefinition[] {
     const counts = new Map<string, number>();
     for (const state of selected.states())
       for (const tool of state.tools)
         counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
-    return selected.tools().filter((tool) => counts.get(tool.name) === 1);
+    return selected
+      .tools()
+      .filter(
+        (tool) => counts.get(tool.name) === 1 && safeIdentity(tool.name, path)
+      );
   }
 
   const manager: McpManager = createMcpManager({
@@ -173,7 +190,8 @@ export function createMcpService(options: {
 
   async function viewOf(
     config: McpServerConfig,
-    selected = manager
+    selected = manager,
+    path?: string
   ): Promise<McpServerView> {
     if (selected === manager)
       config =
@@ -200,6 +218,7 @@ export function createMcpService(options: {
       status: configErrors.has(config.id)
         ? "failed"
         : (state?.status ?? "disconnected"),
+      ...(state?.protocol ? { protocol: state.protocol } : {}),
       error: state?.tools.some(
         (tool) =>
           inventory.filter((candidate) => candidate.name === tool.name).length >
@@ -207,12 +226,23 @@ export function createMcpService(options: {
       )
         ? "MCP 工具规范化后撞名；请修改服务器或工具名称，冲突工具已停用"
         : (configErrors.get(config.id) ?? state?.error ?? null),
-      tools: (state?.tools ?? []).map((tool) => ({
-        ...tool,
-        enabled: !disabledTools.has(tool.name),
-      })),
+      tools: (state?.tools ?? [])
+        .filter((tool) =>
+          safeIdentity(
+            {
+              name: tool.name,
+              originalName: tool.originalName,
+              serverName: tool.serverName,
+            },
+            path
+          )
+        )
+        .map((tool) => ({
+          ...tool,
+          enabled: !disabledTools.has(tool.name),
+        })),
     };
-    return options.workspaceStore?.redact(result) ?? result;
+    return options.workspaceStore?.redact(result, undefined, true) ?? result;
   }
 
   return {
@@ -269,7 +299,8 @@ export function createMcpService(options: {
           };
           const view = await viewOf(
             declaration.displayConfig ?? config,
-            entry.manager
+            entry.manager,
+            workspacePath
           );
           const disabled = new Set(options.workspaceStore?.disabledTools());
           view.tools = view.tools.map((tool) => ({
@@ -303,8 +334,9 @@ export function createMcpService(options: {
       };
       return (
         options.workspaceStore?.redact(
-          options.workspaceStore.redact(result),
-          workspacePath
+          options.workspaceStore.redact(result, undefined, true),
+          workspacePath,
+          true
         ) ?? result
       );
     },
@@ -369,11 +401,12 @@ export function createMcpService(options: {
         const display =
           entry.snapshot.servers.find((server) => server.id === id)
             ?.displayConfig ?? config;
-        const result = await viewOf(display, entry.manager);
+        const result = await viewOf(display, entry.manager, workspacePath);
         return (
           options.workspaceStore?.redact(
-            options.workspaceStore.redact(result),
-            workspacePath
+            options.workspaceStore.redact(result, undefined, true),
+            workspacePath,
+            true
           ) ?? result
         );
       }
@@ -424,10 +457,12 @@ export function createMcpService(options: {
       );
       const globalTools = entry?.snapshot.error
         ? []
-        : safeTools(manager).filter((tool) => allowedNames.has(tool.name));
+        : safeTools(manager, workspacePath).filter((tool) =>
+            allowedNames.has(tool.name)
+          );
       const workspaceTools =
         entry?.snapshot.trusted && !entry.snapshot.error
-          ? safeTools(entry.manager)
+          ? safeTools(entry.manager, workspacePath)
           : [];
       const mcpTools = [...globalTools, ...workspaceTools];
       const names = new Set(builtin.map((tool) => tool.name));

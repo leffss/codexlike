@@ -24,3 +24,9 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 05 → 11 衔接（2026-12-10）
+
+- 共同方法边界是 manager.request；订阅需要在 `mcp/connection.ts` 增加独立 listen/通知接口。当前现代 HTTP SSE reader 只等待本次 JSON-RPC 结果、之后关闭流，stdio 路由普通响应；都不能直接当 subscriptions/listen 消费器。
+- 现代订阅必须验证首条 acknowledged 并按 _meta subscriptionId 路由，取消/重连按 listen 生命周期；旧资源订阅和通知继续在内部 SDK Client 装配，不要将 GET 或 resources/subscribe 伪装成现代订阅。05 不宣告客户端订阅、sampling、roots 或 Apps 支持。
+- 服务能力原样位于 state.protocol.capabilities，ttlMs/cacheScope 保留在现代 discovery；不跨配置/账号保存发现数据。资源快照更新策略仍属于11。

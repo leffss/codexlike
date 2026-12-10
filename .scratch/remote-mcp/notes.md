@@ -34,3 +34,19 @@
 - [2026-07-28 变更](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
 - [旧协议 Elicitation](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
 - [新协议 Elicitation](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation)
+
+## 05 实施接缝（2026-12-10）
+
+- `agent-core/src/mcp/connection.ts` 拥有现代/旧版自动识别与共同 request 边界。现代先发无副作用 server/discover；HTTP 仅400且无可识别现代错误才回退，stdio 非现代错误或1.5秒探测超时可回退。HTTP 探测遵从配置的连接超时；网络故障、401/403、现代 -32020/-32021/-32022 不误回退。
+- 现代支持版本2026-07-28；旧版支持列表由安装的 SDK1.32.2 验证（最高2025-11-25）。不存在互相支持的现代版本时明确失败，不偷偷以现代 Header 驱动旧 SDK。现代 stdio 也不执行 initialize。
+- 现代工具 schema 默认 JSON Schema2020-12，同时支持显式 draft-07。验证器使用仓库已有版本 Ajv8.20.0，无网络 $ref resolver；schema256KiB、遍历4096项、嵌套32层、组合关键字32处上限。无效 schema/HTTP Header 注解工具被排除，其余合法工具继续可用。现代结构化输出支持任意 JSON 值，纯结构化结果按 JSON 文本保留给既有快照链。
+- HTTP 每次请求携带必需协议 Header 与 _meta，tools/call 的嵌套 primitive x-mcp-header 按静态 properties 路径投射；Mcp-Name/Mcp-Param 均支持规范 UTF-8 Base64 sentinel。配置 Headers 仍只发送给精确 endpoint，不跟随重定向。JSON/SSE 响应8MiB 上限，所有普通请求有超时和 AbortSignal。
+- 工具传输不确定性不自动重放；本地未发送的参数拒绝、收到的现代远端协议错误与本地连接/超时错误可区分。tools/list 只对可识别传输错误最多重试一次。McpRemoteError 保留 code/data 供未来协议协调器使用。
+- `McpServerState.protocol` 与桌面 view.protocol 保留协议版本、era、服务端能力及现代 cache hints；设置页 data-testid=mcp-protocol 呈现版本与服务端声明。仅空客户端能力被宣告；资源/提示产品入口、订阅、OAuth 和信息征询分别归后续票，不能从服务端 capabilities 推断客户端已经支持。
+- 依据已重读的官方 [发现](https://modelcontextprotocol.io/specification/2026-07-28/server/discover)、[版本规则](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)、[HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)、[stdio](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/stdio)、[基础消息](https://modelcontextprotocol.io/specification/2026-07-28/basic) 与 [工具](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)，并检查安装 SDK 的实际 Client、Transport 与 schema 声明。公开 SaaS 工具调用仍由15验收。
+
+## 04 实现接入边界（2026-12-10）
+
+- `${ENV_NAME}` / `${secret:NAME}` 仅做声明值替换，无 shell/default/嵌套语法；缺项和非法引用使对应声明不可接入。完整引用实现和 owner-scoped 加密 CRUD 在 desktop workspace MCP store/secret store，运行配置与 `displayConfig` 分离。
+- workspace store `prepare(path?)` 负责可等待的凭据解密屏障；同步 `inspect` 只读缓存。路径省略是全局 owner，显式工作区是其 canonical runtime owner，两者绝不互相兜底。service startup/overview/trust/reconnect 等异步入口负责加载，taskTools 仍同步且不隐式放行未完成加载。
+- `authMode` 的 static/OAuth 互斥校验已就位；实际 OAuth 仍属 07。06 应接管秘密变化时的失效/在途保护，详情见 06/07 票面 Comments。

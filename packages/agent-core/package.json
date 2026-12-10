@@ -32,6 +32,7 @@
     "@ai-sdk/provider": "^4.0.37",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ai": "^7.0.0",
+    "ajv": "8.20.0",
     "playwright-core": "^1.65.0",
     "simple-git": "^4.0.2",
     "yaml": "^2.9.1"

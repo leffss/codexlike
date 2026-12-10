@@ -221,7 +221,7 @@ export function createWorkspaceMcpStore(options: {
     removeSecret(name: string, path?: string) {
       return secrets.remove(owner(path), name);
     },
-    redact<T>(value: T, path?: string): T {
+    redact<T>(value: T, path?: string, preserveIdentity = false): T {
       const values = [
         ...secrets.values(owner(path)),
         ...(sensitive.get(owner(path)) ?? []),
@@ -233,11 +233,58 @@ export function createWorkspaceMcpStore(options: {
           (result, secret) => result.split(secret).join("[已遮蔽]"),
           text
         );
-      return JSON.parse(
+      const redacted = JSON.parse(
         JSON.stringify(value, (_key, item) =>
           typeof item === "string" ? clean(item) : item
         )
       ) as T;
+      if (preserveIdentity) {
+        // Restore only identities authored by this host, never arbitrary peer metadata/schema fields.
+        const restore = (original: unknown, target: unknown) => {
+          if (
+            !original ||
+            !target ||
+            typeof original !== "object" ||
+            typeof target !== "object"
+          )
+            return;
+          const source = original as Record<string, unknown>,
+            result = target as Record<string, unknown>;
+          for (const key of ["workspacePath", "digest"])
+            if (key in source) result[key] = source[key];
+          if (source.config && result.config) {
+            const config = source.config as Record<string, unknown>,
+              display = result.config as Record<string, unknown>;
+            for (const key of ["id", "name", "cwd"])
+              if (key in config) display[key] = config[key];
+          }
+          if (Array.isArray(source.servers) && Array.isArray(result.servers))
+            source.servers.forEach((server, index) => {
+              const displayed = (result.servers as Record<string, unknown>[])[
+                index
+              ]!;
+              for (const key of ["id", "name"])
+                if (key in server) displayed[key] = server[key];
+              restore(server, displayed);
+            });
+          if (Array.isArray(source.tools) && Array.isArray(result.tools))
+            source.tools.forEach((tool, index) => {
+              const displayed = (result.tools as Record<string, unknown>[])[
+                index
+              ]!;
+              for (const key of [
+                "serverId",
+                "serverName",
+                "originalName",
+                "name",
+              ])
+                if (key in tool) displayed[key] = tool[key];
+            });
+          if (source.workspace) restore(source.workspace, result.workspace);
+        };
+        restore(value, redacted);
+      }
+      return redacted;
     },
     trust(path: string, digest: string, accepted: boolean) {
       const snapshot = inspect(path);
