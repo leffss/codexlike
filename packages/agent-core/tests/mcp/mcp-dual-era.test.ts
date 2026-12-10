@@ -358,12 +358,17 @@ it("legacy HTTP JSON error before initialize triggers the legacy handshake", asy
   });
 });
 
-it.each([false, true])(
-  "modern HTTP streaming=%s bounds read retries and never replays a lost tool",
-  async (streaming) => {
+it.each([
+  { era: "modern", streaming: false },
+  { era: "modern", streaming: true },
+  { era: "dual", streaming: false },
+  { era: "dual", streaming: true },
+])(
+  "$era HTTP streaming=$streaming bounds read retries and never replays a lost tool",
+  async ({ era, streaming }) => {
     for (const mode of ["list-once", "list-disconnect", "disconnect"]) {
       const peer = await startHttpMcpFixture({
-        era: "modern",
+        era,
         streaming,
         mode,
       });
