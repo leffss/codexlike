@@ -25,3 +25,10 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 03 → 04 衔接（2026-12-10）
+
+- `createWorkspaceMcpStore` / `workspaceMcpKey` 位于 desktop `mcp/workspace-mcp-store.ts`。规范实际目录作为 owner；声明 ID 为 `workspace-<SHA256(path + NUL + declarationName)>`，同名全局 ID 不共享。私有凭据不得回退全局。
+- `inspect(path)` 是同步、只读、无 transport 的来源解析接口，返回声明错误并保留同名覆盖位。当前仅最小 `${ENV_NAME}` 展开，`${secret:NAME}` 缺项显式报错；04 应收口完整引用语法、加密 CRUD、遮蔽及解析后校验，不能发送残留占位符。摘要现包含原始文件及解析后的配置；解析值变化需重新确认，不能改成只依赖信任布尔值。
+- `overview(workspacePath?)` / `trustWorkspace(path,digest,accepted)` 是设置入口；渲染配置 env/headers 遮蔽。04 新引用也须防 command/args/url 和诊断回显展开后的秘密。03 没有保存秘密的接口或明文后备。
+- `taskTools(builtin,workspacePath)` 与真实路径工厂已接通；stdio config.cwd 来自实际工作区。`mcp-workspace.mjs` 是双工作区/子代理/重启 Electron 模板。

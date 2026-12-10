@@ -213,6 +213,7 @@ export async function openMcpConnection(
     const stdio = new StdioClientTransport({
       command: config.command,
       args: config.args,
+      cwd: config.cwd,
       env: { ...getDefaultEnvironment(), ...config.env },
       stderr: "pipe",
     });

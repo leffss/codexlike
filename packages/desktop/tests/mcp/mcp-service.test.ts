@@ -401,7 +401,7 @@ describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂
     expect(view.tools.length).toBe(3);
   });
 
-  it("taskTools 与内置工具合并时内置优先（MCP 撞名跳过）", async () => {
+  it("taskTools 拒绝与内置工具撞名，避免静默调用另一来源", async () => {
     const service = newService();
     await service.addServer(fakeServerInput);
     const builtin: ToolDefinition[] = [
@@ -413,13 +413,7 @@ describe("mcp service（desktop 装配：store + McpManager + 任务工具工厂
         execute: async () => ({ output: "builtin", isError: false }),
       },
     ];
-    const merged = service.taskTools(builtin);
-    expect(merged.filter((tool) => tool.name === "mcp_fake_echo")).toHaveLength(
-      1
-    );
-    expect(
-      merged.find((tool) => tool.name === "mcp_fake_echo")?.description
-    ).toBe("内置同名工具");
+    expect(() => service.taskTools(builtin)).toThrow(/撞名/);
   });
 
   it("MCP 超时经函数形态透传 manager（执行设置票 07）：连接与调用逐次解析，改动即时生效", async () => {

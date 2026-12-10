@@ -6,6 +6,8 @@ export interface McpServerConfig {
   type?: "stdio" | "http";
   url?: string;
   headers?: Record<string, string>;
+  /** Host-owned working directory for workspace stdio declarations. */
+  cwd?: string;
   id: string;
   /** 展示名；同时决定工具前缀（归一化为 mcp_<name>_<tool>） */
   name: string;

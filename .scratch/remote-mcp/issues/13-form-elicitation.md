@@ -34,3 +34,9 @@
 - 旧 Client 在适配器内部创建；13 在内部安装 SDK handler，无法证明发起操作归属时明确拒绝，不能用入站 requestId 猜发起 toolCallId。stdio 探测使用负数 ID，旧 SDK 从非负数分配 ID；已实测迟到探测响应不碰撞旧 tools/list。不得取消这条隔离。
 - 当前 wire 时钟仅覆盖实际远端请求；13 需应用层 active-time 管理并在等待用户时停钟。SDK 没有公开 pause/resume timeout；取消要关闭交互并阻止迟到回答，重启不可自动重放。
 - 网络故障工具结果未知与协议续接分开；03 的工作区/服务器稳定身份与 task/executor/toolCallId 仍须由宿主传入，不能从模型参数或现代 requestState 推导。
+
+### 03 → 13 衔接（2026-12-10）
+
+- 实际执行 owner 已沿任务工具工厂贯通：主任务用 record.workspacePath，子代理用 port.workspacePath；执行 context 原有 taskId/executorId/toolCallId 必须继续传给协议操作，不以当前设置预览目录归属交互。
+- 工作区 manager 与全局 manager 独立；config.id 绑定规范路径+声明名，工作区覆盖不继承全局连接/账号。新增 Elicitation 宿主 API 应携带服务器 owner + 操作 owner，未信任来源不能触发连接/登录/交互。
+- 03 没有通用协议 request/operation owner 接口；05 将提供 request(serverId,method,params,McpOperationOptions)，按其交接接入，不将 UI 选择当作请求来源证明。

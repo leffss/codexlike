@@ -31,3 +31,9 @@
 - 用 `McpManager.request(serverId, 'prompts/list'|'prompts/get'|'completion/complete', params, {timeout,signal,owner})` 扩展服务入口；adapter 处理新旧协议，设置/任务入口不应猜线协议。服务能力在 `McpServerState.protocol.capabilities`，现代/旧版 HTTP 资源/提示共同边界已由真实服务覆盖。
 - 现代请求每次带版本/客户端能力/身份 _meta；prompts/get 的 Mcp-Name 按规范编码，参数与续接字段不在业务中手写线协议。现代 input_required 会完整返回供13 的适配器协调器处理，当前仅工具入口给出明确未启用信息征询错误。
 - 未在05 实现提示选择、分页、预览、补全或 MRTR；12 仍须自身验收这些产品行为。不要用现代请求适配器的单响应 SSE 读取路径冒充订阅。
+
+### 03 → 12 衔接（2026-12-10）
+
+- `WorkspacePage.onWorkspaceChanged` 将实际任务目录或新建任务预览目录传给 App/SettingsPage/McpSettingsSection；冷启动恢复到设置页时也从初始工作台目标解析目录。新建 worktree 仍只是源目录预览，不能把预览的信任当成未来实际 checkout 的授权。
+- MCP IPC `overview(path)`、`trustWorkspace(path,digest,accepted)` 和 `reconnect(id,path)` 已带显式工作区；service 以规范目录和内容摘要建立信任、工作区声明整体覆盖全局。提示模板入口应复用有效来源门禁，不能只按展示名查服务器，也不能在预览前隐式登录/连接未信任来源。
+- `mcp-workspace-preview/accept/reject` 为设置 testid；server 卡新增 `data-source=global|workspace`，同名卡 E2E 要以来源容器限定定位。首消息前能力需独立验收，避免只覆盖已有任务。

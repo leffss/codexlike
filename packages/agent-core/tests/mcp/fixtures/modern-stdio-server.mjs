@@ -1,9 +1,15 @@
 import { createInterface } from "node:readline";
 import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 const mode = process.argv[2] ?? "modern";
 const log = process.env.MCP_WIRE_LOG;
 const marker = process.env.MCP_CRASH_MARKER;
+if (process.env.FAKE_MCP_LIFECYCLE_DIR)
+  writeFileSync(
+    join(process.env.FAKE_MCP_LIFECYCLE_DIR, `${process.pid}.started`),
+    "started"
+  );
 const input = createInterface({ input: process.stdin });
 input.on("close", () => process.exit(0));
 input.on("line", (line) => {
