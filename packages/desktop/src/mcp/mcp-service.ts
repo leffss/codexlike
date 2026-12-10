@@ -52,7 +52,7 @@ export interface McpService {
   removeServer(id: string): Promise<void>;
   /** 手动重连（server 崩溃/启动失败后的显式入口；调用时也会惰性重连） */
   reconnect(id: string, workspacePath?: string): Promise<McpServerView>;
-  /** 工具启停：对后续任务消息即时生效（tools 工厂逐次解析） */
+  /** 工具启停：省略路径只改全局；显式路径只改该工作区，失效时拒绝而不回退。 */
   setToolEnabled(
     toolName: string,
     enabled: boolean,
@@ -321,11 +321,14 @@ export function createMcpService(options: {
     async setToolEnabled(toolName, enabled, workspacePath) {
       await reload();
       const entry = workspacePath ? workspace(workspacePath) : undefined;
-      if (
-        entry?.manager
-          .states()
-          .some((state) => state.tools.some((tool) => tool.name === toolName))
-      ) {
+      if (workspacePath !== undefined) {
+        if (
+          !entry?.snapshot.trusted ||
+          !entry.manager
+            .states()
+            .some((state) => state.tools.some((tool) => tool.name === toolName))
+        )
+          throw new Error("工作区工具不可用，请重新检视配置；未修改全局开关");
         options.workspaceStore!.setToolEnabled(
           entry.snapshot.workspacePath + "\0" + toolName,
           enabled

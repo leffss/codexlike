@@ -1084,7 +1084,7 @@ export interface CodexLikeApi {
     removeServer(id: string): Promise<boolean>;
     /** 手动重连（崩溃/启动失败后的显式重连入口） */
     reconnect(id: string, workspacePath?: string): Promise<McpServerView>;
-    /** 工具启停：对后续任务消息即时生效 */
+    /** 工具启停：省略路径为全局；显式路径只改工作区，失效不会回退全局。 */
     setToolEnabled(
       toolName: string,
       enabled: boolean,

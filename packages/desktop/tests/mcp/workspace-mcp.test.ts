@@ -145,6 +145,12 @@ it("untrusted and invalid workspace overrides hide global tools without connecti
         (server) => server.source === "workspace"
       )?.error
     ).toMatch(/HTTPS/);
+    await expect(
+      service.setToolEnabled("mcp_same_echo", false, a)
+    ).rejects.toThrow(/工作区/);
+    expect(service.taskTools([], b).map((tool) => tool.name)).toContain(
+      "mcp_same_echo"
+    );
   } finally {
     await service.shutdown();
   }
