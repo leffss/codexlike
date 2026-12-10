@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import type { McpServerView } from "@codexlike/desktop/ipc";
 
@@ -35,7 +35,11 @@ const EMPTY_FORM: McpServerForm = {
  * 工具调用与连接超时两项（执行设置票 07）经 agentSettings 读写——
  * 保存后主进程逐次解析注入 manager，下一次连接/工具调用即按新值执行。
  */
-export function McpSettingsSection() {
+export function McpSettingsSection(props: { workspacePath?: string } = {}) {
+  const [workspace, setWorkspace] =
+    useState<
+      Awaited<ReturnType<typeof window.codexlike.mcp.overview>>["workspace"]
+    >();
   const [servers, setServers] = useState<McpServerView[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [showForm, setShowForm] = useState(false);
@@ -104,19 +108,21 @@ export function McpSettingsSection() {
     }
   }
 
-  async function refresh() {
+  const workspacePath = props.workspacePath;
+  const refresh = useCallback(async () => {
     setLoadError("");
     try {
-      const overview = await window.codexlike.mcp.overview();
+      const overview = await window.codexlike.mcp.overview(workspacePath);
       setServers(overview.servers);
+      setWorkspace(overview.workspace);
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : String(error));
     }
-  }
+  }, [workspacePath]);
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [refresh]);
 
   async function addServer() {
     if (servers === null) return;
@@ -172,7 +178,10 @@ export function McpSettingsSection() {
   async function reconnect(view: McpServerView) {
     setMessage("");
     try {
-      const updated = await window.codexlike.mcp.reconnect(view.config.id);
+      const updated = await window.codexlike.mcp.reconnect(
+        view.config.id,
+        props.workspacePath
+      );
       setMessage(
         updated.status === "connected"
           ? `「${updated.config.name}」已重连，发现 ${updated.tools.length} 个工具`
@@ -186,7 +195,11 @@ export function McpSettingsSection() {
     await refresh();
   }
 
-  async function toggleTool(toolName: string, enabled: boolean) {
+  async function toggleTool(
+    toolName: string,
+    enabled: boolean,
+    workspaceTool = false
+  ) {
     // 乐观翻转先行：受控 checkbox 的 change 事件同步阶段，React 会把 DOM
     // checked 回写为当前 state（旧值），IPC 往返完成前用户点击呈现
     // 「勾上→闪回」（e2e mcp 场景 check() 断言稳定踩中的窗口，2026-11-23）。
@@ -201,12 +214,82 @@ export function McpSettingsSection() {
             ),
           }))
     );
-    await window.codexlike.mcp.setToolEnabled(toolName, enabled);
+    await window.codexlike.mcp.setToolEnabled(
+      toolName,
+      enabled,
+      workspaceTool ? props.workspacePath : undefined
+    );
     await refresh();
   }
 
   return (
     <section className="flex flex-col gap-3">
+      {workspace && (
+        <div
+          data-testid="mcp-workspace-trust"
+          className="rounded-lg bg-surface-muted p-3 text-sm"
+        >
+          <p>工作区配置：{workspace.workspacePath} / .mcp.json</p>
+          <p>
+            {workspace.trusted
+              ? "已信任当前内容"
+              : "尚未信任；不会启动进程、连接远端或登录"}
+          </p>
+          {workspace.error && <p role="alert">{workspace.error}</p>}
+          {workspace.digest && (
+            <>
+              <pre
+                data-testid="mcp-workspace-preview"
+                className="max-h-64 overflow-auto text-xs"
+              >
+                {JSON.stringify(
+                  workspace.servers.map((server) => ({
+                    name: server.name,
+                    config: server.config,
+                    error: server.error,
+                  })),
+                  null,
+                  2
+                )}
+              </pre>
+              <button
+                data-testid="mcp-workspace-accept"
+                disabled={
+                  !!workspace.error ||
+                  workspace.servers.some((server) => server.error !== null)
+                }
+                onClick={() =>
+                  void window.codexlike.mcp
+                    .trustWorkspace(
+                      workspace.workspacePath,
+                      workspace.digest,
+                      true
+                    )
+                    .then(refresh)
+                    .catch((error) => setLoadError(String(error)))
+                }
+              >
+                信任此配置
+              </button>
+              <button
+                data-testid="mcp-workspace-reject"
+                onClick={() =>
+                  void window.codexlike.mcp
+                    .trustWorkspace(
+                      workspace.workspacePath,
+                      workspace.digest,
+                      false
+                    )
+                    .then(refresh)
+                    .catch((error) => setLoadError(String(error)))
+                }
+              >
+                拒绝信任
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-base font-medium text-fg">MCP servers</h2>
@@ -307,10 +390,15 @@ export function McpSettingsSection() {
               key={view.config.id}
               data-testid="mcp-server-item"
               data-server-name={view.config.name}
+              data-source={view.source ?? "global"}
               className="flex flex-col gap-2 rounded-lg bg-surface-muted px-4 py-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
+                  <span className="text-xs text-fg-muted">
+                    {view.source === "workspace" ? "工作区 .mcp.json" : "全局"}
+                    {view.overridden ? "（被工作区覆盖）" : ""}
+                  </span>
                   <span
                     data-testid={`mcp-status-${view.config.name}`}
                     className={`text-xs font-medium ${status.className}`}
@@ -330,7 +418,7 @@ export function McpSettingsSection() {
                   <button
                     type="button"
                     data-testid="mcp-edit"
-                    disabled={busy}
+                    disabled={busy || view.source === "workspace"}
                     className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover"
                     onClick={() => {
                       setEditingId(view.config.id);
@@ -370,6 +458,7 @@ export function McpSettingsSection() {
                   <button
                     type="button"
                     data-testid="mcp-remove"
+                    disabled={view.source === "workspace"}
                     className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
                     onClick={() => void removeServer(view)}
                   >
@@ -378,7 +467,7 @@ export function McpSettingsSection() {
                 </div>
               </div>
 
-              {view.error !== null && view.status !== "connected" && (
+              {view.error !== null && (
                 <p className="rounded-md bg-danger-bg px-2 py-1.5 text-xs text-danger-fg">
                   {view.error}
                 </p>
@@ -405,8 +494,13 @@ export function McpSettingsSection() {
                           className="accent-accent"
                           data-testid={`mcp-tool-toggle-${tool.name}`}
                           checked={tool.enabled}
+                          disabled={view.overridden}
                           onChange={(e) =>
-                            void toggleTool(tool.name, e.target.checked)
+                            void toggleTool(
+                              tool.name,
+                              e.target.checked,
+                              view.source === "workspace"
+                            )
                           }
                         />
                         {tool.enabled ? "已启用" : "已禁用"}

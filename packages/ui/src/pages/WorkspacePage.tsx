@@ -163,6 +163,7 @@ function isVerifying(activity: TaskActivity): boolean {
  * 斜杠命令与 @引用 在发送前经解析层分发（工单 07）。
  */
 export function WorkspacePage(props: {
+  onWorkspaceChanged?: (path: string | null) => void;
   onOpenSettings: () => void;
   state?: WorkspaceState;
   /** 启动现场的工作台目标（票03）：冷启动恢复的第一优先级；缺省走现有回退链 */
@@ -624,6 +625,11 @@ export function WorkspacePage(props: {
       projects.find((p) => p.id === draft.projectId)?.workspacePath ??
       null)
     : null;
+  const mcpWorkspacePath = current?.workspacePath ?? draftWorkspacePath;
+  const onWorkspaceChanged = props.onWorkspaceChanged;
+  useEffect(() => {
+    onWorkspaceChanged?.(mcpWorkspacePath);
+  }, [onWorkspaceChanged, mcpWorkspacePath]);
   useEffect(() => {
     if (currentId !== null) return; // 任务态由 openTask 管线负责
     if (draftWorkspacePath === null) {

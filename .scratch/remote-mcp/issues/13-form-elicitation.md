@@ -26,3 +26,9 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 03 → 13 衔接（2026-12-10）
+
+- 实际执行 owner 已沿任务工具工厂贯通：主任务用 record.workspacePath，子代理用 port.workspacePath；执行 context 原有 taskId/executorId/toolCallId 必须继续传给协议操作，不以当前设置预览目录归属交互。
+- 工作区 manager 与全局 manager 独立；config.id 绑定规范路径+声明名，工作区覆盖不继承全局连接/账号。新增 Elicitation 宿主 API 应携带服务器 owner + 操作 owner，未信任来源不能触发连接/登录/交互。
+- 03 没有通用协议 request/operation owner 接口；05 将提供 request(serverId,method,params,McpOperationOptions)，按其交接接入，不将 UI 选择当作请求来源证明。

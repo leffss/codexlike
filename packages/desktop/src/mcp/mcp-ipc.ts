@@ -6,7 +6,25 @@ import type { McpService } from "./mcp-service";
 
 /** 注册 MCP 设置的 IPC 指令（渲染 → 主；工单 12「设置页 MCP 区」） */
 export function registerMcpHandlers(service: McpService): void {
-  ipcMain.handle(IPC.mcp.overview, () => service.overview());
+  function path(value: unknown): string | undefined {
+    if (value === undefined) return undefined;
+    if (typeof value !== "string" || value.trim() === "")
+      throw new Error("工作区路径必须是非空字符串");
+    return value;
+  }
+  ipcMain.handle(IPC.mcp.overview, (_e, workspacePath: unknown) =>
+    service.overview(path(workspacePath))
+  );
+  ipcMain.handle(
+    IPC.mcp.trustWorkspace,
+    (_e, workspacePath: unknown, digest: unknown, accepted: unknown) => {
+      if (typeof digest !== "string" || typeof accepted !== "boolean")
+        throw new Error("工作区信任参数无效");
+      const workspace = path(workspacePath);
+      if (!workspace) throw new Error("缺少工作区");
+      return service.trustWorkspace(workspace, digest, accepted);
+    }
+  );
 
   ipcMain.handle(
     IPC.mcp.addServer,
@@ -40,23 +58,31 @@ export function registerMcpHandlers(service: McpService): void {
     }
   );
 
-  ipcMain.handle(IPC.mcp.reconnect, (_e: IpcMainInvokeEvent, id: unknown) => {
-    if (typeof id !== "string") {
-      throw new Error("reconnect：id 必须是字符串");
+  ipcMain.handle(
+    IPC.mcp.reconnect,
+    (_e: IpcMainInvokeEvent, id: unknown, workspacePath: unknown) => {
+      if (typeof id !== "string") {
+        throw new Error("reconnect：id 必须是字符串");
+      }
+      return service.reconnect(id, path(workspacePath));
     }
-    return service.reconnect(id);
-  });
+  );
 
   ipcMain.handle(
     IPC.mcp.setToolEnabled,
-    (_e: IpcMainInvokeEvent, toolName: unknown, enabled: unknown) => {
+    (
+      _e: IpcMainInvokeEvent,
+      toolName: unknown,
+      enabled: unknown,
+      workspacePath: unknown
+    ) => {
       if (typeof toolName !== "string") {
         throw new Error("setToolEnabled：toolName 必须是字符串");
       }
       if (typeof enabled !== "boolean") {
         throw new Error("setToolEnabled：enabled 必须是布尔值");
       }
-      return service.setToolEnabled(toolName, enabled);
+      return service.setToolEnabled(toolName, enabled, path(workspacePath));
     }
   );
 }

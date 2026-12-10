@@ -157,7 +157,9 @@ export interface SubagentRuntimeSettings {
  */
 export interface SubagentsConfig {
   /** 子代理可用工具（完整工具集，剔除 spawn_subagent 由编排器保证；支持工厂逐次解析） */
-  tools: ToolDefinition[] | (() => ToolDefinition[]);
+  tools:
+    | ToolDefinition[]
+    | ((context: { workspacePath: string }) => ToolDefinition[]);
   /**
    * Provider Profile → 语言模型 工厂；缺省 OpenAI 兼容构造。
    * options 携带触发消息的思考档位快照（委派入队时捕获，全部轮次复用）；
@@ -339,7 +341,7 @@ export function createSubagentOrchestrator(
   // 逐次解析（工单 12 的工厂语义）：每次委派时重新取用，MCP 启停即时生效
   function resolveSubagentTools(): ToolDefinition[] {
     const resolved =
-      typeof config.tools === "function" ? config.tools() : config.tools;
+      typeof config.tools === "function" ? config.tools(port) : config.tools;
     return resolved.filter((tool) => tool.name !== SUBAGENT_TOOL_NAME);
   }
 

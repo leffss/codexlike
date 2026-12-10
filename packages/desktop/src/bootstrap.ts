@@ -129,6 +129,7 @@ import { IPC } from "./shared/ipc";
 import { normalizeModelInput } from "./shared/model-value";
 import { createMcpStore } from "./mcp/mcp-store";
 import { createMcpService } from "./mcp/mcp-service";
+import { createWorkspaceMcpStore } from "./mcp/workspace-mcp-store";
 import { registerMcpHandlers } from "./mcp/mcp-ipc";
 import { createCredentialStorage } from "./storage/credential-storage";
 import { registerVoiceHandlers } from "./voice/voice-ipc";
@@ -652,6 +653,7 @@ void app.whenReady().then(async () => {
     // 工厂逐次解析——设置页启停/断线重连对后续消息即时生效。
     const mcpService = createMcpService({
       store: createMcpStore({ dir: dataDir(), safeStorage: credentialStorage }),
+      workspaceStore: createWorkspaceMcpStore({ dir: dataDir() }),
       // MCP 超时逐次解析（执行设置票 07，ADR 0017）：秒 → 毫秒换算在宿主侧
       // （与终端超时注入同构），设置页保存后对下一次连接/工具调用即时生效
       callTimeoutMs: () => agentSettings.mcpCallTimeoutSeconds * 1000,
@@ -665,8 +667,8 @@ void app.whenReady().then(async () => {
     ctx.throwIfAborted();
 
     // 任务工具工厂（主任务与子代理共用）：MCP 启用集 + 浏览器五件工具（工单 11）
-    const taskTools = () => [
-      ...mcpService.taskTools(builtinTools),
+    const taskTools = (context: { workspacePath: string }) => [
+      ...mcpService.taskTools(builtinTools, context.workspacePath),
       ...browserTools,
     ];
     // 每条消息发现一次规范与技能；预览和运行使用同一规则，执行中的快照不被预览替换。
@@ -691,7 +693,8 @@ void app.whenReady().then(async () => {
         : null;
     const manager = createTaskManager({
       persistence,
-      tools: () => (computerUse ? [...taskTools(), computerUse] : taskTools()),
+      tools: (context) =>
+        computerUse ? [...taskTools(context), computerUse] : taskTools(context),
       resourcesFor,
       terminalSessions,
       attachToolImages,

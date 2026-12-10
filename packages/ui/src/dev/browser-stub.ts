@@ -335,6 +335,7 @@ function installBrowserStub(): void {
     },
     mcp: {
       overview: async () => ({ servers: [] }),
+      trustWorkspace: async () => {},
       addServer: async () => null,
       updateServer: async () => null,
       removeServer: async () => false,

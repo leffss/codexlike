@@ -25,3 +25,9 @@
 涉及的逻辑运行针对性自动测试；任何界面交互变更均先全仓 pnpm build，再实跑相关 Electron E2E。检查命令直接取退出码，不接吞退出码的管道。
 
 ## Comments
+
+### 03 → 09 衔接（2026-12-10）
+
+- 能力归属必须使用实际 `record.workspacePath` / 子代理 `port.workspacePath`；bootstrap 的任务工具工厂现传上下文，`mcp-service.taskTools(builtin,path)` 解析全局与该目录的有效覆盖。不要从渲染器当前选择或 workspaceOriginPath 推断资源 owner。
+- service 持有全局 manager + 规范路径的工作区 manager；新增资源 API 应复用同一有效来源/信任门禁，不创建绕过信任的连接。工作区 config.id 是路径+声明名摘要，全局 ID 是独立 UUID；资源 URI 单独不足以标识来源。
+- 设置 `overview(path)` 返回 source/overridden 与遮蔽 workspace snapshot；无效/未信任覆盖不回退全局。实际调用/附加必须再次以宿主 owner 验证，不信任 renderer 回传的 source。

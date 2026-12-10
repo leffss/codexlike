@@ -95,7 +95,9 @@ export interface CreateTaskManagerOptions {
    * 任务可用的工具（空/缺省 = 纯对话；内置六件工具见 tools/builtin）。
    * 工厂形式让 desktop 装配把 MCP 工具的启停/连接状态逐次解析进每条消息（工单 12）。
    */
-  tools?: ToolDefinition[] | (() => ToolDefinition[]);
+  tools?:
+    | ToolDefinition[]
+    | ((context: { workspacePath: string }) => ToolDefinition[]);
   /**
    * 子代理编排配置（工单 13）：传入即向任务工具表追加 spawn_subagent。
    * tools 同时作为子代理的完整工具集（编排器剔除 spawn_subagent 防递归）。
@@ -442,7 +444,15 @@ export function createTaskManager(
       record,
       persistence,
       history,
-      tools: options.tools,
+      tools:
+        typeof options.tools === "function"
+          ? () =>
+              (
+                options.tools as (context: {
+                  workspacePath: string;
+                }) => ToolDefinition[]
+              )(record)
+          : options.tools,
       subagents: options.subagents,
       toolRoundsLimit: options.toolRoundsLimit,
       compactKeepRounds: options.compactKeepRounds,
@@ -970,7 +980,7 @@ export function createTaskManager(
       }
       const baseTools =
         typeof options.tools === "function"
-          ? options.tools()
+          ? options.tools(record)
           : (options.tools ?? []);
       const questionsStub = createQuestionsTool(() =>
         Promise.reject(new Error("cold-estimate"))

@@ -189,6 +189,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         : new StdioClientTransport({
             command: config.command,
             args: config.args,
+            cwd: config.cwd,
             // 在 SDK 基础白名单（PATH/HOME 等）之上合并用户 env：子进程能找到可执行文件
             env: { ...getDefaultEnvironment(), ...config.env },
             stderr: "pipe",
