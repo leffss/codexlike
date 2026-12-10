@@ -38,7 +38,8 @@ export function McpElicitationForm({
           const content: McpFormContent = {};
           for (const f of fields) {
             const value = values[f.name];
-            if (value === undefined || value === "") continue;
+            if (value === undefined || (value === "" && f.type !== "string"))
+              continue;
             content[f.name] =
               f.type === "number" || f.type === "integer"
                 ? Number(value)
@@ -109,7 +110,15 @@ export function McpElicitationForm({
               <select
                 data-testid={`mcp-field-${f.name}`}
                 value={
-                  values[f.name] === undefined ? "" : String(values[f.name])
+                  values[f.name] === undefined
+                    ? ""
+                    : f.options
+                      ? String(
+                          f.options.findIndex(
+                            (option) => option.value === values[f.name]
+                          )
+                        )
+                      : String(values[f.name])
                 }
                 onChange={(e) =>
                   set(
@@ -118,7 +127,9 @@ export function McpElicitationForm({
                       ? undefined
                       : f.type === "boolean"
                         ? e.target.value === "true"
-                        : e.target.value
+                        : f.options
+                          ? f.options[Number(e.target.value)]!.value
+                          : e.target.value
                   )
                 }
                 className="block w-full rounded bg-surface p-2"
@@ -129,8 +140,11 @@ export function McpElicitationForm({
                     { value: "true", title: "是" },
                     { value: "false", title: "否" },
                   ]
-                ).map((o) => (
-                  <option key={o.value} value={o.value}>
+                ).map((o, index) => (
+                  <option
+                    key={o.value}
+                    value={f.options ? String(index) : o.value}
+                  >
                     {o.title}
                   </option>
                 ))}

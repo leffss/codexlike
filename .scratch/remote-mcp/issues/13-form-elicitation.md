@@ -51,3 +51,5 @@
 - 最新集成基线已包含04（dd670a3），冻结锁安装已完成且合并未改变依赖。针对 MCP public-client 测试101通过；workspace typecheck / lint通过。一次全 core 在并发负载下出现9个既有 Git5s超时，原失败的2文件以 --maxWorkers=1 原样重跑40/40通过，未修改超时。
 
 - 实跑完整 `pnpm build` 后 `node packages/desktop/e2e/mcp-elicitation.mjs`：modern、legacy 两轮均通过。覆盖主任务接受/拒绝/取消、提交校验、task auto-approval不代答、独立任务A/B切换与并发归属、双子代理逐项回答与双等待停止、主任务停止、强杀重启记录保留且网络/模型调用不重放；同场景校验配置凭据回显不进入表单显示。最后 public elicitation27项通过，包含外部提供 budget 在成功后仍由调用方控制的回归。
+
+- 收尾呈现边界再走 Electron RED→GREEN：空字符串 enum/default 曾误用下拉占位值；改为本地 option index 与原协议字符串映射，提交保留显式空字符串。fresh pnpm build 后 modern/legacy 全场景再次通过，实测 oneOf 空值选择、多选默认/追加选择、boolean false 与整数默认值，并在已提交交互历史核对实际发送值。正常提交钩子首次全过：core1067+1skip、desktop864+1skip、UI1010，typecheck/lint/ADR/E2E脚本定位器检查与bundles均通过。

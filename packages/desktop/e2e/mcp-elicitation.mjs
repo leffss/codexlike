@@ -13,6 +13,30 @@ import {
 } from "./helpers.mjs";
 
 for (const era of ["modern", "legacy"]) {
+  const formSchema = {
+    type: "object",
+    properties: {
+      name: { type: "string", minLength: 2 },
+      color: {
+        type: "string",
+        oneOf: [
+          { const: "", title: "Empty choice" },
+          { const: "blue", title: "Blue" },
+        ],
+        default: "",
+      },
+      tags: {
+        type: "array",
+        items: { type: "string", enum: ["one", "two"] },
+        minItems: 1,
+        maxItems: 2,
+        default: ["one"],
+      },
+      enabled: { type: "boolean", default: false },
+      count: { type: "integer", minimum: 1, maximum: 4, default: 2 },
+    },
+    required: ["name", "color", "tags", "enabled", "count"],
+  };
   const homeDir = mkdtempSync(join(tmpdir(), `codexlike-e2e-form-${era}-`));
   mkdirSync(join(homeDir, "workspace"));
   const log = join(homeDir, "wire.jsonl");
@@ -70,7 +94,7 @@ for (const era of ["modern", "legacy"]) {
     await window
       .getByTestId("mcp-form-env")
       .fill(
-        `MCP_FORM_ERA=${era}\nMCP_WIRE_LOG=${log}\nTEST_FORM_CREDENTIAL=synthetic-form-credential-3782\nMCP_FORM_MESSAGE=Ordinary name (synthetic-form-credential-3782)`
+        `MCP_FORM_ERA=${era}\nMCP_WIRE_LOG=${log}\nTEST_FORM_CREDENTIAL=synthetic-form-credential-3782\nMCP_FORM_MESSAGE=Ordinary name (synthetic-form-credential-3782)\nMCP_FORM_SCHEMA=${JSON.stringify(formSchema)}`
       );
     await window.getByTestId("mcp-form-submit").click();
     await window
@@ -117,6 +141,29 @@ for (const era of ["modern", "legacy"]) {
     );
     await panel.getByTestId("mcp-elicitation-accept").click();
     await panel.getByTestId("mcp-elicitation-error").waitFor();
+    assert(
+      (await panel
+        .getByTestId("mcp-field-color")
+        .evaluate((select) => select.selectedOptions[0].textContent)) ===
+        "Empty choice",
+      "Empty enum default is distinct from the placeholder"
+    );
+    await panel
+      .getByTestId("mcp-field-color")
+      .selectOption({ label: "Empty choice" });
+    assert(
+      await panel.getByTestId("mcp-field-tags-one").isChecked(),
+      "Multiselect default is preselected"
+    );
+    await panel.getByTestId("mcp-field-tags-two").check();
+    assert(
+      (await panel.getByTestId("mcp-field-enabled").inputValue()) === "false",
+      "Boolean false default is retained"
+    );
+    assert(
+      (await panel.getByTestId("mcp-field-count").inputValue()) === "2",
+      "Numeric default is retained"
+    );
     await panel.getByTestId("mcp-field-name").fill("Alice");
     await panel.getByTestId("mcp-elicitation-accept").click();
     await done();
@@ -125,6 +172,17 @@ for (const era of ["modern", "legacy"]) {
         await window.getByTestId("interaction-history").last().textContent()
       ).includes("已接受"),
       "Accepted history"
+    );
+    const history = await window
+      .getByTestId("interaction-history")
+      .last()
+      .textContent();
+    assert(
+      history.includes('"color": ""') &&
+        history.includes('"enabled": false') &&
+        history.includes('"count": 2') &&
+        history.includes('"two"'),
+      "Sent history preserves empty enum, boolean, number and both multiselect values"
     );
     for (const action of ["decline", "cancel"]) {
       await start(`main-${action}`);
