@@ -45,3 +45,10 @@
 
 - `McpConnection.request` 是**完整逻辑操作**边界：现代 MRTR 循环与人等候均在同一次调用内，保留同一连接；旧版独立初始化的 operation-owned channel 也直到同次调用结束才关闭。租约必须包住整个 manager.request / tool.execute，而非单个 wire POST，不能把旧 requestState 带到新连接。
 - `McpManager.request` 为 owner 覆盖当前 entry.generation；资源票09的 generation:0 占位不作权威来源。工具旧定义仍用捕获 generation 防止新操作使用失效定义。06 的退休连接须等完整逻辑操作收尾，再 close；直接 close 会中止该连接所有表单。
+
+### 09 → 06 衔接（2026-12-11）
+
+- `mcp-service.resourceSource` 是新增资源的有效来源门禁；`mcp-resources.request` 在每次 manager.request 前再调用 available，读取已发出后不复查/丢弃完成内容，attach 在发出前固定来源元数据（真实在途配置失效测试覆盖）。06 合并时请将选择声明的信任判定适配 declaration.approved，并将 snapshot.shadowedNames 纳入全局屏蔽，保留未变化声明的资源可用性。输入区 picker 的工作区来源可用性也需采用选中声明的批准状态，不以整个 workspace.trusted 误撤下未变化资源。
+- 同一逻辑资源操作持有 McpOperationBudget，包含一次允许的只读传输恢复、form等待与续接；manager 覆盖权威 generation。已附加内容与实时能力独立，配置变化不得改写历史快照。
+
+- 外层只读传输恢复会再次调用 manager.request，而单次 manager lease 只跨一次 request/MRTR。06 新的 retire/drain 生命周期下须为整个资源逻辑操作固定来源/配置/账号世代 token；重试前若声明、地址、账号或世代已改变，明确拒绝恢复，不可切换到新确认来源后仍标为旧来源。09 当前集成公开 state 尚无稳定世代 token，现阶段替换会关闭/中止旧 budget；06 合入时应在新增 token/lease 边界实现并测试此项。

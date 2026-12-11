@@ -41,6 +41,7 @@ export interface SavedQuestionDraft {
 }
 
 export interface WorkbenchValue {
+  mcpResourceRefs?: string[];
   text: string;
   preferences: TaskPreferences;
   questionDrafts: Record<string, SavedQuestionDraft>;

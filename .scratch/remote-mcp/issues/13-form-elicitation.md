@@ -53,3 +53,13 @@
 - 实跑完整 `pnpm build` 后 `node packages/desktop/e2e/mcp-elicitation.mjs`：modern、legacy 两轮均通过。覆盖主任务接受/拒绝/取消、提交校验、task auto-approval不代答、独立任务A/B切换与并发归属、双子代理逐项回答与双等待停止、主任务停止、强杀重启记录保留且网络/模型调用不重放；同场景校验配置凭据回显不进入表单显示。最后 public elicitation27项通过，包含外部提供 budget 在成功后仍由调用方控制的回归。
 
 - 收尾呈现边界再走 Electron RED→GREEN：空字符串 enum/default 曾误用下拉占位值；改为本地 option index 与原协议字符串映射，提交保留显式空字符串。fresh pnpm build 后 modern/legacy 全场景再次通过，实测 oneOf 空值选择、多选默认/追加选择、boolean false 与整数默认值，并在已提交交互历史核对实际发送值。正常提交钩子首次全过：core1067+1skip、desktop864+1skip、UI1010，typecheck/lint/ADR/E2E脚本定位器检查与bundles均通过。
+
+### 09 → 13 衔接（2026-12-11）
+
+- `desktop/src/mcp/mcp-resources.ts` 的 op(context) 已转发 taskId、executorId→subagentId、宿主 toolCallId→operationId、signal；generation 目前占位 0，应由 manager 按活动连接世代覆盖。agent 读取为 readonly，工具结果进入既有原次快照链。13 的 context.requestMcpElicitation 可在此 op builder 转发为 elicit；不要把 input_required 当作读取完成。
+- UI 的 mcp-ipc.ts 资源请求以 target.taskId 解析实际任务工作区；初始 draft 没有伪造任务 owner，不能弹无归属信息征询。请求取消以独立 AbortController 传递，关闭选择器/离开目标会取消，迟到响应不写入待发送输入。
+- 列表/读取最多一次传输恢复；交互续接不应计入普通恢复或更换 operationId。宿主执行设置的 MCP 调用超时 resolver 已传给资源 helper，请合并活动时间协调器时保留实际动态设置。
+
+### 09 集成结果（2026-12-11）
+
+- 资源工具已转发 elicit 与真实 operation owner，逻辑资源操作/有界恢复复用同一 caller-owned McpOperationBudget。现代 adapter 普通传输错误不再中止外层持有的预算，使只读恢复可以使用剩余活动时间；无效输入/续接仍 abort 以清理并发等待。真实资源 input_required（子代理归属、暂停超时、无归属拒绝）与现有27项信息征询回归通过。

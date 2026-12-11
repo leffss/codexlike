@@ -5,7 +5,10 @@ import { validateMcpServerInput } from "./mcp-store";
 import type { McpService } from "./mcp-service";
 
 /** 注册 MCP 设置的 IPC 指令（渲染 → 主；工单 12「设置页 MCP 区」） */
-export function registerMcpHandlers(service: McpService): void {
+export function registerMcpHandlers(
+  service: McpService,
+  workspaceFor: (taskId: string) => string | undefined = () => undefined
+): void {
   function path(value: unknown): string | undefined {
     if (value === undefined) return undefined;
     if (typeof value !== "string" || value.trim() === "")
@@ -30,6 +33,87 @@ export function registerMcpHandlers(service: McpService): void {
       return service.removeSecret(name, path(workspacePath));
     }
   );
+  const operations = new Map<string, AbortController>();
+  function targetPath(target: unknown): string {
+    if (!target || typeof target !== "object") throw new Error("缺少资源归属");
+    const input = target as { taskId?: unknown; workspacePath?: unknown };
+    const selected =
+      typeof input.taskId === "string"
+        ? workspaceFor(input.taskId)
+        : path(input.workspacePath);
+    if (!selected) throw new Error("请先选择工作区");
+    return selected;
+  }
+  const string = (value: unknown) => {
+    if (typeof value !== "string" || !value || value.length > 8192)
+      throw new Error("资源参数无效");
+    return value;
+  };
+  async function operation(
+    target: unknown,
+    requestId: unknown,
+    perform: (
+      workspace: string,
+      op: import("@codexlike/agent-core/node").McpOperationOptions
+    ) => Promise<unknown>
+  ) {
+    const workspace = targetPath(target),
+      id = string(requestId);
+    if (operations.has(id)) throw new Error("资源请求重复");
+    const controller = new AbortController();
+    operations.set(id, controller);
+    try {
+      return await perform(workspace, {
+        timeout: 30_000,
+        signal: controller.signal,
+        ...(typeof (target as { taskId?: unknown }).taskId === "string"
+          ? {
+              owner: {
+                taskId: (target as { taskId: string }).taskId,
+                operationId: id,
+                generation: 0,
+              },
+            }
+          : {}),
+      });
+    } finally {
+      operations.delete(id);
+    }
+  }
+  ipcMain.handle(IPC.mcp.resources, (_e, target, id, cursor, requestId) =>
+    operation(target, requestId, (workspace, op) =>
+      service.listResources(
+        string(id),
+        workspace,
+        cursor === undefined ? undefined : string(cursor),
+        op
+      )
+    )
+  );
+  ipcMain.handle(IPC.mcp.attachResource, (_e, target, id, uri, requestId) =>
+    operation(target, requestId, (workspace, op) =>
+      service.attachResource(
+        string(id),
+        string(uri),
+        workspace,
+        op,
+        typeof (target as { draftRequestId?: unknown }).draftRequestId ===
+          "string"
+          ? string((target as { draftRequestId: string }).draftRequestId)
+          : undefined
+      )
+    )
+  );
+  ipcMain.handle(IPC.mcp.resourceSnapshot, (_e, target, ref) =>
+    service.resourceSnapshot(string(ref), targetPath(target))
+  );
+  ipcMain.handle(IPC.mcp.cancelResource, (_e, id) => {
+    operations.get(string(id))?.abort(new Error("资源操作已取消"));
+  });
+  ipcMain.handle(IPC.mcp.setResourcesEnabled, (_e, id, enabled, workspace) => {
+    if (typeof enabled !== "boolean") throw new Error("资源能力开关无效");
+    return service.setResourcesEnabled(string(id), enabled, path(workspace));
+  });
   ipcMain.handle(IPC.mcp.overview, (_e, workspacePath: unknown) =>
     service.overview(path(workspacePath))
   );

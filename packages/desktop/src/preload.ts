@@ -36,7 +36,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
       thinkingEffort,
       approvalMode,
       model,
-      collaborationMode
+      collaborationMode,
+      mcpResourceRefs
     ) =>
       ipcRenderer.invoke(
         channels.send,
@@ -47,7 +48,8 @@ function taskApi(channels: { [K in keyof typeof IPC.tasks]: string }): TaskApi {
         thinkingEffort,
         approvalMode,
         model,
-        collaborationMode
+        collaborationMode,
+        mcpResourceRefs
       ),
     interrupt: (taskId) => ipcRenderer.invoke(channels.interrupt, taskId),
     queueResume: (taskId) => ipcRenderer.invoke(channels.queueResume, taskId),
@@ -285,6 +287,16 @@ const api: CodexLikeApi = {
       ipcRenderer.invoke(IPC.mcp.setSecret, name, value, path),
     removeSecret: (name, path) =>
       ipcRenderer.invoke(IPC.mcp.removeSecret, name, path),
+    resources: (target, id, cursor, requestId) =>
+      ipcRenderer.invoke(IPC.mcp.resources, target, id, cursor, requestId),
+    attachResource: (target, id, uri, requestId) =>
+      ipcRenderer.invoke(IPC.mcp.attachResource, target, id, uri, requestId),
+    resourceSnapshot: (target, ref) =>
+      ipcRenderer.invoke(IPC.mcp.resourceSnapshot, target, ref),
+    cancelResource: (requestId) =>
+      ipcRenderer.invoke(IPC.mcp.cancelResource, requestId),
+    setResourcesEnabled: (id, enabled, path) =>
+      ipcRenderer.invoke(IPC.mcp.setResourcesEnabled, id, enabled, path),
     overview: (workspacePath) =>
       ipcRenderer.invoke(IPC.mcp.overview, workspacePath),
     trustWorkspace: (workspacePath, digest, accepted) =>

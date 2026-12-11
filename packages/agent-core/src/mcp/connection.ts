@@ -802,7 +802,17 @@ export async function openMcpConnection(
             };
           }
         } catch (error) {
-          budget.controller.abort(error);
+          // A caller may recover a read-only transport failure within the same active-time budget.
+          // Invalid continuations still abort sibling human waits; tool execution is never replayed here.
+          const transportFailure =
+            !(error instanceof McpRemoteError) &&
+            (error instanceof TypeError ||
+              (error instanceof McpError &&
+                [ErrorCode.ConnectionClosed, ErrorCode.RequestTimeout].includes(
+                  error.code
+                )));
+          if (!requestOptions.budget || !transportFailure)
+            budget.controller.abort(error);
           throw error;
         } finally {
           activeBudgets.delete(budget);

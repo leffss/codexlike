@@ -37,6 +37,7 @@ import type { QueuedMessage, QueueSnapshot } from "@codexlike/desktop/ipc";
  *   并排双按钮（票 05，与 Enter 同一提交路径），无输入时仅「停止」；空闲为单发送按钮。
  */
 export function MessageComposer(props: {
+  resourcePicker?: import("react").ReactNode;
   /** 草稿由 App 按任务保存；未传时保持独立使用能力。 */
   draftValue?: string;
   onDraftChange?: (text: string) => void;
@@ -306,6 +307,7 @@ export function MessageComposer(props: {
         <div className="flex flex-wrap items-center gap-2 px-2.5 pb-2.5 @min-[560px]:justify-between">
           <div className="flex w-full min-w-0 items-center gap-2 @min-[560px]:w-auto">
             <div className="inline-flex min-w-0 items-center gap-2">
+              {props.resourcePicker}
               <ComposerShortcuts
                 disabled={controlsDisabled}
                 computerUseAvailable={computerUseAvailable}

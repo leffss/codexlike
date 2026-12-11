@@ -231,6 +231,7 @@ export interface TaskManager {
     taskId: string,
     message: {
       content: string;
+      mcpResources?: import("./types").McpResourceAttachment[];
       mentions?: MentionAttachment[];
       collaborationMode?: import("./collaboration-mode").CollaborationMode;
     }
@@ -744,6 +745,7 @@ export function createTaskManager(
         ...(message.collaborationMode === undefined
           ? {}
           : { collaborationMode: message.collaborationMode }),
+        mcpResources: message.mcpResources,
         mentions:
           message.mentions !== undefined && message.mentions.length > 0
             ? message.mentions

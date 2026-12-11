@@ -331,6 +331,11 @@ export const IPC = {
     secretNames: "mcp:secret-names",
     setSecret: "mcp:set-secret",
     removeSecret: "mcp:remove-secret",
+    resources: "mcp:resources",
+    attachResource: "mcp:attach-resource",
+    resourceSnapshot: "mcp:resource-snapshot",
+    cancelResource: "mcp:cancel-resource",
+    setResourcesEnabled: "mcp:set-resources-enabled",
     overview: "mcp:overview",
     trustWorkspace: "mcp:trust-workspace",
     addServer: "mcp:add-server",
@@ -564,6 +569,7 @@ export interface StartTaskInput {
   collaborationMode?: CollaborationMode;
   thinkingEffort?: ThinkingEffort;
   approvalMode?: ApprovalMode;
+  mcpResourceRefs?: string[];
   mentionPaths?: string[];
   /**
    * 首条消息同时作为目标（ADR 0035，GLOSSARY「目标」「目标模式」）：新建任务页
@@ -808,7 +814,8 @@ export interface TaskApi {
     approvalMode?: ApprovalMode,
     /** 本条消息使用的具体模型（票 02 二元组）；缺省回退 Profile 列表第一项 */
     model?: string,
-    collaborationMode?: CollaborationMode
+    collaborationMode?: CollaborationMode,
+    mcpResourceRefs?: string[]
   ): Promise<void>;
   /**
    * 打断指定任务运行中的本轮（停止按钮）：
@@ -1074,6 +1081,40 @@ export interface CodexLikeApi {
       workspacePath?: string
     ): Promise<void>;
     removeSecret(name: string, workspacePath?: string): Promise<void>;
+    resources(
+      target: {
+        taskId?: string;
+        workspacePath?: string;
+        draftRequestId?: string;
+      },
+      serverId: string,
+      cursor?: string,
+      requestId?: string
+    ): Promise<import("../mcp/resource-snapshots").McpResourcePage>;
+    attachResource(
+      target: {
+        taskId?: string;
+        workspacePath?: string;
+        draftRequestId?: string;
+      },
+      serverId: string,
+      uri: string,
+      requestId: string
+    ): Promise<import("@codexlike/agent-core").McpResourceAttachment>;
+    resourceSnapshot(
+      target: {
+        taskId?: string;
+        workspacePath?: string;
+        draftRequestId?: string;
+      },
+      ref: string
+    ): Promise<import("@codexlike/agent-core").McpResourceAttachment>;
+    cancelResource(requestId: string): Promise<void>;
+    setResourcesEnabled(
+      serverId: string,
+      enabled: boolean,
+      workspacePath?: string
+    ): Promise<void>;
     /** 全部 MCP server：配置 + 连接状态 + 发现到的工具（含启停） */
     overview(workspacePath?: string): Promise<{
       servers: McpServerView[];

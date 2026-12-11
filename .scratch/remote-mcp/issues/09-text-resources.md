@@ -4,17 +4,17 @@
 
 **Blocked by:** 03 工作区 MCP 配置发现、信任与隔离；05 2026-07-28 协议接入与自动识别
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Acceptance criteria
 
-- [ ] 新旧协议按服务器能力提供分页资源列表，显示服务器及配置来源；用户能选择并附加资源到当前任务。
-- [ ] agent 可按需发现与读取资源，不自动把所有资源注入上下文；主任务和子代理仅访问所属范围内可用服务器。
-- [ ] agent 读取沿用读取类操作权限，MCP 工具仍遵守执行审批；设置页提供相应能力开关，禁用后不可绕过。
-- [ ] 附加及读取内容遵循上下文预算、截取及原次内容回看机制，返回错误保留明确原因；查看快照不重新读取远端。
-- [ ] 同 URI 在不同服务器/工作区不混淆；已附加内容固定当时版本，重启后回看不悄悄拉取新版本。
-- [ ] 分页和读取可有限重试；取消或停止后不将迟到内容注入已停止任务。
-- [ ] 以新旧协议服务验证用户附加、agent 读取、权限、隔离、长内容及重启回看，实跑相关 Electron E2E。
+- [x] 新旧协议按服务器能力提供分页资源列表，显示服务器及配置来源；用户能选择并附加资源到当前任务。
+- [x] agent 可按需发现与读取资源，不自动把所有资源注入上下文；主任务和子代理仅访问所属范围内可用服务器。
+- [x] agent 读取沿用读取类操作权限，MCP 工具仍遵守执行审批；设置页提供相应能力开关，禁用后不可绕过。
+- [x] 附加及读取内容遵循上下文预算、截取及原次内容回看机制，返回错误保留明确原因；查看快照不重新读取远端。
+- [x] 同 URI 在不同服务器/工作区不混淆；已附加内容固定当时版本，重启后回看不悄悄拉取新版本。
+- [x] 分页和读取可有限重试；取消或停止后不将迟到内容注入已停止任务。
+- [x] 以新旧协议服务验证用户附加、agent 读取、权限、隔离、长内容及重启回看，实跑相关 Electron E2E。
 
 ## Context
 
@@ -43,3 +43,20 @@
 
 - 资源工具 `op(context)` 请转发 `elicit: context.requestMcpElicitation`；taskId/executorId/toolCallId 均取运行 context，manager.request 覆盖权威 generation（不沿用占位0）。没有运行 task/operation 的 UI 预览不弹表单并 decline，不能从当前查看任务推断来源。完整逻辑请求持有同一连接，MRTR续接在 adapter 内完成。
 - manager 新增 `redact(text)` 宿主注入点；service 已把04当前/历史范围凭据 redactor 传给全局和工作区 managers。表单 message/title/description 遮蔽，敏感字段标识/enum/default 拒绝；host ID保持原样。不要将私有凭据列表传到 renderer。
+
+### 09 完成记录（2026-12-11）
+
+- 新旧协议通过同一 `McpManager.request` 资源入口实现显式分页与文本读取；用户在首条消息前及已有任务输入区选择资源并保存宿主不可变快照，选择/取消/恢复草稿不调用模型，只有手动发送才接受固定输入。显示服务器、URI 与全局/工作区来源。
+- agent 按需使用 `list_mcp_resources/read_mcp_resource`，均为 readonly；不预先注入所有资源。实际 task/executor 工作区重新验证来源，拒绝未信任、失效、同名覆盖及异范围来源。资源能力按 serverId 与 canonical 范围禁用，旧定义及直接 IPC 不能绕过；原 MCP 工具 command 审批保持原路径。
+- 文本捕获最多 1 MiB，超量明确 source-limited；单条输入最多 8 项，模型共用 8 KiB JSON 投影预算。消息独立保存 mcpResources；用户输入同时写入原次结果快照，以 taskId:ref 供主任务 read_tool_result 分页，其他任务/执行者拒绝；agent 读取沿用原有工具结果快照链。UI 原次展开与重启回看仅读本地固定内容。
+- `.mcp.json`/全局来源与远端 URI 分开保存。同 URI 的全局/工作区服务器互不混淆；Worktree 首次发送仅允许宿主按实际 workspaceOriginPath 与该 draftRequestId 转移用户选择的固定数据，保留 originWorkspacePath，不转移信任、凭据或实时能力。通用跨范围引用拒绝。
+- 只读传输错误最多恢复一次，拒绝/无效结果/取消不重试；signal 与宿主 operation owner 转发，关闭选择器或停止执行后迟到结果不能注入。资源调用采用执行设置的 MCP 调用超时；13 的活动时间/信息征询协调接缝已在其下游 Comments 标注，不自行实现表单。
+- 已合并 04 集成 `dd670a3` 并重新 frozen install。远端名称/正文在 IPC 返回和快照写入前遮蔽已知凭据，含凭据的 URI/游标隔离而不重写；公开 service 回归覆盖恶意假凭据回显。
+- 公开 service/SQLite/workbench 接缝覆盖双协议分页、版本固定、重启、同 URI 来源、主任务/子代理隔离、禁用、有限重试、在途配置变化保留原来源、在途取消、超长 Unicode、固定输入上下文预算及原次页权限。合并后相关 desktop 102 项通过，core 输入快照测试通过。
+- 全仓 pnpm build 后实际 Electron mcp-resources.mjs 的旧/现代协议均通过：初始草稿信任门禁、列表分页、显式附加与取消、异工作区拒绝、未发送草稿重启零模型调用、手动发送、主任务/子代理读取与原次补页、能力开关 IPC/模型拒绝、已发送内容重启回看不重读远端。场景注册到独立脚本和 test:e2e:all。
+- 二进制、资源模板/补全/订阅及提示模板分别保留给 10/11/12，已在下游票 Comments 记录公开接缝及边界；普通快照不自动更新。最终 normal hooks 的结果见提交与实现报告。
+
+### 13 集成补验（2026-12-11）
+
+- 已合并 13 最终集成 `12b4257`，并重新 frozen install。资源 op(context) 已转发 requestMcpElicitation；同一列表/读取及唯一传输恢复共用一个 McpOperationBudget，仅释放 helper 自建预算。每次发出新请求前再次同步验证实际工作区与有效来源，不因 watcher 通知窗口而绕过门禁，已发出结果保持原来源。
+- 真实现代 HTTP 资源 input_required 先复现未转发表单的失败，再验证子代理 owner 对应的宿主回调、350ms 用户等待暂停250ms活动执行预算、接受后固定结果；无 owner 的预览不会调用交互回调，返回拒绝。复用预算同时暴露并修复现代连接在普通传输失败时错误中止 caller-owned budget 的整合问题；无效 schema/续接仍中止同操作的其他等待，adapter 不重放工具。资源公开边界9项、既有信息征询27项通过。

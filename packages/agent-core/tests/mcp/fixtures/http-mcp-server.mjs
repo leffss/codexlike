@@ -10,9 +10,16 @@ export async function startHttpMcpFixture({
   tools,
   capabilities,
   structuredContent,
+  resources,
+  resourceText = "resource fixture",
+  resourceMode = "normal",
+  resourceDelayMs = 200,
 } = {}) {
   const requests = [];
   let calls = 0;
+  let resourceReads = 0;
+  let resourceStarted;
+  const readStarted = new Promise((resolve) => (resourceStarted = resolve));
   let listAttempts = 0;
   const server = createServer(async (req, res) => {
     requests.push({
@@ -189,9 +196,35 @@ export async function startHttpMcpFixture({
             },
           ],
         };
+    } else if (message.method === "resources/list") {
+      result = message.params?.cursor
+        ? { resources: [{ uri: "fixture://two", name: "Second" }] }
+        : {
+            resources: resources ?? [{ uri: "fixture://one", name: "First" }],
+            nextCursor: "second",
+          };
     } else if (message.method === "resources/read") {
+      resourceReads++;
+      resourceStarted();
+      if (
+        resourceMode === "disconnect" ||
+        (resourceMode === "once-disconnect" && resourceReads === 1)
+      ) {
+        req.socket.destroy();
+        return;
+      }
+      if (resourceMode === "slow")
+        await new Promise((resolve) => setTimeout(resolve, resourceDelayMs));
       result = {
-        contents: [{ uri: message.params.uri, text: "resource fixture" }],
+        contents: [
+          {
+            uri: message.params.uri,
+            text:
+              typeof resourceText === "function"
+                ? resourceText(resourceReads)
+                : resourceText,
+          },
+        ],
       };
     } else if (message.method === "prompts/get") {
       result = {
@@ -203,7 +236,44 @@ export async function startHttpMcpFixture({
       res.writeHead(400).end();
       return;
     }
-    if (era !== "legacy") result.resultType = "complete";
+    if (
+      message.method === "resources/read" &&
+      resourceMode === "form" &&
+      era !== "legacy"
+    ) {
+      const answer = message.params.inputResponses?.name;
+      result = answer
+        ? {
+            resultType: "complete",
+            ...(answer.action !== "accept" ? { isError: true } : {}),
+            contents: [
+              {
+                uri: message.params.uri,
+                text:
+                  "resource form " + (answer.content?.name ?? answer.action),
+              },
+            ],
+          }
+        : {
+            resultType: "input_required",
+            requestState: "resource-state",
+            inputRequests: {
+              name: {
+                method: "elicitation/create",
+                params: {
+                  message: "Ordinary resource name",
+                  requestedSchema: {
+                    type: "object",
+                    properties: { name: { type: "string" } },
+                    required: ["name"],
+                  },
+                },
+              },
+            },
+          };
+    }
+    if (era !== "legacy" && result.resultType === undefined)
+      result.resultType = "complete";
     if (era !== "legacy" && message.method === "tools/call") {
       if (structuredContent !== undefined)
         result = { resultType: "complete", content: [], structuredContent };
@@ -224,6 +294,7 @@ export async function startHttpMcpFixture({
   return {
     url: `http://127.0.0.1:${server.address().port}/mcp`,
     requests,
+    readStarted,
     calls: () => calls,
     listAttempts: () => listAttempts,
     close: () =>

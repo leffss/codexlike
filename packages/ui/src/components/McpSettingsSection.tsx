@@ -587,6 +587,26 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                 </div>
               </div>
 
+              {!!view.protocol?.capabilities.resources && (
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    data-testid="mcp-resources-toggle"
+                    checked={view.resourcesEnabled !== false}
+                    onChange={(e) =>
+                      void window.codexlike.mcp
+                        .setResourcesEnabled(
+                          view.config.id,
+                          e.target.checked,
+                          props.workspacePath ?? undefined
+                        )
+                        .then(refresh)
+                        .catch((error) => setLoadError(String(error)))
+                    }
+                  />
+                  启用 MCP 资源发现及读取
+                </label>
+              )}
               {view.protocol && (
                 <p data-testid="mcp-protocol" className="text-xs text-fg-muted">
                   协议 {view.protocol.protocolVersion}（
