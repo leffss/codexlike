@@ -1,5 +1,6 @@
 import { StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { McpError, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { McpOperationBudget } from "./operation-budget";
 import {
   openMcpConnection,
   object,
@@ -36,6 +37,11 @@ export const MCP_DEFAULT_CONNECT_TIMEOUT_MS =
   DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS * 1000;
 
 export interface McpManagerOptions {
+  /** Host authentication boundary, separate from MCP endpoint/header configuration. */
+  httpFetch?: (
+    config: McpServerConfig,
+    operation: McpOperationOptions
+  ) => typeof fetch;
   /** Keep known credentials out of human interaction display/history. */
   redact?: (text: string) => string;
   /** 逐次解析当前 server 配置（设置页改配置免重启对下一次连接生效） */
@@ -216,7 +222,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
   async function establish(
     config: McpServerConfig,
     entry: Entry,
-    signal: AbortSignal
+    signal: AbortSignal,
+    operation?: McpOperationOptions
   ): Promise<Connection> {
     signal.throwIfAborted();
     // 收集子进程 stderr 尾部：server 启动即崩时（如环境变量非法）真正的
@@ -227,8 +234,11 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       const connectTimeoutMs = resolveConnectTimeoutMs();
       client = await openMcpConnection(
         config,
-        { timeout: connectTimeoutMs, signal },
+        { ...operation, timeout: connectTimeoutMs, signal },
         {
+          httpFetch: options.httpFetch
+            ? (operation) => options.httpFetch!(config, operation)
+            : undefined,
           stderr: (chunk) => stderrTail.push(chunk),
           onclose: () => {
             if (entry.connection?.client === client) {
@@ -245,7 +255,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           ? client!.request(
               "tools/list",
               {},
-              { timeout: connectTimeoutMs, signal }
+              { ...operation, timeout: connectTimeoutMs, signal }
             )
           : Promise.resolve({ tools: [] });
       const listed = await list().catch(async (error: unknown) => {
@@ -319,7 +329,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
   async function ensureConnection(
     config: McpServerConfig,
     entry: Entry,
-    reconnect = false
+    reconnect = false,
+    operation?: McpOperationOptions
   ): Promise<Connection> {
     if (
       !entry.enabled ||
@@ -343,7 +354,14 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       await closing;
       await previous?.client.close().catch(() => undefined);
       abort.signal.throwIfAborted();
-      const connection = await establish(config, entry, abort.signal);
+      const connection = await establish(
+        config,
+        entry,
+        operation?.signal
+          ? AbortSignal.any([abort.signal, operation.signal])
+          : abort.signal,
+        operation
+      );
       if (
         !current() ||
         !options.servers().some((server) => server.id === config.id)
@@ -402,8 +420,12 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     return cleanup;
   }
 
-  async function lease(config: McpServerConfig, entry: Entry) {
-    const connection = await ensureConnection(config, entry);
+  async function lease(
+    config: McpServerConfig,
+    entry: Entry,
+    operation?: McpOperationOptions
+  ) {
+    const connection = await ensureConnection(config, entry, false, operation);
     if (!entry.enabled || entries.get(config.id) !== entry)
       throw new Error(`MCP server「${config.name}」配置已变化`);
     entry.active++;
@@ -508,17 +530,25 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       const config = options.servers().find((server) => server.id === serverId);
       if (!config) throw new Error(`MCP server ${serverId} 不存在`);
       const entry = entryOf(serverId);
-      const held = await lease(config, entry);
+      const budget =
+        requestOptions.budget ??
+        new McpOperationBudget(requestOptions.timeout, requestOptions.signal);
+      const operation = {
+        ...requestOptions,
+        budget,
+        signal: budget.signal,
+        redact: options.redact,
+        owner: requestOptions.owner
+          ? { ...requestOptions.owner, generation: entry.generation }
+          : undefined,
+      };
+      let held: Awaited<ReturnType<typeof lease>> | undefined;
       try {
-        return await held.connection.client.request(method, params, {
-          ...requestOptions,
-          redact: options.redact,
-          owner: requestOptions.owner
-            ? { ...requestOptions.owner, generation: entry.generation }
-            : undefined,
-        });
+        held = await lease(config, entry, operation);
+        return await held.connection.client.request(method, params, operation);
       } finally {
-        held.release();
+        held?.release();
+        if (!requestOptions.budget) budget.dispose();
       }
     },
 
@@ -546,6 +576,10 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         // 调用超时逐次解析（执行设置票 07）：每次调用读当前值，无创建时快照；
         // 解析一次供调用与超时错误消息共用（错误里报告的秒数 = 实际生效值）
         const callTimeoutMs = resolveCallTimeoutMs();
+        const budget = new McpOperationBudget(
+          callTimeoutMs,
+          context.signal ?? undefined
+        );
         let sent = false;
         let held: Awaited<ReturnType<typeof lease>> | undefined;
         try {
@@ -561,25 +595,27 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             .find((server) => server.id === config.id);
           if (currentConfig === undefined)
             throw new Error(`MCP server「${config.name}」已删除`);
-          held = await lease(currentConfig, entry);
+          const operation: McpOperationOptions = {
+            timeout: callTimeoutMs,
+            budget,
+            signal: budget.signal,
+            elicit: context.requestMcpElicitation,
+            redact: options.redact,
+            owner: context.toolCallId
+              ? {
+                  taskId: context.taskId,
+                  subagentId: context.executorId ?? undefined,
+                  operationId: context.toolCallId,
+                  generation,
+                }
+              : undefined,
+          };
+          held = await lease(currentConfig, entry, operation);
           sent = true;
           const result = await held.connection.client.request(
             "tools/call",
             { name: discovered.originalName, arguments: asRecord(args) },
-            {
-              timeout: callTimeoutMs,
-              signal: context.signal ?? undefined,
-              elicit: context.requestMcpElicitation,
-              redact: options.redact,
-              owner: context.toolCallId
-                ? {
-                    taskId: context.taskId,
-                    subagentId: context.executorId ?? undefined,
-                    operationId: context.toolCallId,
-                    generation,
-                  }
-                : undefined,
-            }
+            operation
           );
           const output = contentToOutput(result);
           if (output.isError)
@@ -602,6 +638,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           };
         } finally {
           held?.release();
+          budget.dispose();
         }
       },
     };

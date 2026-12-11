@@ -94,6 +94,34 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
+  const [logins, setLogins] = useState<string[]>([]);
+  const [oauthEditing, setOAuthEditing] = useState<string>();
+  const [oauthClient, setOAuthClient] = useState({
+    issuer: "",
+    clientId: "",
+    clientSecret: "",
+    metadataUrl: "",
+    redirectUri: "",
+  });
+  async function login(view: McpServerView) {
+    const id = view.config.id;
+    setLogins((current) => [...current, id]);
+    setMessage("");
+    try {
+      await window.codexlike.mcp.login(
+        id,
+        view.source === "workspace" ? props.workspacePath : undefined
+      );
+      setMessage(`已登录「${view.config.name}」`);
+      setMessageError(false);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "OAuth 登录失败");
+      setMessageError(true);
+    } finally {
+      setLogins((current) => current.filter((value) => value !== id));
+      await refresh();
+    }
+  }
 
   // MCP 超时两项（票 07）：同一 agent-settings.json 的七项执行设置中，
   // 本分区只编辑 MCP 两项；保存时其余五项读取当前最新值原样回传
@@ -549,6 +577,7 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                       setEditingId(view.config.id);
                       setForm({
                         type: view.config.type ?? "stdio",
+                        authMode: view.config.authMode,
                         url: view.config.url ?? "",
                         headersText: "",
                         name: view.config.name,
@@ -621,6 +650,159 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                     ? Object.keys(view.protocol.capabilities).join("、")
                     : "无可选能力"}
                 </p>
+              )}
+              {view.config.authMode === "oauth" && (
+                <div
+                  data-testid="mcp-oauth-controls"
+                  className="flex flex-col gap-2 text-sm"
+                >
+                  <p>
+                    OAuth 账号范围：
+                    {view.source === "workspace"
+                      ? props.workspacePath
+                      : "全局共享"}
+                    。在系统浏览器完成授权。
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      data-testid="mcp-oauth-login"
+                      disabled={
+                        view.overridden ||
+                        logins.includes(view.config.id) ||
+                        view.oauth?.pending === true
+                      }
+                      onClick={() => void login(view)}
+                    >
+                      登录
+                    </button>
+                    {(logins.includes(view.config.id) ||
+                      view.oauth?.pending === true) && (
+                      <button
+                        data-testid="mcp-oauth-cancel"
+                        onClick={() =>
+                          void window.codexlike.mcp.cancelLogin(
+                            view.config.id,
+                            view.source === "workspace"
+                              ? props.workspacePath
+                              : undefined
+                          )
+                        }
+                      >
+                        取消登录
+                      </button>
+                    )}
+                    <button
+                      data-testid="mcp-oauth-configure"
+                      disabled={
+                        logins.includes(view.config.id) ||
+                        view.oauth?.pending === true ||
+                        view.overridden
+                      }
+                      onClick={() => {
+                        setOAuthEditing(view.config.id);
+                        setOAuthClient({
+                          issuer: "",
+                          clientId: "",
+                          clientSecret: "",
+                          metadataUrl: "",
+                          redirectUri: "",
+                        });
+                      }}
+                    >
+                      配置客户端
+                    </button>
+                  </div>
+                  {oauthEditing === view.config.id && (
+                    <form
+                      data-testid="mcp-oauth-client-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void window.codexlike.mcp
+                          .configureOAuth(
+                            view.config.id,
+                            oauthClient,
+                            view.source === "workspace"
+                              ? props.workspacePath
+                              : undefined
+                          )
+                          .then(async () => {
+                            await refresh();
+                            setOAuthEditing(undefined);
+                            setOAuthClient({
+                              issuer: "",
+                              clientId: "",
+                              clientSecret: "",
+                              metadataUrl: "",
+                              redirectUri: "",
+                            });
+                            setMessage(
+                              "客户端配置已加密保存，原值已遮蔽；请点击登录"
+                            );
+                            setMessageError(false);
+                          })
+                          .catch((error) => {
+                            setMessage(
+                              error instanceof Error
+                                ? error.message
+                                : "OAuth 配置保存失败"
+                            );
+                            setMessageError(true);
+                          });
+                      }}
+                    >
+                      <p>
+                        需要预注册时填写授权方 issuer、Client ID 和所需的 Client
+                        Secret；也可填写实际托管的 HTTPS 客户端元数据文档
+                        URL。回调默认使用 http://127.0.0.1 的动态端口和
+                        /oauth/callback，固定回调可在下方指定。
+                      </p>
+                      {(
+                        [
+                          ["issuer", "Issuer"],
+                          ["clientId", "Client ID"],
+                          ["clientSecret", "Client Secret"],
+                          ["metadataUrl", "客户端元数据 URL"],
+                          ["redirectUri", "固定本机回调 URI（可选）"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label key={key}>
+                          {label}
+                          <input
+                            data-testid={`mcp-oauth-${key}`}
+                            type={key === "clientSecret" ? "password" : "text"}
+                            autoComplete="off"
+                            value={oauthClient[key]}
+                            onChange={(event) =>
+                              setOAuthClient((current) => ({
+                                ...current,
+                                [key]: event.target.value,
+                              }))
+                            }
+                          />
+                        </label>
+                      ))}
+                      <button data-testid="mcp-oauth-save" type="submit">
+                        加密保存客户端配置
+                      </button>
+                      <button
+                        data-testid="mcp-oauth-config-cancel"
+                        type="button"
+                        onClick={() => {
+                          setOAuthEditing(undefined);
+                          setOAuthClient({
+                            issuer: "",
+                            clientId: "",
+                            clientSecret: "",
+                            metadataUrl: "",
+                            redirectUri: "",
+                          });
+                        }}
+                      >
+                        取消
+                      </button>
+                    </form>
+                  )}
+                </div>
               )}
 
               {view.error !== null && (
@@ -727,6 +909,24 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
               </label>
             )}
           </div>
+          {form.type === "http" && (
+            <label>
+              认证模式
+              <select
+                data-testid="mcp-form-auth-mode"
+                value={form.authMode ?? "static"}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    authMode: event.target.value as "static" | "oauth",
+                  }))
+                }
+              >
+                <option value="static">静态 Headers</option>
+                <option value="oauth">OAuth</option>
+              </select>
+            </label>
+          )}
           {form.type === "http" && (
             <label className="flex flex-col gap-1 text-xs text-fg-muted">
               MCP URL（远端 HTTPS；回环地址允许 HTTP）

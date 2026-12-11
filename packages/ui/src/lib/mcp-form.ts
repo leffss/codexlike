@@ -3,6 +3,7 @@ import type { McpServerInput } from "@codexlike/desktop/ipc";
 /** 设置页 MCP server 表单的文本态（参数/环境变量是多行文本框） */
 export interface McpServerForm {
   type?: "stdio" | "http";
+  authMode?: "static" | "oauth";
   url?: string;
   headersText?: string;
   name: string;
@@ -85,6 +86,7 @@ export function parseMcpServerForm(form: McpServerForm): McpFormParseResult {
       error: undefined,
       name,
       type: "http",
+      authMode: form.authMode,
       url: form.url?.trim() ?? "",
       headers,
       command: "",

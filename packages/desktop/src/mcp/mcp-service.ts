@@ -12,6 +12,8 @@ import {
   type McpServerStatus,
   type McpServerState,
   type TimeoutOption,
+  type McpOAuth,
+  type McpOAuthClient,
 } from "@codexlike/agent-core/node";
 import type { ToolDefinition } from "@codexlike/agent-core";
 import {
@@ -35,6 +37,7 @@ export interface McpToolView extends McpDiscoveredTool {
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
   resourcesEnabled?: boolean;
+  oauth?: { pending: boolean };
   protocol?: McpServerState["protocol"];
   source?: "global" | "workspace";
   overridden?: boolean;
@@ -49,6 +52,13 @@ export interface McpService extends McpResourceService {
   /** Semantic configuration/trust change notification, including external file edits. */
   subscribe(listener: () => void): () => void;
 
+  login(id: string, workspacePath?: string): Promise<void>;
+  cancelLogin(id: string, workspacePath?: string): Promise<void>;
+  configureOAuth(
+    id: string,
+    input: McpOAuthClient,
+    workspacePath?: string
+  ): Promise<void>;
   secretNames(workspacePath?: string): Promise<string[]>;
   setSecret(name: string, value: string, workspacePath?: string): Promise<void>;
   removeSecret(name: string, workspacePath?: string): Promise<void>;
@@ -97,6 +107,7 @@ export function createMcpService(options: {
   store: McpStore;
   snapshotDir?: string;
   workspaceStore?: WorkspaceMcpStore;
+  oauth?: McpOAuth;
   /**
    * MCP 工具调用超时毫秒（执行设置票 07）：静态值或逐次解析函数，透传
    * manager（函数形态由宿主注入设置缓存 resolver，保存后对下一次调用生效）
@@ -113,6 +124,15 @@ export function createMcpService(options: {
   }) => void;
 }): McpService {
   const { store } = options;
+  const redactOAuth = <T>(value: T): T => options.oauth?.redact(value) ?? value;
+  function configurationInvalidated(
+    change: Parameters<
+      NonNullable<typeof options.onConfigurationInvalidated>
+    >[0]
+  ) {
+    options.oauth?.invalidate(change.scope, change.previous);
+    options.onConfigurationInvalidated?.(change);
+  }
 
   let configs: McpServerConfig[] = [];
   let declarations: McpServerConfig[] = [];
@@ -135,11 +155,17 @@ export function createMcpService(options: {
     if (!entry) {
       const created = { snapshot, manager: undefined as unknown as McpManager };
       created.manager = createMcpManager({
+        httpFetch: (config, operation) =>
+          config.authMode === "oauth" && options.oauth
+            ? options.oauth.httpFetch(snapshot.workspacePath, config, operation)
+            : fetch,
         redact: (text) =>
-          options.workspaceStore?.redact(
-            options.workspaceStore.redact(text),
-            snapshot.workspacePath
-          ) ?? text,
+          redactOAuth(
+            options.workspaceStore?.redact(
+              options.workspaceStore.redact(text),
+              snapshot.workspacePath
+            ) ?? text
+          ),
         servers: () =>
           !created.snapshot.error
             ? created.snapshot.servers.flatMap((server) =>
@@ -167,7 +193,7 @@ export function createMcpService(options: {
           mcpConfigIdentity(previous.config) !== mcpConfigIdentity(next.config))
       ) {
         void entry.manager.retire(previous.id);
-        options.onConfigurationInvalidated?.({
+        configurationInvalidated({
           scope: snapshot.workspacePath,
           serverId: previous.id,
           previous: previous.config,
@@ -198,6 +224,8 @@ export function createMcpService(options: {
     return entry;
   }
   function safeIdentity(value: unknown, path?: string) {
+    if (JSON.stringify(redactOAuth(value)) !== JSON.stringify(value))
+      return false;
     if (!options.workspaceStore) return true;
     return (
       JSON.stringify(
@@ -221,7 +249,11 @@ export function createMcpService(options: {
   }
 
   const manager: McpManager = createMcpManager({
-    redact: (text) => options.workspaceStore?.redact(text) ?? text,
+    httpFetch: (config, operation) =>
+      config.authMode === "oauth" && options.oauth
+        ? options.oauth.httpFetch("global", config, operation)
+        : fetch,
+    redact: (text) => redactOAuth(options.workspaceStore?.redact(text) ?? text),
     servers: () => configs,
     disabledTools: () => disabledTools,
     callTimeoutMs: options.callTimeoutMs,
@@ -247,6 +279,15 @@ export function createMcpService(options: {
         void manager.retire(previous.id);
     }
   }
+
+  const unsubscribeOAuthIdentity = options.oauth?.onIdentityReplaced(
+    (scope, config) => {
+      const selected =
+        scope === "global" ? manager : workspaces.get(scope)?.manager;
+      if (selected) void selected.retire(config.id);
+      notify();
+    }
+  );
 
   async function reload(): Promise<string[]> {
     try {
@@ -275,7 +316,7 @@ export function createMcpService(options: {
           )
         ) {
           void manager.retire(previous.id);
-          options.onConfigurationInvalidated?.({
+          configurationInvalidated({
             scope: "global",
             serverId: previous.id,
             previous,
@@ -296,7 +337,7 @@ export function createMcpService(options: {
       // Fail closed for new operations while preserving results already issued to the old configs.
       for (const previous of configs) {
         void manager.retire(previous.id);
-        options.onConfigurationInvalidated?.({
+        configurationInvalidated({
           scope: "global",
           serverId: previous.id,
           previous,
@@ -323,7 +364,23 @@ export function createMcpService(options: {
     const state = selected
       .states()
       .find((candidate) => candidate.serverId === config.id);
+    const runtimeConfig = path
+      ? (workspaces
+          .get(workspaceMcpKey(path))
+          ?.snapshot.servers.find((server) => server.id === config.id)
+          ?.config ?? config)
+      : (configs.find((server) => server.id === config.id) ?? config);
     const result: McpServerView = {
+      ...(config.authMode === "oauth" && options.oauth
+        ? {
+            oauth: {
+              pending: options.oauth.pending(
+                path ? workspaceMcpKey(path) : "global",
+                runtimeConfig
+              ),
+            },
+          }
+        : {}),
       config: {
         ...config,
         ...(config.headers
@@ -364,7 +421,9 @@ export function createMcpService(options: {
           enabled: !disabledTools.has(tool.name),
         })),
     };
-    return options.workspaceStore?.redact(result, undefined, true) ?? result;
+    return redactOAuth(
+      options.workspaceStore?.redact(result, undefined, true) ?? result
+    );
   }
 
   const resourceKey = (id: string) => "mcp-resources:" + id;
@@ -425,7 +484,7 @@ export function createMcpService(options: {
       await options.workspaceStore?.prepare(path).catch(() => {});
     },
     redact(value, path) {
-      return (
+      return redactOAuth(
         options.workspaceStore?.redact(
           options.workspaceStore.redact(value),
           path
@@ -452,12 +511,37 @@ export function createMcpService(options: {
       }
     },
   });
+  async function selectedOAuth(id: string, path?: string) {
+    await reload();
+    if (path) await options.workspaceStore?.prepare(path);
+    const source = resourceSource(id, path);
+    return {
+      config: source.config,
+      scope: source.source === "global" ? "global" : workspaceMcpKey(path!),
+      selected: source.manager,
+    };
+  }
   return {
     subscribe(listener) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
       };
+    },
+    async login(id, path) {
+      if (!options.oauth) throw new Error("OAuth 凭据存储不可用");
+      const { config, scope, selected } = await selectedOAuth(id, path);
+      await options.oauth.login(scope, config);
+      await selected.connect(id);
+    },
+    async cancelLogin(id, path) {
+      const { config, scope } = await selectedOAuth(id, path);
+      options.oauth?.cancel(scope, config);
+    },
+    async configureOAuth(id, input, path) {
+      if (!options.oauth) throw new Error("OAuth 凭据存储不可用");
+      const { config, scope } = await selectedOAuth(id, path);
+      await options.oauth.configure(scope, config, input);
     },
     async secretNames(path) {
       if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
@@ -563,7 +647,7 @@ export function createMcpService(options: {
             }
           : {}),
       };
-      return (
+      return redactOAuth(
         options.workspaceStore?.redact(
           options.workspaceStore.redact(result, undefined, true),
           workspacePath,
@@ -751,13 +835,18 @@ export function createMcpService(options: {
           )
           .map<ToolDefinition>((tool) => ({
             ...tool,
-            ...(options.workspaceStore?.redact(
-              options.workspaceStore.redact({
+            ...redactOAuth(
+              options.workspaceStore?.redact(
+                options.workspaceStore.redact({
+                  description: tool.description,
+                  parameters: tool.parameters,
+                }),
+                workspacePath
+              ) ?? {
                 description: tool.description,
                 parameters: tool.parameters,
-              }),
-              workspacePath
-            ) ?? {}),
+              }
+            ),
             async execute(args, context) {
               if (
                 workspacePath &&
@@ -790,7 +879,7 @@ export function createMcpService(options: {
               try {
                 const result = await tool.execute(args, context);
                 if (resourceTools.includes(tool)) return result;
-                return (
+                return redactOAuth(
                   options.workspaceStore?.redact(
                     options.workspaceStore.redact(result),
                     workspacePath
@@ -835,10 +924,15 @@ export function createMcpService(options: {
     },
 
     async shutdown() {
+      unsubscribeOAuthIdentity?.();
       stopping = true;
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();
       listeners.clear();
+      for (const config of configs) options.oauth?.cancel("global", config);
+      for (const [scope, entry] of workspaces)
+        for (const server of entry.snapshot.servers)
+          if (server.config) options.oauth?.cancel(scope, server.config);
       await manager.close();
       await Promise.all(
         [...workspaces.values()].map((entry) => entry.manager.close())

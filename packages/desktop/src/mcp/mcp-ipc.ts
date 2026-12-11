@@ -14,6 +14,45 @@ export function registerMcpHandlers(
       if (!window.isDestroyed()) window.webContents.send(IPC.mcp.changed);
   });
 
+  for (const action of ["login", "cancelLogin"] as const)
+    ipcMain.handle(
+      IPC.mcp[action],
+      (_e, id: unknown, workspacePath: unknown) => {
+        if (typeof id !== "string") throw new Error("OAuth 服务器参数无效");
+        return service[action](id, path(workspacePath));
+      }
+    );
+  ipcMain.handle(
+    IPC.mcp.configureOAuth,
+    (_e, id: unknown, input: unknown, workspacePath: unknown) => {
+      if (
+        typeof id !== "string" ||
+        !input ||
+        typeof input !== "object" ||
+        Array.isArray(input)
+      )
+        throw new Error("OAuth 客户端配置无效");
+      const value = input as Record<string, unknown>;
+      if (
+        typeof value.issuer !== "string" ||
+        ["clientId", "clientSecret", "metadataUrl", "redirectUri"].some(
+          (key) => value[key] !== undefined && typeof value[key] !== "string"
+        )
+      )
+        throw new Error("OAuth 客户端配置无效");
+      return service.configureOAuth(
+        id,
+        {
+          issuer: value.issuer,
+          clientId: value.clientId as string | undefined,
+          clientSecret: value.clientSecret as string | undefined,
+          metadataUrl: value.metadataUrl as string | undefined,
+          redirectUri: value.redirectUri as string | undefined,
+        },
+        path(workspacePath)
+      );
+    }
+  );
   function path(value: unknown): string | undefined {
     if (value === undefined) return undefined;
     if (typeof value !== "string" || value.trim() === "")

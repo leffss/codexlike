@@ -318,7 +318,11 @@ async function elicitForm(
 export async function openMcpConnection(
   config: McpServerConfig,
   options: McpOperationOptions,
-  callbacks: { onclose(): void; stderr(chunk: Buffer): void }
+  callbacks: {
+    onclose(): void;
+    stderr(chunk: Buffer): void;
+    httpFetch?(operation: McpOperationOptions): typeof fetch;
+  }
 ): Promise<McpConnection> {
   // SDK legacy Client allocates nonnegative IDs. Late probe replies must never collide
   // with initialize/list/call after a timed-out stdio probe hands off to that Client.
@@ -430,13 +434,16 @@ export async function openMcpConnection(
             ))
               headers.set(key, encodeMcpHeader(value));
         }
-        const response = await fetch(httpEndpoint, {
-          method: "POST",
-          headers,
-          body: JSON.stringify(body),
-          redirect: "manual",
-          signal: controller.signal,
-        });
+        const response = await (callbacks.httpFetch?.(requestOptions) ?? fetch)(
+          httpEndpoint,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(body),
+            redirect: "manual",
+            signal: controller.signal,
+          }
+        );
         if (response.status >= 300 && response.status < 400) {
           await response.body?.cancel();
           throw new Error("MCP HTTP 重定向已拒绝，请使用服务器的最终 MCP URL");
@@ -531,7 +538,7 @@ export async function openMcpConnection(
     }
     // stdio is already started: Client.connect installs its own callbacks before start().
     const legacyTransport: Transport = httpEndpoint
-      ? createLegacyHttpTransport(config)
+      ? createLegacyHttpTransport(config, callbacks.httpFetch?.(options))
       : {
           start: async () => undefined,
           send: (message) => transport!.send(message),
@@ -564,7 +571,10 @@ export async function openMcpConnection(
     };
     client.onclose = callbacks.onclose;
     try {
-      await client.connect(legacyTransport, options);
+      await client.connect(legacyTransport, {
+        ...options,
+        timeout: options.budget ? 2147483647 : options.timeout,
+      });
       const serverInfo = client.getServerVersion();
       return {
         discovery: {
@@ -576,8 +586,11 @@ export async function openMcpConnection(
         request: async (method, params, requestOptions) => {
           if (
             requestOptions.owner &&
-            requestOptions.elicit &&
-            ["tools/call", "resources/read", "prompts/get"].includes(method)
+            (config.authMode === "oauth" ||
+              (requestOptions.elicit &&
+                ["tools/call", "resources/read", "prompts/get"].includes(
+                  method
+                )))
           ) {
             // A separate initialized channel contains exactly one originating operation.
             // Inbound request IDs identify only the reverse request, not the host tool call.
@@ -615,7 +628,14 @@ export async function openMcpConnection(
               }
             );
             const channel = httpEndpoint
-              ? createLegacyHttpTransport(config)
+              ? createLegacyHttpTransport(
+                  config,
+                  callbacks.httpFetch?.({
+                    ...requestOptions,
+                    budget,
+                    signal: budget.signal,
+                  })
+                )
               : new StdioClientTransport({
                   command: config.command,
                   args: config.args,
@@ -625,7 +645,7 @@ export async function openMcpConnection(
                 });
             try {
               await owned.connect(channel, {
-                timeout: options.timeout,
+                timeout: 2147483647,
                 signal: budget.signal,
               });
               budget.signal.throwIfAborted();

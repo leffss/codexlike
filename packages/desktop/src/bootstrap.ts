@@ -1,5 +1,6 @@
 import { isUnsupportedComActivation } from "./lifecycle/notification-activation";
 import { spawn } from "node:child_process";
+import { appendFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -129,6 +130,8 @@ import { IPC } from "./shared/ipc";
 import { normalizeModelInput } from "./shared/model-value";
 import { createMcpStore } from "./mcp/mcp-store";
 import { createMcpService } from "./mcp/mcp-service";
+import { createMcpOAuth } from "@codexlike/agent-core/node";
+import { createMcpOAuthVault } from "./mcp/mcp-oauth-vault";
 import { createWorkspaceMcpStore } from "./mcp/workspace-mcp-store";
 import { registerMcpHandlers } from "./mcp/mcp-ipc";
 import { createCredentialStorage } from "./storage/credential-storage";
@@ -652,6 +655,29 @@ void app.whenReady().then(async () => {
     // server（失败不拖垮应用，状态在设置页可见）。任务工具 = 内置 + 启用的 MCP 工具，
     // 工厂逐次解析——设置页启停/断线重连对后续消息即时生效。
     const mcpService = createMcpService({
+      oauth: createMcpOAuth({
+        storage: createMcpOAuthVault({
+          dir: dataDir(),
+          safeStorage: credentialStorage,
+        }),
+        openBrowser: async (url) => {
+          // Local deterministic E2E adapter; actual production URLs always use the system browser.
+          if (
+            process.env.CODEXLIKE_TEST_OAUTH_BROWSER === "capture" &&
+            process.env.CODEXLIKE_TEST_OAUTH_HTTP === "1" &&
+            new URL(url).hostname === "127.0.0.1"
+          ) {
+            mkdirSync(dataDir(), { recursive: true });
+            appendFileSync(
+              join(dataDir(), "oauth-browser.jsonl"),
+              JSON.stringify({ url }) + "\n"
+            );
+          } else await shell.openExternal(url);
+        },
+        allowLoopbackHttp:
+          process.env.CODEXLIKE_TEST_OAUTH_HTTP === "1" &&
+          !!process.env.CODEXLIKE_HOME,
+      }),
       store: createMcpStore({ dir: dataDir(), safeStorage: credentialStorage }),
       workspaceStore: createWorkspaceMcpStore({
         dir: dataDir(),
