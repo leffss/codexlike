@@ -334,6 +334,15 @@ function installBrowserStub(): void {
       }),
     },
     mcp: {
+      resources: async () => ({ resources: [] }),
+      attachResource: async () => {
+        throw new Error("预览环境不支持远端资源读取");
+      },
+      resourceSnapshot: async () => {
+        throw new Error("资源快照不存在");
+      },
+      cancelResource: async () => {},
+      setResourcesEnabled: async () => {},
       overview: async () => ({ servers: [] }),
       trustWorkspace: async () => {},
       secretNames: async () => [],

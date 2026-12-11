@@ -1388,6 +1388,23 @@ function CompactedOriginals({ taskId }: { taskId: string }) {
               {message.aborted && (
                 <p className="text-xs text-warn-fg">已中断</p>
               )}
+              {message.mcpResources?.map((resource) => (
+                <details key={resource.ref} data-testid="mcp-resource-message">
+                  <summary className="cursor-pointer break-words">
+                    MCP · {resource.serverName} · {resource.uri} ·{" "}
+                    {resource.source === "workspace" ? "工作区" : "全局"}
+                  </summary>
+                  <p className="text-xs">
+                    读取于 {resource.createdAt} ·{" "}
+                    {resource.completeness === "source-limited"
+                      ? "源内容已截取至 1 MiB"
+                      : "固定原次快照"}
+                  </p>
+                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
+                    {resource.content}
+                  </pre>
+                </details>
+              ))}
               {message.mentions?.map((mention) => (
                 <details key={mention.path}>
                   <summary className="cursor-pointer break-words">
@@ -1477,6 +1494,23 @@ function MessageBubble(props: {
         className="ml-auto max-w-[min(85%,36rem)] rounded-[10px] bg-surface-muted px-3.5 py-2.5 text-sm leading-[1.7] whitespace-pre-wrap text-fg"
       >
         {segment.content}
+        {segment.mcpResources?.map((resource) => (
+          <details key={resource.ref} data-testid="mcp-resource-message">
+            <summary className="cursor-pointer break-words">
+              MCP · {resource.serverName} · {resource.uri} ·{" "}
+              {resource.source === "workspace" ? "工作区" : "全局"}
+            </summary>
+            <p className="text-xs">
+              读取于 {resource.createdAt} ·{" "}
+              {resource.completeness === "source-limited"
+                ? "源内容已截取至 1 MiB"
+                : "固定原次快照"}
+            </p>
+            <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
+              {resource.content}
+            </pre>
+          </details>
+        ))}
       </li>
     );
   }

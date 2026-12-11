@@ -13,6 +13,7 @@ export interface QueuedTaskStart {
   /** 顺序位置：按入队顺序递增，开跑从最小 position 开始（严格 FIFO）。 */
   position: number;
   text: string;
+  mcpResourceRefs?: string[];
   mentionPaths: string[];
   providerProfileId: string;
   /** 任务所选具体模型（票 02 二元组）；null = 未显式选（回退列表第一项） */

@@ -79,6 +79,18 @@ export interface McpManager {
   close(): Promise<void>;
 }
 
+/** Only read operations may use this bounded recovery classification; peer refusals are never retried. */
+export function isMcpReadTransportError(error: unknown): boolean {
+  return (
+    !(error instanceof McpRemoteError) &&
+    (error instanceof TypeError ||
+      (error instanceof McpError &&
+        [ErrorCode.ConnectionClosed, ErrorCode.RequestTimeout].includes(
+          error.code
+        )))
+  );
+}
+
 /** server 名 → 工具前缀成分：小写、非法字符转下划线 */
 function normalizeSegment(value: string): string {
   const normalized = value
@@ -623,7 +635,10 @@ function describeConnectError(
 }
 
 /** 服务器诊断可回显环境变量；错误进入状态或模型前移除已知凭据。 */
-function redactCredentials(config: McpServerConfig, text: string): string {
+export function redactCredentials(
+  config: McpServerConfig,
+  text: string
+): string {
   const headers = Object.values(config.headers ?? {}).flatMap((value) => [
     value,
     value.trim(),

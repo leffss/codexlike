@@ -657,6 +657,7 @@ void app.whenReady().then(async () => {
         dir: dataDir(),
         safeStorage: credentialStorage,
       }),
+      snapshotDir: join(dataDir(), "mcp-resource-snapshots"),
       // MCP 超时逐次解析（执行设置票 07，ADR 0017）：秒 → 毫秒换算在宿主侧
       // （与终端超时注入同构），设置页保存后对下一次连接/工具调用即时生效
       callTimeoutMs: () => agentSettings.mcpCallTimeoutSeconds * 1000,
@@ -833,7 +834,10 @@ void app.whenReady().then(async () => {
       },
     });
     registerDisplaySettingsHandlers({ store: displaySettingsStore });
-    registerMcpHandlers(mcpService);
+    registerMcpHandlers(
+      mcpService,
+      (id) => manager.get(id)?.record.workspacePath
+    );
     // 输入队列（票 01 / ADR 0013）：与管理库同文件的独立连接（ADR 0014 新库文件名）
     const queueStore = createSqliteInputQueueStore(
       join(dataDir(), WORKBENCH_DB_FILENAME)
@@ -865,6 +869,7 @@ void app.whenReady().then(async () => {
     });
     registerService(() => notifications.close());
     const taskRuntime = registerTaskHandlers({
+      mcpService,
       notifications,
       admission,
       manager,

@@ -1,4 +1,9 @@
 import {
+  createMcpResourceService,
+  type McpResourceService,
+  type ResourceSource,
+} from "./mcp-resources";
+import {
   createMcpManager,
   type McpDiscoveredTool,
   type McpManager,
@@ -27,6 +32,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
+  resourcesEnabled?: boolean;
   protocol?: McpServerState["protocol"];
   source?: "global" | "workspace";
   overridden?: boolean;
@@ -37,7 +43,7 @@ export interface McpServerView {
   tools: McpToolView[];
 }
 
-export interface McpService {
+export interface McpService extends McpResourceService {
   secretNames(workspacePath?: string): Promise<string[]>;
   setSecret(name: string, value: string, workspacePath?: string): Promise<void>;
   removeSecret(name: string, workspacePath?: string): Promise<void>;
@@ -84,6 +90,7 @@ export interface McpService {
  */
 export function createMcpService(options: {
   store: McpStore;
+  snapshotDir?: string;
   workspaceStore?: WorkspaceMcpStore;
   /**
    * MCP 工具调用超时毫秒（执行设置票 07）：静态值或逐次解析函数，透传
@@ -251,6 +258,86 @@ export function createMcpService(options: {
     return options.workspaceStore?.redact(result, undefined, true) ?? result;
   }
 
+  const resourceKey = (id: string) => "mcp-resources:" + id;
+  function resourceSource(id: string, path?: string): ResourceSource {
+    const entry = path ? workspace(path) : undefined;
+    if (entry?.snapshot.error) throw new Error("工作区配置无效，无法访问资源");
+    const declaration = entry?.snapshot.servers.find(
+      (server) => server.id === id
+    );
+    if (declaration) {
+      if (!entry!.snapshot.trusted) throw new Error("工作区配置尚未信任");
+      if (!declaration.config)
+        throw new Error(declaration.error ?? "工作区配置无效");
+      return {
+        config: declaration.config,
+        manager: entry!.manager,
+        source: "workspace",
+      };
+    }
+    if (configErrors.has(id)) throw new Error(configErrors.get(id));
+    const config = configs.find((server) => server.id === id);
+    if (
+      !config ||
+      entry?.snapshot.servers.some((server) => server.name === config.name)
+    )
+      throw new Error("MCP 服务器不属于此工作区或已被覆盖");
+    return { config, manager, source: "global" };
+  }
+  function resourcesEnabled(id: string, path?: string) {
+    const source = resourceSource(id, path);
+    return (
+      !(
+        path &&
+        (options.workspaceStore?.disabledTools() ?? []).includes(
+          workspaceMcpKey(path) + "\0" + resourceKey(id)
+        )
+      ) &&
+      (source.source === "workspace" || !disabledTools.has(resourceKey(id)))
+    );
+  }
+  const resource = createMcpResourceService({
+    snapshotDir: options.snapshotDir,
+    callTimeoutMs() {
+      const timeout =
+        typeof options.callTimeoutMs === "function"
+          ? options.callTimeoutMs()
+          : options.callTimeoutMs;
+      return typeof timeout === "number" &&
+        Number.isFinite(timeout) &&
+        timeout > 0
+        ? timeout
+        : 30_000;
+    },
+    async prepare(path) {
+      await options.workspaceStore?.prepare(path).catch(() => {});
+    },
+    redact(value, path) {
+      return (
+        options.workspaceStore?.redact(
+          options.workspaceStore.redact(value),
+          path
+        ) ?? value
+      );
+    },
+    reload,
+    source: resourceSource,
+    enabled: resourcesEnabled,
+    async setEnabled(id, enabled, path) {
+      await reload();
+      resourceSource(id, path);
+      if (path) {
+        if (!options.workspaceStore) throw new Error("工作区偏好不可用");
+        options.workspaceStore.setToolEnabled(
+          workspaceMcpKey(path) + "\0" + resourceKey(id),
+          enabled
+        );
+      } else {
+        await store.setToolEnabled(resourceKey(id), enabled);
+        await reload();
+      }
+    },
+  });
   return {
     async secretNames(path) {
       if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
@@ -279,6 +366,7 @@ export function createMcpService(options: {
         await manager.close();
       }
     },
+    ...resource.service,
     async overview(workspacePath) {
       if (workspacePath)
         await options.workspaceStore?.prepare(workspacePath).catch(() => {});
@@ -291,6 +379,14 @@ export function createMcpService(options: {
         declarations.map(async (config) => ({
           ...(await viewOf(config)),
           source: "global" as const,
+          resourcesEnabled:
+            !disabledTools.has(resourceKey(config.id)) &&
+            !(
+              workspacePath &&
+              (options.workspaceStore?.disabledTools() ?? []).includes(
+                workspaceMcpKey(workspacePath) + "\0" + resourceKey(config.id)
+              )
+            ),
           overridden: overrides.has(config.name) || !!entry?.snapshot.error,
         }))
       );
@@ -318,6 +414,11 @@ export function createMcpService(options: {
           servers.push({
             ...view,
             source: "workspace",
+            resourcesEnabled: !(
+              options.workspaceStore?.disabledTools() ?? []
+            ).includes(
+              entry.snapshot.workspacePath + "\0" + resourceKey(config.id)
+            ),
             overridden: false,
             error: declaration.error ?? view.error,
           });
@@ -470,7 +571,21 @@ export function createMcpService(options: {
         entry?.snapshot.trusted && !entry.snapshot.error
           ? safeTools(entry.manager, workspacePath)
           : [];
-      const mcpTools = [...globalTools, ...workspaceTools];
+      const sources: ResourceSource[] = [];
+      for (const config of [
+        ...configs,
+        ...(entry?.snapshot.servers.flatMap((server) =>
+          server.config ? [server.config] : []
+        ) ?? []),
+      ]) {
+        try {
+          sources.push(resourceSource(config.id, workspacePath));
+        } catch {
+          /* Denied sources are never fallback candidates. */
+        }
+      }
+      const resourceTools = resource.tools(workspacePath, sources);
+      const mcpTools = [...globalTools, ...workspaceTools, ...resourceTools];
       const names = new Set(builtin.map((tool) => tool.name));
       const builtinConflict = mcpTools.find((tool) => names.has(tool.name));
       if (builtinConflict)
@@ -514,6 +629,7 @@ export function createMcpService(options: {
                 return { isError: true, output: "工作区配置已变化或尚未信任" };
               try {
                 const result = await tool.execute(args, context);
+                if (resourceTools.includes(tool)) return result;
                 return (
                   options.workspaceStore?.redact(
                     options.workspaceStore.redact(result),

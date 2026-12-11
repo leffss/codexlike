@@ -279,6 +279,7 @@ CREATE TABLE IF NOT EXISTS messages (
   content TEXT NOT NULL,
   created_at TEXT NOT NULL,
   mentions TEXT,
+  mcp_resources TEXT,
   aborted INTEGER,
   reasoning TEXT
 );
@@ -458,6 +459,7 @@ interface MessageRow {
   content: string;
   created_at: string;
   mentions: string | null;
+  mcp_resources: string | null;
   aborted: number | null;
   question_answers: string | null;
   collaboration_mode?: string | null;
@@ -472,6 +474,15 @@ function toStoredMessage(row: MessageRow): StoredMessage {
     content: row.content,
     createdAt: row.created_at,
   };
+  if (row.mcp_resources) {
+    try {
+      const resources: unknown = JSON.parse(row.mcp_resources);
+      if (Array.isArray(resources))
+        message.mcpResources = resources as StoredMessage["mcpResources"];
+    } catch {
+      /* Invalid legacy data cannot block recovery. */
+    }
+  }
   // mentions JSON 反序列化：损坏数据视作无引用（不阻塞恢复）
   if (row.mentions !== null && row.mentions !== "") {
     try {
@@ -704,6 +715,17 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
   } catch {
     // 列已存在（新库或已迁移）
   }
+  if (
+    !db
+      .prepare("PRAGMA table_info(messages)")
+      .all()
+      .some(
+        (column: unknown) =>
+          (column as { name: string }).name === "mcp_resources"
+      )
+  )
+    db.exec("ALTER TABLE messages ADD COLUMN mcp_resources TEXT");
+
   // 旧库迁移：工单 03 时代的 messages 表没有 mentions / aborted（工单 06 恢复等价性需要）
   try {
     db.exec("ALTER TABLE messages ADD COLUMN mentions TEXT");
@@ -865,7 +887,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
     "UPDATE tasks SET title = ?, workspace_path = ?, provider_profile_id = ?, model = ?, status = ?, approval_mode = ?, workspace_mode = ?, workspace_origin_path = ?, archived_at = ?, updated_at = ?, pinned = ?, last_used_at = ?, project_id = ?, auto_approve = ? WHERE id = ?"
   );
   const insertMessageStmt = db.prepare(
-    "INSERT INTO messages (id, task_id, role, content, created_at, mentions, aborted, question_answers, reasoning, collaboration_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO messages (id, task_id, role, content, created_at, mentions, aborted, question_answers, reasoning, collaboration_mode, mcp_resources) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listTasksStmt = db.prepare(
     "SELECT * FROM tasks ORDER BY pinned DESC, COALESCE(last_used_at, created_at) DESC, created_at DESC, id DESC"
@@ -994,6 +1016,36 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
 
   /** 写入一条消息（含 @引用、中断标记与思考列；insertMessage 与 replaceHistory 共用） */
   function insertMessage(message: StoredMessage): void {
+    for (const resource of message.mcpResources ?? []) {
+      const snapshot = {
+        ref: message.taskId + ":" + resource.ref,
+        taskId: message.taskId,
+        executorId: null,
+        toolCallId: message.id,
+        toolName: "mcp_resource_attachment",
+        arguments: JSON.stringify({
+          serverId: resource.serverId,
+          uri: resource.uri,
+          source: resource.source,
+        }),
+        output: resource.content,
+        isError: false,
+        outputBytes: new TextEncoder().encode(resource.content).length,
+        argumentBytes: 0,
+        completeness: resource.completeness,
+        captureState: "complete",
+        createdAt: resource.createdAt,
+        ...(resource.completeness === "source-limited"
+          ? { sourceNote: "远端资源超过 1 MiB，保留前 1 MiB" }
+          : {}),
+      };
+      snapshot.argumentBytes = new TextEncoder().encode(
+        snapshot.arguments
+      ).length;
+      db.prepare(
+        "INSERT OR IGNORE INTO tool_result_snapshots (ref,task_id,tool_call_id,record) VALUES (?,?,?,?)"
+      ).run(snapshot.ref, message.taskId, message.id, JSON.stringify(snapshot));
+    }
     insertMessageStmt.run(
       message.id,
       message.taskId,
@@ -1010,7 +1062,8 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
       message.reasoning || null,
       message.collaborationMode === undefined
         ? null
-        : parseCollaborationMode(message.collaborationMode)
+        : parseCollaborationMode(message.collaborationMode),
+      message.mcpResources?.length ? JSON.stringify(message.mcpResources) : null
     );
   }
 

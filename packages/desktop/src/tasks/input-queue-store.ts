@@ -41,6 +41,7 @@ interface QueueRow {
   task_id: string;
   position: number;
   text: string;
+  mcp_resource_refs: string | null;
   mention_paths: string | null;
   provider_profile_id: string;
   model: string | null;
@@ -66,6 +67,9 @@ function toQueuedMessage(row: QueueRow): QueuedMessage {
     position: Number(row.position),
     text: row.text,
     mentionPaths,
+    ...(row.mcp_resource_refs
+      ? { mcpResourceRefs: JSON.parse(row.mcp_resource_refs) }
+      : {}),
     providerProfileId: row.provider_profile_id,
     // 存量行无 model 列值（票 02 前入队）：NULL 读回 null = 未显式选模型
     model: row.model,
@@ -82,6 +86,11 @@ export function createSqliteInputQueueStore(dbPath: string): InputQueueStore {
   mkdirSync(dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
   db.exec(QUEUE_SCHEMA);
+  try {
+    db.exec("ALTER TABLE input_queue ADD COLUMN mcp_resource_refs TEXT");
+  } catch {
+    /* Existing column. */
+  }
   // 存量库升级（票 02）：补 model 列；已存在（新库或已升级）时忽略重复列错误
   try {
     db.exec("ALTER TABLE input_queue ADD COLUMN model TEXT");
@@ -94,7 +103,7 @@ export function createSqliteInputQueueStore(dbPath: string): InputQueueStore {
   if (!columns.some((column) => column.name === "collaboration_mode"))
     db.exec("ALTER TABLE input_queue ADD COLUMN collaboration_mode TEXT");
   const appendStmt = db.prepare(
-    "INSERT INTO input_queue (id, task_id, position, text, mention_paths, provider_profile_id, model, thinking_effort, approval_mode, created_at, collaboration_mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO input_queue (id, task_id, position, text, mention_paths, provider_profile_id, model, thinking_effort, approval_mode, created_at, collaboration_mode, mcp_resource_refs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   const listStmt = db.prepare(
     "SELECT * FROM input_queue WHERE task_id = ? ORDER BY position, rowid"
@@ -145,7 +154,10 @@ export function createSqliteInputQueueStore(dbPath: string): InputQueueStore {
         entry.thinkingEffort,
         entry.approvalMode,
         entry.createdAt,
-        entry.collaborationMode ?? null
+        entry.collaborationMode ?? null,
+        entry.mcpResourceRefs?.length
+          ? JSON.stringify(entry.mcpResourceRefs)
+          : null
       );
       return { ...entry, taskId, position };
     },

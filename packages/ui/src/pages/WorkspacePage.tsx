@@ -1,3 +1,4 @@
+import { McpResourcePicker } from "../components/McpResourcePicker";
 import { forgetCommitSelection } from "../lib/use-commit-selection";
 import { forgetCommitDraft } from "../lib/commit-drafts";
 import type { CollaborationMode } from "@codexlike/agent-core";
@@ -1317,6 +1318,7 @@ export function WorkspacePage(props: {
       workspaceMode: draft.workspaceMode ?? "local",
       text,
       mentionPaths,
+      mcpResourceRefs: draft.mcpResourceRefs,
       providerProfileId: draft.providerProfileId || undefined,
       model: draft.model || undefined,
       collaborationMode: draft.collaborationMode ?? "default",
@@ -1405,8 +1407,10 @@ export function WorkspacePage(props: {
         thinkingEffort,
         preferences?.approvalMode,
         selectedModel || undefined,
-        collaborationMode
+        collaborationMode,
+        workspaceState.resourceRefs(currentId)
       );
+      workspaceState.setResourceRefs(currentId, []);
       if (workspaceState.composer(currentId) === composerSnapshot)
         workspaceState.setComposer(currentId, "");
     } catch (error) {
@@ -2647,6 +2651,23 @@ export function WorkspacePage(props: {
               </div>
               {draft ? (
                 <NewTaskStart
+                  resourcePicker={
+                    <McpResourcePicker
+                      key={draft.requestId}
+                      target={{
+                        workspacePath: draftWorkspacePath ?? undefined,
+                        draftRequestId: draft.requestId,
+                      }}
+                      workspacePath={draftWorkspacePath}
+                      refs={draft.mcpResourceRefs ?? []}
+                      onChange={(refs) =>
+                        workspaceState.editNewDraft(draft.projectId, {
+                          mcpResourceRefs: refs,
+                        })
+                      }
+                      disabled={draft.busy}
+                    />
+                  }
                   draft={draft}
                   project={draftProject}
                   projects={projects}
@@ -2870,6 +2891,20 @@ export function WorkspacePage(props: {
                     />
                   ) : (
                     <MessageComposer
+                      resourcePicker={
+                        currentId ? (
+                          <McpResourcePicker
+                            key={currentId}
+                            target={{ taskId: currentId }}
+                            workspacePath={current?.workspacePath}
+                            refs={workspaceState.resourceRefs(currentId)}
+                            onChange={(refs) =>
+                              workspaceState.setResourceRefs(currentId, refs)
+                            }
+                            disabled={streaming}
+                          />
+                        ) : undefined
+                      }
                       key={currentId ?? "no-task"}
                       draftValue={
                         currentId === null

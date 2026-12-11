@@ -100,6 +100,7 @@ export type {
   CompactTrigger,
   CompactedMessagesPage,
   MentionAttachment,
+  McpResourceAttachment,
   MessageRole,
   ProjectRecord,
   SubagentMessageRecord,

@@ -73,6 +73,8 @@ export { resolveInWorkspace } from "./tools/workspace";
 // MCP 客户端（工单 12，stdio）：连接管理 + 工具发现 + ToolDefinition 适配
 export {
   createMcpManager,
+  redactCredentials,
+  isMcpReadTransportError,
   MCP_DEFAULT_CALL_TIMEOUT_MS,
   MCP_DEFAULT_CONNECT_TIMEOUT_MS,
 } from "./mcp/manager";

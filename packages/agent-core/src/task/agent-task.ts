@@ -133,6 +133,7 @@ export interface SendMessageOptions {
    */
   model?: string;
   /** @引用 的工作区文件；内容附加进本条消息的模型上下文（落库与回显保持原文） */
+  mcpResources?: import("./types").McpResourceAttachment[];
   mentions?: MentionAttachment[];
   /**
    * 思考档位（GLOSSARY「思考档位」）：发送入口固定快照，本条消息的全部工具轮次
@@ -677,6 +678,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       profile,
       model: requestedModel,
       mentions,
+      mcpResources,
       collaborationMode: requestedCollaborationMode,
       thinkingEffort,
       approvalMode: requestedApprovalMode,
@@ -768,6 +770,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           content: text,
           collaborationMode,
           // @引用 随消息持久化：重启恢复后重组进模型上下文（快照等价性）
+          mcpResources,
           mentions:
             mentions !== undefined && mentions.length > 0
               ? mentions

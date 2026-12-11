@@ -51,6 +51,7 @@ interface SegmentBase {
 
 /** 用户消息段（GLOSSARY「轮次」的起点：每个用户段开启新轮次） */
 export interface UserSegment extends SegmentBase {
+  mcpResources?: import("@codexlike/agent-core").McpResourceAttachment[];
   kind: "user";
   content: string;
   /** 本条消息附带的 @文件引用路径（不携带大体积正文，供导出保留文件引用线索） */
@@ -728,6 +729,7 @@ function messageSegments(
           ...base,
           kind: "user",
           content: message.content,
+          mcpResources: message.mcpResources,
           ...(message.mentions && message.mentions.length > 0
             ? { mentions: message.mentions.map(({ path }) => ({ path })) }
             : {}),
@@ -838,6 +840,7 @@ export function applyTaskEvent(
         responseId: null,
         at: nowEpoch(),
         content: event.message.content,
+        mcpResources: event.message.mcpResources,
         ...(event.message.mentions && event.message.mentions.length > 0
           ? { mentions: event.message.mentions.map(({ path }) => ({ path })) }
           : {}),

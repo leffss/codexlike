@@ -91,7 +91,9 @@
     "test:e2e:mcp-workspace": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-workspace",
     "test:e2e:mcp-secrets": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-secrets",
     "test:e2e:mcp-modern-stdio": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-modern-stdio",
-    "test:e2e:mcp-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-elicitation"
+    "test:e2e:mcp-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-elicitation",
+    "test:e2e:mcp-resources": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resources",
+    "test:e2e:mcp-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resources:modern"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

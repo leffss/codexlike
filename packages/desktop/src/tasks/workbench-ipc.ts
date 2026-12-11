@@ -152,7 +152,19 @@ export function registerWorkbenchHandlers(
       }
       questionDrafts[id] = { index: draft.index, answers };
     }
+    if (
+      entry.value.mcpResourceRefs !== undefined &&
+      (!Array.isArray(entry.value.mcpResourceRefs) ||
+        entry.value.mcpResourceRefs.length > 8 ||
+        entry.value.mcpResourceRefs.some(
+          (ref) => typeof ref !== "string" || !/^[a-f0-9-]{36}$/.test(ref)
+        ))
+    )
+      throw new Error("资源快照引用无效");
     const value: WorkbenchValue = {
+      ...(entry.value.mcpResourceRefs === undefined
+        ? {}
+        : { mcpResourceRefs: [...entry.value.mcpResourceRefs] }),
       text: entry.value.text,
       requestId: entry.value.requestId,
       preferences: {

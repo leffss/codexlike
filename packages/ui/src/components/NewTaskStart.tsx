@@ -35,6 +35,7 @@ import { VoiceInputButton } from "./VoiceInputButton";
  * 替换为配置引导卡（spec 用户故事 10）。
  */
 export interface NewTaskStartProps {
+  resourcePicker?: import("react").ReactNode;
   draft: NewTaskDraft;
   /** 当前归属解析结果（WorkspacePage 上提计算）：draft.projectId 命中的项目，独立任务为 null */
   project: ProjectRecord | null;
@@ -351,6 +352,7 @@ function StartComposer(props: NewTaskStartProps) {
               min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
       <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
         <div className="inline-flex min-w-0 items-center gap-2">
+          {props.resourcePicker}
           <ComposerShortcuts
             disabled={draft.busy}
             computerUseAvailable={computerUseAvailable}

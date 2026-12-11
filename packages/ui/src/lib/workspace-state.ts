@@ -20,6 +20,7 @@ import {
 } from "./persistent-workbench";
 
 export interface NewTaskDraft {
+  mcpResourceRefs?: string[];
   requestId: string;
   projectId: string | null;
   text: string;
@@ -44,6 +45,7 @@ const idleSubmission: SubmissionState = { busy: false, error: null };
 /** 运行交互只在内存；草稿与下次发送设置经宿主持久保存。 */
 export function createWorkspaceState(port?: WorkbenchPort) {
   const persisted = createPersistentWorkbench(port, notify);
+  const resourceRefs = new Map<string, string[]>();
   const preferences = new Map<string, TaskPreferences>();
   const modeEdits = new Map<string, number>();
   const positions = new Map<string, ReadingPosition | null>();
@@ -137,6 +139,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
     removedTasks.add(taskId);
     persisted.remove(taskTarget(taskId));
     composers.delete(taskId);
+    resourceRefs.delete(taskId);
     preferences.delete(taskId);
     positions.delete(taskId);
     loaded.delete(taskId);
@@ -157,6 +160,8 @@ export function createWorkspaceState(port?: WorkbenchPort) {
       const entry = await persisted.load(taskTarget(taskId));
       if (removedTasks.has(taskId)) return;
       if (entry && !loaded.has(taskId)) {
+        if (!resourceRefs.has(taskId))
+          resourceRefs.set(taskId, entry.value.mcpResourceRefs ?? []);
         if (!composers.has(taskId)) composers.set(taskId, entry.value.text);
         if (!preferences.has(taskId))
           preferences.set(taskId, entry.value.preferences);
@@ -182,6 +187,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
           requestId: entry.value.requestId,
           projectId,
           text: entry.value.text,
+          mcpResourceRefs: entry.value.mcpResourceRefs,
           workspacePath: entry.value.workspacePath,
           workspaceMode: entry.value.workspaceMode,
           ...entry.value.preferences,
@@ -248,6 +254,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
           ...value,
           requestId: snapshot.requestId,
           text: snapshot.text,
+          mcpResourceRefs: snapshot.mcpResourceRefs,
           workspacePath: snapshot.workspacePath,
           workspaceMode: snapshot.workspaceMode,
           preferences: {
@@ -284,6 +291,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
           requestId: entry.value.requestId,
           projectId,
           text: entry.value.text,
+          mcpResourceRefs: entry.value.mcpResourceRefs,
           workspacePath: entry.value.workspacePath,
           workspaceMode: entry.value.workspaceMode,
           ...entry.value.preferences,
@@ -367,6 +375,15 @@ export function createWorkspaceState(port?: WorkbenchPort) {
         });
         notify();
       }
+    },
+    resourceRefs: (taskId: string) => resourceRefs.get(taskId) ?? [],
+    setResourceRefs(taskId: string, refs: string[]) {
+      resourceRefs.set(taskId, refs);
+      persisted.patch(taskTarget(taskId), (value) => ({
+        ...value,
+        mcpResourceRefs: refs,
+      }));
+      notify();
     },
     composer: (taskId: string) => composers.get(taskId) ?? "",
     /** 队列编辑临时借用输入框，不覆盖持久原草稿；结束编辑后再显式保存。 */

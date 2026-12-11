@@ -80,6 +80,7 @@ import {
 class ExecutionCapacityError extends Error {}
 
 export function registerTaskHandlers(options: {
+  mcpService?: import("../mcp/mcp-service").McpService;
   manager: TaskManager;
   notifications?: TaskNotifications;
   profiles: ProfileStore;
@@ -692,6 +693,13 @@ export function registerTaskHandlers(options: {
       !request.text.trim()
     )
       throw new Error("首次发送需要草稿标识、项目归属和消息内容");
+    if (
+      request.mcpResourceRefs !== undefined &&
+      (!Array.isArray(request.mcpResourceRefs) ||
+        request.mcpResourceRefs.length > 8 ||
+        request.mcpResourceRefs.some((ref) => typeof ref !== "string"))
+    )
+      throw new Error("首次发送：资源快照引用无效");
     if (request.goal !== undefined && typeof request.goal !== "boolean")
       throw new Error("首次发送：goal 必须是布尔值");
     if (manager.isRemovedCreationRequest(request.requestId))
@@ -829,6 +837,16 @@ export function registerTaskHandlers(options: {
           setGoalAndNotify(task.id, request.text);
           goalSet = true;
         }
+        // Only this accepted start may copy user-selected immutable inputs from its host-owned origin.
+        const selectedResourceRefs =
+          request.mcpResourceRefs?.length && task.record.workspaceOriginPath
+            ? options.mcpService?.transferResourceAttachments(
+                request.mcpResourceRefs,
+                task.record.workspaceOriginPath!,
+                task.record.workspacePath,
+                request.requestId
+              )
+            : request.mcpResourceRefs;
         await send(
           task.id,
           request.text,
@@ -837,7 +855,8 @@ export function registerTaskHandlers(options: {
           effort,
           undefined,
           request.model,
-          collaborationMode
+          collaborationMode,
+          selectedResourceRefs
         );
         workbench.started(
           request.projectId,
@@ -937,6 +956,7 @@ export function registerTaskHandlers(options: {
     text: unknown;
     profileId?: unknown;
     model?: unknown;
+    mcpResourceRefs?: unknown;
     mentionPaths?: unknown;
     collaborationMode?: unknown;
     thinkingEffort?: unknown;
@@ -987,6 +1007,14 @@ export function registerTaskHandlers(options: {
       throw new Error("send：@引用 路径列表不合法");
     }
     const mentionPaths = input.mentionPaths as string[] | undefined;
+    const resourceRefs = input.mcpResourceRefs;
+    if (
+      resourceRefs !== undefined &&
+      (!Array.isArray(resourceRefs) ||
+        resourceRefs.length > 8 ||
+        resourceRefs.some((ref) => typeof ref !== "string"))
+    )
+      throw new Error("资源快照引用无效");
     // 思考档位（GLOSSARY「思考档位」）：IPC 边界不信任渲染进程，只接受五档枚举；
     // 校验走 agent-core 统一入口（未传等价 auto，非法值以中文异常抛回渲染进程；
     // agent-core 发送入口同样校验，双保险）
@@ -1006,6 +1034,14 @@ export function registerTaskHandlers(options: {
     if (task === null) {
       throw new Error("任务不存在或已损坏");
     }
+    const mcpResources = resourceRefs?.length
+      ? options.mcpService?.resolveResourceAttachments(
+          resourceRefs as string[],
+          task.record.workspacePath
+        )
+      : undefined;
+    if (resourceRefs?.length && !mcpResources)
+      throw new Error("资源快照服务不可用");
     const approvalSnapshot =
       approvalMode ??
       saved?.value.preferences.approvalMode ??
@@ -1021,6 +1057,7 @@ export function registerTaskHandlers(options: {
     const sendSnapshot: QueueEnqueueInput = {
       text,
       mentionPaths: mentionPaths ?? [],
+      mcpResourceRefs: resourceRefs as string[] | undefined,
       providerProfileId: profile.id,
       model: modelName,
       thinkingEffort: effortSnapshot,
@@ -1140,6 +1177,7 @@ export function registerTaskHandlers(options: {
         profile,
         model: modelName ?? undefined,
         mentions,
+        mcpResources,
         thinkingEffort: effortSnapshot,
         collaborationMode,
         approvalMode: approvalSnapshot as ApprovalMode,
@@ -1270,7 +1308,8 @@ export function registerTaskHandlers(options: {
     thinkingEffort?: unknown,
     approvalMode?: unknown,
     model?: unknown,
-    collaborationMode?: unknown
+    collaborationMode?: unknown,
+    mcpResourceRefs?: unknown
   ) {
     // Keep acceptance order across credential/Git discovery awaits. Once
     // accepted, the existing input/task queues own all scheduling and storage.
@@ -1279,6 +1318,7 @@ export function registerTaskHandlers(options: {
       deliverMessage({
         source: "user",
         collaborationMode,
+        mcpResourceRefs,
         taskId,
         text,
         profileId,
@@ -1311,6 +1351,7 @@ export function registerTaskHandlers(options: {
     snapshot: Pick<
       QueuedMessage,
       | "text"
+      | "mcpResourceRefs"
       | "mentionPaths"
       | "providerProfileId"
       | "model"
@@ -1327,6 +1368,7 @@ export function registerTaskHandlers(options: {
       profileId: snapshot.providerProfileId,
       model: snapshot.model,
       mentionPaths: snapshot.mentionPaths,
+      mcpResourceRefs: snapshot.mcpResourceRefs,
       thinkingEffort: snapshot.thinkingEffort,
       collaborationMode: snapshot.collaborationMode ?? "default",
       approvalMode: snapshot.approvalMode,
@@ -1348,7 +1390,8 @@ export function registerTaskHandlers(options: {
     taskId: string,
     text: string,
     mentionPaths: string[],
-    collaborationMode?: import("@codexlike/agent-core").CollaborationMode
+    collaborationMode?: import("@codexlike/agent-core").CollaborationMode,
+    mcpResourceRefs?: string[]
   ) {
     const record = manager.list().find((item) => item.id === taskId);
     if (!record) return;
@@ -1360,6 +1403,12 @@ export function registerTaskHandlers(options: {
     }
     const stored = manager.appendUserMessage(taskId, {
       content: text,
+      mcpResources: mcpResourceRefs?.length
+        ? options.mcpService?.resolveResourceAttachments(
+            mcpResourceRefs,
+            record.workspacePath
+          )
+        : undefined,
       mentions,
       collaborationMode,
     });
@@ -1410,7 +1459,8 @@ export function registerTaskHandlers(options: {
             taskId,
             entry.text,
             entry.mentionPaths,
-            entry.collaborationMode
+            entry.collaborationMode,
+            entry.mcpResourceRefs
           );
         }
         runQueuePump();

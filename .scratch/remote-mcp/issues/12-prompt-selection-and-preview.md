@@ -37,3 +37,9 @@
 - `WorkspacePage.onWorkspaceChanged` 将实际任务目录或新建任务预览目录传给 App/SettingsPage/McpSettingsSection；冷启动恢复到设置页时也从初始工作台目标解析目录。新建 worktree 仍只是源目录预览，不能把预览的信任当成未来实际 checkout 的授权。
 - MCP IPC `overview(path)`、`trustWorkspace(path,digest,accepted)` 和 `reconnect(id,path)` 已带显式工作区；service 以规范目录和内容摘要建立信任、工作区声明整体覆盖全局。提示模板入口应复用有效来源门禁，不能只按展示名查服务器，也不能在预览前隐式登录/连接未信任来源。
 - `mcp-workspace-preview/accept/reject` 为设置 testid；server 卡新增 `data-source=global|workspace`，同名卡 E2E 要以来源容器限定定位。首消息前能力需独立验收，避免只覆盖已有任务。
+
+### 09 → 12 衔接（2026-12-11）
+
+- 资源选择已在 `MessageComposer.resourcePicker` / `NewTaskStart.resourcePicker` 接入；两种初始态都要保留。选择组件只捕获不可变宿主快照，用户 send 才注入，勿把选择回调接到模型发送。
+- workbench 与两个持久队列已有可选 mcpResourceRefs；`TaskApi.send` 的末尾新增 refs 参数，`StartTaskInput.mcpResourceRefs` 对应首次发送。需要并存提示模板输入时请扩展明确的宿主快照元数据，不把远端 URI 当 mentionPaths。`StoredMessage.mcpResources` 的原次内容通过既有结果快照分页补读。
+- Worktree 源草稿快照转移仅限 start 内宿主实际来源+draftRequestId，保留 originWorkspacePath；通用跨工作区 ref 使用拒绝，不随快照转移信任、账号或可调用能力。

@@ -132,6 +132,8 @@ export type MessageRole =
 
 /** 消息记录（messages 表一行） */
 export interface StoredMessage {
+  /** Host captured MCP inputs; URI and source identity are never filesystem paths. */
+  mcpResources?: McpResourceAttachment[];
   collaborationMode?: CollaborationMode;
   id: string;
   taskId: string;
@@ -180,6 +182,21 @@ export interface MentionAttachment {
   /** 相对工作区的路径（输入框中 @token 的原样文本） */
   path: string;
   content: string;
+}
+
+export interface McpResourceAttachment {
+  draftRequestId?: string;
+  originWorkspacePath?: string;
+  ref: string;
+  serverId: string;
+  serverName: string;
+  source: "global" | "workspace";
+  workspacePath: string;
+  uri: string;
+  content: string;
+  originalBytes: number;
+  completeness: "complete" | "source-limited";
+  createdAt: string;
 }
 
 /** 压缩触发来源（ADR 0047）：手动 /compact 或达水位自动触发 */

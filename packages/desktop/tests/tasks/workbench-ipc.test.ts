@@ -1825,3 +1825,19 @@ it("计划模式与活跃目标互锁，暂停后可切入且重启保留", asyn
     (await invoke("workbench:read", target)).value.preferences.collaborationMode
   ).toBe("plan");
 });
+
+it("unsent MCP attachment references persist in the new-task workbench without starting a model", async () => {
+  const app = setup();
+  const target = { kind: "new", projectId: null };
+  const entry = await invoke("workbench:read", target);
+  const refs = ["aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"];
+  await invoke("workbench:write", target, {
+    revision: entry.revision + 1,
+    value: { ...entry.value, mcpResourceRefs: refs },
+  });
+  app.reopen();
+  expect(
+    (await invoke("workbench:read", target)).value.mcpResourceRefs
+  ).toEqual(refs);
+  expect(app.manager.list()).toEqual([]);
+});

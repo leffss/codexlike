@@ -30,3 +30,11 @@
 - 共同方法边界是 manager.request；订阅需要在 `mcp/connection.ts` 增加独立 listen/通知接口。当前现代 HTTP SSE reader 只等待本次 JSON-RPC 结果、之后关闭流，stdio 路由普通响应；都不能直接当 subscriptions/listen 消费器。
 - 现代订阅必须验证首条 acknowledged 并按 _meta subscriptionId 路由，取消/重连按 listen 生命周期；旧资源订阅和通知继续在内部 SDK Client 装配，不要将 GET 或 resources/subscribe 伪装成现代订阅。05 不宣告客户端订阅、sampling、roots 或 Apps 支持。
 - 服务能力原样位于 state.protocol.capabilities，ttlMs/cacheScope 保留在现代 discovery；不跨配置/账号保存发现数据。资源快照更新策略仍属于11。
+
+### 09 → 11 衔接（2026-12-11）
+
+- `McpService.listResources(serverId, actualWorkspacePath, cursor?, McpOperationOptions?)` 返回 `{resources,nextCursor?}`，不自动展开所有页；用户选择器与 agent `list_mcp_resources` 共用此边界。资源模板/补全应在 `mcp-resources.ts` 同一来源门禁中扩展，复用 `manager.request` 的 era-aware API，不自行拼协议 Header/_meta。
+- `McpResourceInfo` 的 URI 是独立远端身份，不是文件路径。工作区 ID 与全局 ID 不共享；资源能力偏好以 `mcp-resources:<serverId>` 加 canonical 工作区前缀持久保存。现有资源开关同时约束列表、读取、附加和旧工具定义的执行，不得让模板读取成为绕过入口。
+- 资源查询只对 `isMcpReadTransportError`（agent-core/node 出口）最多恢复一次；远端拒绝、无效内容与取消不重试。agent 请求从 ToolExecutionContext 转发 task/executor/toolCall owner、signal，用户浏览使用独立可取消请求；13 将管理同一逻辑操作的交互及活动执行时间。
+- 已附加快照不可修改。订阅仅提示新版本，用户确认替换应重新 attach 生成新 ref；`resourceSnapshot(ref,path)` 是纯本地读取，重启/展开不触发远端读取。固定输入的模型投影与原次分页复用 `read_tool_result`，不能以更新后的 URI 再读来补原文。
+- 已知凭据在名称、正文进入 IPC/快照前遮蔽；含凭据的 URI 与分页游标排除或拒绝，不重写这些远端身份。模板 URI、补全值和订阅元数据需要同样审查。
