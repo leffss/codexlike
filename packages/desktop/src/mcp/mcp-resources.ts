@@ -123,6 +123,7 @@ export function createMcpResourceService(options: {
     for (const value of [params.uri, params.cursor])
       if (typeof value === "string" && clean(value, source, path) !== value)
         throw new Error("资源标识含有私有凭据，已拒绝访问");
+    const generation = source.manager.generation(id);
     const ownedBudget = !op.budget;
     const budget = op.budget ?? new McpOperationBudget(op.timeout, op.signal);
     const operation = {
@@ -135,7 +136,12 @@ export function createMcpResourceService(options: {
     try {
       const invoke = () => {
         // Disk scope is revalidated immediately before each new wire request, including recovery.
-        available(id, path);
+        const current = available(id, path);
+        if (
+          current.manager !== source.manager ||
+          source.manager.generation(id) !== generation
+        )
+          throw new Error("MCP 服务器配置已变化，未重试原资源操作");
         return source.manager.request(id, method, params, operation);
       };
       let result;

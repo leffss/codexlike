@@ -290,3 +290,139 @@ it("workspace trust binds reviewed content and actual workspace across restart",
   expect(store.inspect(a).trusted).toBe(false);
   expect(() => store.trust(a, first.digest, true)).toThrow(/变化/);
 });
+
+it("trust ignores JSON formatting and object order but binds resolved server values", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workspace-mcp-"));
+  roots.push(root);
+  const file = join(root, ".mcp.json");
+  const store = createWorkspaceMcpStore({ dir: join(root, "state") });
+  writeFileSync(
+    file,
+    '{"mcpServers":{"local":{"command":"node","env":{"B":"two","A":"one"}},"second":{"command":"node"}}}'
+  );
+  const first = store.inspect(root);
+  store.trust(root, first.digest, true);
+  writeFileSync(
+    file,
+    '{ "mcpServers": {"second":{"command":"node"},"local": {"env":{"A":"one","B":"two"}, "command":"node"}}}'
+  );
+  expect(store.inspect(root)).toMatchObject({
+    trusted: true,
+    digest: first.digest,
+  });
+});
+
+it("changed declarations block only affected tools and deleted overrides never fall back", async () => {
+  const root = mkdtempSync(join(tmpdir(), "workspace-live-"));
+  roots.push(root);
+  const workspacePath = join(root, "workspace");
+  mkdirSync(workspacePath);
+  const safeStorage = {
+    isEncryptionAvailable: async () => true,
+    encryptString: async (value: string) => Buffer.from(value),
+    decryptString: async (value: Buffer) => value.toString(),
+  };
+  const service = createMcpService({
+    store: createMcpStore({ dir: root, safeStorage }),
+    workspaceStore: createWorkspaceMcpStore({ dir: root }),
+  });
+  const config = {
+    command: process.execPath,
+    args: [
+      join(
+        __dirname,
+        "../../../agent-core/tests/mcp/fixtures/fake-mcp-server.mjs"
+      ),
+    ],
+  };
+  const file = join(workspacePath, ".mcp.json");
+  const context = {
+    workspacePath,
+    taskId: "live",
+    approvalMode: "full-access" as const,
+  };
+  try {
+    await service.addServer({ name: "same", ...config });
+    await service.addServer({ name: "other", ...config });
+    const oldGlobal = service
+      .taskTools([], workspacePath)
+      .find((tool) => tool.name === "mcp_same_echo")!;
+    writeFileSync(
+      file,
+      JSON.stringify({ mcpServers: { same: config, stable: config } })
+    );
+    expect((await runTool(oldGlobal, { text: "stale" }, context)).isError).toBe(
+      true
+    );
+    const review = (await service.overview(workspacePath)).workspace!;
+    await service.trustWorkspace(workspacePath, review.digest, true);
+    const old = service
+      .taskTools([], workspacePath)
+      .find((tool) => tool.name === "mcp_same_echo")!;
+    const changed = new Promise<void>((resolve) => {
+      const unsubscribe = service.subscribe(() => {
+        unsubscribe();
+        resolve();
+      });
+    });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        mcpServers: {
+          same: { ...config, env: { VERSION: "two" } },
+          stable: config,
+        },
+      })
+    );
+    await changed;
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).toContain("mcp_stable_echo");
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).not.toContain("mcp_same_echo");
+    expect((await runTool(old, { text: "stale" }, context)).isError).toBe(true);
+    expect(service.taskTools([], root).map((tool) => tool.name)).toContain(
+      "mcp_same_echo"
+    );
+    await service.setToolEnabled("mcp_stable_echo", false, workspacePath);
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).not.toContain("mcp_stable_echo");
+    await service.setToolEnabled("mcp_stable_echo", true, workspacePath);
+    await service.trustWorkspace(
+      workspacePath,
+      (await service.overview(workspacePath)).workspace!.digest,
+      false
+    );
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).toContain("mcp_stable_echo");
+    rmSync(file);
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).not.toContain("mcp_same_echo");
+    expect(
+      service.taskTools([], workspacePath).map((tool) => tool.name)
+    ).toContain("mcp_other_echo");
+  } finally {
+    await service.shutdown();
+  }
+});
+
+it("deleted untrusted overrides retain their global fallback barrier after restart", () => {
+  const root = mkdtempSync(join(tmpdir(), "workspace-mcp-shadow-"));
+  roots.push(root);
+  const state = join(root, "state");
+  const file = join(root, ".mcp.json");
+  writeFileSync(
+    file,
+    JSON.stringify({ mcpServers: { same: { command: "never-trusted" } } })
+  );
+  createWorkspaceMcpStore({ dir: state }).inspect(root);
+  rmSync(file);
+  expect(createWorkspaceMcpStore({ dir: state }).inspect(root)).toMatchObject({
+    shadowedNames: ["same"],
+    trusted: false,
+  });
+});

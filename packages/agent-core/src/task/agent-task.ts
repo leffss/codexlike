@@ -726,19 +726,19 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         // 显式引用全部验证成功后才落库用户消息；正文只进入本轮 system，不污染历史。
         const explicitBody =
           execution?.loadExplicit(extractSkillNames(text)) ?? "";
-        // 工具逐条消息解析（MCP 启停即时生效），资源工具重名必须显式拒绝。
-        const toolsByName = buildToolsMap(execution?.tools ?? [], true);
-        const turnOverhead = computeOverhead({
+        // 首次上下文估算与逐次模型请求均解析工具；资源工具重名必须显式拒绝。
+        let toolsByName = buildToolsMap(execution?.tools ?? [], true);
+        let turnOverhead = computeOverhead({
           resourceSystemPrompt: snapshot?.systemPrompt ?? "",
           explicitBody,
           collaborationMode,
           toolsByName,
         });
-        const turnSystemPrompt = turnOverhead.turnSystemPrompt;
+        let turnSystemPrompt = turnOverhead.turnSystemPrompt;
         lastCollaborationMode = collaborationMode;
         lastResourceSystemPrompt = snapshot?.systemPrompt ?? "";
         lastResourceTools = execution?.tools ?? [];
-        const modelTools =
+        let modelTools =
           toolsByName.size > 0
             ? toModelTools([...toolsByName.values()])
             : undefined;
@@ -1027,6 +1027,21 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               aborted = true;
               break;
             }
+            // Capability factories are live: a single message can span configuration changes.
+            toolsByName = buildToolsMap(execution?.tools ?? [], true);
+            modelTools = toolsByName.size
+              ? toModelTools([...toolsByName.values()])
+              : undefined;
+            turnOverhead = computeOverhead({
+              resourceSystemPrompt: snapshot?.systemPrompt ?? "",
+              explicitBody,
+              collaborationMode,
+              toolsByName,
+            });
+            turnSystemPrompt = turnOverhead.turnSystemPrompt;
+            activeTurnContext.overheadTokens = turnOverhead.overheadTokens;
+            activeTurnContext.overheadSignature =
+              turnOverhead.overheadSignature;
             const callBaselineEstimatedTokens =
               activeTurnContext.overheadTokens +
               estimateModelMessagesTokens(pending);

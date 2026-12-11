@@ -63,3 +63,9 @@
 ### 09 集成结果（2026-12-11）
 
 - 资源工具已转发 elicit 与真实 operation owner，逻辑资源操作/有界恢复复用同一 caller-owned McpOperationBudget。现代 adapter 普通传输错误不再中止外层持有的预算，使只读恢复可以使用剩余活动时间；无效输入/续接仍 abort 以清理并发等待。真实资源 input_required（子代理归属、暂停超时、无归属拒绝）与现有27项信息征询回归通过。
+
+### 06 → 13 衔接（2026-12-11）
+
+- `manager.retire` 会把旧 Entry 从活动映射移出并递增服务器代次；旧 Entry 只等 active lease 排空后关闭，新 Entry 可独立连接。`manager.request` 与工具 `execute` 的 lease 必须包住整个逻辑操作（包含所有 MRTR/inputResponses、人工等待与预算），不能按单个 wire request 获取/释放。
+- 逻辑操作续接使用 lease 固定的 `held.connection`，不能重新 ensureConnection 或重新从活动 entries 取连接；owner.generation 取 lease 对应 Entry 的权威代次，不采信调用方提供值。旧操作的结果仍保留，配置更新不重放、不迁移 requestState。
+- 主任务及子代理现在每次模型请求重新解析工具工厂，同时刷新 schema overhead；不要恢复为每消息或每委派一次快照。历史响应脱敏仍由 scope+历史秘密保护。

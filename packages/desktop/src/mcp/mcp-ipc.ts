@@ -1,4 +1,4 @@
-import { ipcMain, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, ipcMain, type IpcMainInvokeEvent } from "electron";
 
 import { IPC } from "../shared/ipc";
 import { validateMcpServerInput } from "./mcp-store";
@@ -9,6 +9,11 @@ export function registerMcpHandlers(
   service: McpService,
   workspaceFor: (taskId: string) => string | undefined = () => undefined
 ): void {
+  service.subscribe(() => {
+    for (const window of BrowserWindow.getAllWindows())
+      if (!window.isDestroyed()) window.webContents.send(IPC.mcp.changed);
+  });
+
   function path(value: unknown): string | undefined {
     if (value === undefined) return undefined;
     if (typeof value !== "string" || value.trim() === "")

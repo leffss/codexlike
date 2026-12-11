@@ -47,3 +47,9 @@
 - 13 只宣告 elicitation.form，不实现登录/敏感凭据收集；表单 schema/message 的明显凭据请求拒绝，普通答复单独落交互历史，不进入 QuestionAnswerSnapshot 或模型用户消息。07 认证发现/token fetch 不得复用静态服务器 Headers。
 
 - 补充：外部提供 budget 在成功后不会被 adapter abort/dispose；legacy 用独立 human-wait abort controller 清理早到操作完成/关闭时遗留的反向请求，同时尊重 SDK reverse extra.signal。认证协调器可在成功后检查同一个 budget.signal 并自行 dispose。
+
+### 06 → 07 衔接（2026-12-11）
+
+- `createMcpService` 提供主进程 `onConfigurationInvalidated({scope, serverId, previous, next?})` 接缝；scope 为 `global` 或 canonical 工作区路径。配置、已解析秘密或信任撤回按服务器失效，回调在新配置可用前同步触发。OAuth 令牌/注册缓存须包含 scope、服务器及 URL/授权方身份；收到回调须撤销旧身份，不得按展示名共享账号。
+- 当前 `McpServerConfig` 仅有 `authMode`，尚无 OAuth 授权方/客户端注册字段或令牌实现。07 新增身份字段必须经 validator 保留到 runtime config，使 `mcpConfigIdentity`/逐服务器批准摘要纳入这些字段；不要只放渲染层或旁路缓存，否则授权方变化无法触发失效。
+- `McpManager.retire(serverId)` 同步阻止新操作并分配新代次；返回 Promise 表示旧逻辑操作排空。不要等 retire Promise 才连接替代配置，也不要因秘密更新 close 整个 manager。旧操作须固定其 lease 连接进行认证/信息征询续接，不得将旧 requestState 转发到新地址。

@@ -1594,3 +1594,54 @@ it("计划模式拒绝工作计划并持久保存用户和助手的模式", asyn
     "proposed_plan"
   );
 });
+
+it("refreshes available tools before each model request within one main message", async () => {
+  let switched = false;
+  const model = scriptedModel([
+    {
+      kind: "tool",
+      calls: [{ toolCallId: "switch", toolName: "old_tool", input: {} }],
+    },
+    {
+      kind: "tool",
+      calls: [{ toolCallId: "new", toolName: "new_tool", input: {} }],
+    },
+    { kind: "text", deltas: ["done"] },
+  ]);
+  const persistence = createSqliteTaskStore(":memory:");
+  const record = taskRecord(process.cwd());
+  persistence.insertTask(record);
+  const task = createAgentTask({
+    record,
+    persistence,
+    languageModelFor: () => model,
+    tools: () => [
+      {
+        name: switched ? "new_tool" : "old_tool",
+        description: "live tool",
+        parameters: { type: "object", properties: {} },
+        permission: "readonly",
+        execute: async () => {
+          switched = true;
+          return { output: "switched", isError: false };
+        },
+      },
+    ],
+  });
+  try {
+    await collect(task.sendMessage({ text: "switch tools", profile }));
+    expect(model.doStreamCalls[1]!.tools?.map((tool) => tool.name)).toContain(
+      "new_tool"
+    );
+    expect(
+      model.doStreamCalls[1]!.tools?.map((tool) => tool.name)
+    ).not.toContain("old_tool");
+    expect(
+      persistence
+        .listToolCalls(record.id)
+        .find((call) => call.toolName === "new_tool")?.isError
+    ).toBe(false);
+  } finally {
+    persistence.close();
+  }
+});

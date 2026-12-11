@@ -343,7 +343,7 @@ export function createSubagentOrchestrator(
   port: SubagentHostPort
 ): SubagentOrchestrator {
   // 子代理工具集：完整工具集但剔除 spawn_subagent（防递归；编排器侧的双保险）。
-  // 逐次解析（工单 12 的工厂语义）：每次委派时重新取用，MCP 启停即时生效
+  // 每次模型请求前重新解析；同一次委派内也能接收 MCP 能力变化。
   function resolveSubagentTools(): ToolDefinition[] {
     const resolved =
       typeof config.tools === "function" ? config.tools(port) : config.tools;
@@ -556,7 +556,7 @@ export function createSubagentOrchestrator(
       const execution = snapshot?.createExecution(entry.subagentId);
       // 子代理工具表先于提示组装解析：终端会话策略按「终端工具组在表」条件
       // 注入（下方 questionsTool 强制并入沿用同一份解析结果）
-      const subagentTools = resolveSubagentTools();
+      let subagentTools = resolveSubagentTools();
       const hasTerminalSessionTools = subagentTools.some(
         (tool) => tool.name === SPAWN_TERMINAL
       );
@@ -624,38 +624,36 @@ export function createSubagentOrchestrator(
           },
         })
       );
-      if (subagentTools.some((tool) => tool.name === questionsTool.name))
-        throw new Error(`工具名称冲突：${questionsTool.name}`);
-      subagentTools.push(questionsTool);
-      // update_plan 强制并入（ADR 0023，同 questionsTool 模式）：宿主子代理
-      // 工具撞名即拒绝；并入后资源快照 execution tools 再撞名由下方循环拒绝
-      if (subagentTools.some((tool) => tool.name === planTool.name))
-        throw new Error(`工具名称冲突：${planTool.name}`);
-      subagentTools.push(planTool);
       const readResultTool = createReadToolResultTool(
         port.persistence,
         port.taskId,
         entry.subagentId
       );
-      if (subagentTools.some((tool) => tool.name === readResultTool.name))
-        throw new Error(`工具名称冲突：${readResultTool.name}`);
-      subagentTools.push(readResultTool);
-      const toolsByName = new Map(
-        subagentTools.map((tool) => [tool.name, tool])
-      );
-      for (const tool of execution?.tools ?? []) {
-        if (toolsByName.has(tool.name) || tool.name === SUBAGENT_TOOL_NAME) {
-          throw new Error(`工具名称冲突：${tool.name}`);
+      function currentTools() {
+        const tools = resolveSubagentTools();
+        for (const tool of [
+          questionsTool,
+          planTool,
+          readResultTool,
+          ...(execution?.tools ?? []),
+        ]) {
+          if (
+            tools.some((candidate) => candidate.name === tool.name) ||
+            tool.name === SUBAGENT_TOOL_NAME
+          )
+            throw new Error(`工具名称冲突：${tool.name}`);
+          tools.push(tool);
         }
-        toolsByName.set(tool.name, tool);
-        subagentTools.push(tool);
+        return tools;
       }
-      const modelTools =
+      subagentTools = currentTools();
+      let toolsByName = new Map(subagentTools.map((tool) => [tool.name, tool]));
+      let modelTools =
         subagentTools.length > 0 ? toModelTools(subagentTools) : undefined;
       const systemTokens = estimateTokens(systemPrompt);
-      const toolsTokens = estimateToolsSchemaTokens(subagentTools);
-      const overheadTokens = systemTokens + toolsTokens;
-      const overheadSignature = buildOverheadSignature({
+      let toolsTokens = estimateToolsSchemaTokens(subagentTools);
+      let overheadTokens = systemTokens + toolsTokens;
+      let overheadSignature = buildOverheadSignature({
         systemTokens,
         tools: subagentTools,
         toolsTokens,
@@ -697,6 +695,17 @@ export function createSubagentOrchestrator(
           aborted = true;
           break;
         }
+        subagentTools = currentTools();
+        toolsByName = new Map(subagentTools.map((tool) => [tool.name, tool]));
+        modelTools =
+          subagentTools.length > 0 ? toModelTools(subagentTools) : undefined;
+        toolsTokens = estimateToolsSchemaTokens(subagentTools);
+        overheadTokens = systemTokens + toolsTokens;
+        overheadSignature = buildOverheadSignature({
+          systemTokens,
+          tools: subagentTools,
+          toolsTokens,
+        });
         // 本轮缓冲清零：轮边界 = 一次流式生成（与主任务「一次 sendMessage 一轮」对齐）
         roundText = "";
         roundReasoning = "";

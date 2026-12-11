@@ -1,3 +1,4 @@
+import { watch, type FSWatcher } from "node:fs";
 import {
   createMcpResourceService,
   type McpResourceService,
@@ -15,6 +16,7 @@ import {
 import type { ToolDefinition } from "@codexlike/agent-core";
 import {
   workspaceMcpKey,
+  mcpConfigIdentity,
   type WorkspaceMcpStore,
   type WorkspaceMcpSnapshot,
 } from "./workspace-mcp-store";
@@ -44,6 +46,9 @@ export interface McpServerView {
 }
 
 export interface McpService extends McpResourceService {
+  /** Semantic configuration/trust change notification, including external file edits. */
+  subscribe(listener: () => void): () => void;
+
   secretNames(workspacePath?: string): Promise<string[]>;
   setSecret(name: string, value: string, workspacePath?: string): Promise<void>;
   removeSecret(name: string, workspacePath?: string): Promise<void>;
@@ -71,7 +76,7 @@ export interface McpService extends McpResourceService {
   ): Promise<void>;
   /**
    * 任务工具工厂：内置工具在前（同名优先），MCP 启用工具随后；
-   * 交给 TaskManager 的 tools 选项，每条消息逐次解析。
+   * 交给 TaskManager 的 tools 选项，每次模型请求重新解析。
    */
   taskTools(
     builtin?: ToolDefinition[],
@@ -99,6 +104,13 @@ export function createMcpService(options: {
   callTimeoutMs?: TimeoutOption;
   /** MCP 连接建立超时毫秒：语义同上，对下一次连接（含惰性重连）生效 */
   connectTimeoutMs?: TimeoutOption;
+  /** Host-only OAuth handoff: invalidate credentials bound to this scope/config before replacement use. */
+  onConfigurationInvalidated?: (change: {
+    scope: string;
+    serverId: string;
+    previous: McpServerConfig;
+    next?: McpServerConfig;
+  }) => void;
 }): McpService {
   const { store } = options;
 
@@ -106,6 +118,12 @@ export function createMcpService(options: {
   let declarations: McpServerConfig[] = [];
   const configErrors = new Map<string, string>();
   let disabledTools = new Set<string>();
+  const listeners = new Set<() => void>();
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+  const watchers = new Map<string, FSWatcher>();
+  let stopping = false;
   const workspaces = new Map<
     string,
     { snapshot: WorkspaceMcpSnapshot; manager: McpManager }
@@ -123,9 +141,9 @@ export function createMcpService(options: {
             snapshot.workspacePath
           ) ?? text,
         servers: () =>
-          created.snapshot.trusted && !created.snapshot.error
+          !created.snapshot.error
             ? created.snapshot.servers.flatMap((server) =>
-                server.config ? [server.config] : []
+                server.config && server.approved ? [server.config] : []
               )
             : [],
         disabledTools: () =>
@@ -138,7 +156,45 @@ export function createMcpService(options: {
       entry = created;
       workspaces.set(snapshot.workspacePath, entry);
     }
+    for (const previous of entry.snapshot.servers) {
+      const next = snapshot.servers.find((server) => server.id === previous.id);
+      if (
+        previous.config &&
+        previous.approved &&
+        (!next?.approved ||
+          !next.config ||
+          snapshot.error ||
+          mcpConfigIdentity(previous.config) !== mcpConfigIdentity(next.config))
+      ) {
+        void entry.manager.retire(previous.id);
+        options.onConfigurationInvalidated?.({
+          scope: snapshot.workspacePath,
+          serverId: previous.id,
+          previous: previous.config,
+          ...(next?.config ? { next: next.config } : {}),
+        });
+      }
+    }
+    const changed =
+      mcpConfigIdentity(entry.snapshot) !== mcpConfigIdentity(snapshot);
     entry.snapshot = snapshot;
+    if (changed) notify();
+    if (!stopping && !watchers.has(snapshot.workspacePath)) {
+      try {
+        const watcher = watch(snapshot.workspacePath, (_event, name) => {
+          if (!name || name.toString() === ".mcp.json")
+            workspace(snapshot.workspacePath);
+        });
+        watcher.on("error", () => {
+          watcher.close();
+          watchers.delete(snapshot.workspacePath);
+        });
+        watcher.unref();
+        watchers.set(snapshot.workspacePath, watcher);
+      } catch {
+        /* Synchronous inspect/execute guards also cover unavailable draft directories. */
+      }
+    }
     return entry;
   }
   function safeIdentity(value: unknown, path?: string) {
@@ -172,12 +228,33 @@ export function createMcpService(options: {
     connectTimeoutMs: options.connectTimeoutMs,
   });
 
-  async function reload(): Promise<void> {
+  function blockChangedGlobalReferences() {
+    // Secret writes update the synchronous resolver before disk reload/decryption can finish.
+    // Retire now, so no old definition can issue a call in that asynchronous gap.
+    for (const previous of configs) {
+      let next: McpServerConfig | undefined;
+      try {
+        const declaration = declarations.find(
+          (config) => config.id === previous.id
+        );
+        if (declaration)
+          next =
+            options.workspaceStore?.resolveConfig(declaration) ?? declaration;
+      } catch {
+        /* A missing reference also invalidates the old connection. */
+      }
+      if (!next || mcpConfigIdentity(next) !== mcpConfigIdentity(previous))
+        void manager.retire(previous.id);
+    }
+  }
+
+  async function reload(): Promise<string[]> {
     try {
       const snapshot = await store.snapshot();
       await options.workspaceStore?.prepare().catch(() => {});
       declarations = snapshot.servers;
       configErrors.clear();
+      const previousConfigs = configs;
       configs = declarations.flatMap((config) => {
         try {
           return [options.workspaceStore?.resolveConfig(config) ?? config];
@@ -189,14 +266,46 @@ export function createMcpService(options: {
           return [];
         }
       });
+      for (const previous of previousConfigs)
+        if (
+          !configs.some(
+            (next) =>
+              next.id === previous.id &&
+              mcpConfigIdentity(next) === mcpConfigIdentity(previous)
+          )
+        ) {
+          void manager.retire(previous.id);
+          options.onConfigurationInvalidated?.({
+            scope: "global",
+            serverId: previous.id,
+            previous,
+            next: configs.find((next) => next.id === previous.id),
+          });
+        }
       disabledTools = new Set(snapshot.disabledTools);
+      return configs
+        .filter(
+          (config) =>
+            !previousConfigs.some(
+              (previous) =>
+                mcpConfigIdentity(previous) === mcpConfigIdentity(config)
+            )
+        )
+        .map((config) => config.id);
     } catch (error) {
-      // 配置不可读不是空配置：撤下工具并关闭旧连接，磁盘不动，错误交给设置页重试。
+      // Fail closed for new operations while preserving results already issued to the old configs.
+      for (const previous of configs) {
+        void manager.retire(previous.id);
+        options.onConfigurationInvalidated?.({
+          scope: "global",
+          serverId: previous.id,
+          previous,
+        });
+      }
       configs = [];
       declarations = [];
       configErrors.clear();
       disabledTools.clear();
-      await manager.close();
       throw error;
     }
   }
@@ -261,12 +370,14 @@ export function createMcpService(options: {
   const resourceKey = (id: string) => "mcp-resources:" + id;
   function resourceSource(id: string, path?: string): ResourceSource {
     const entry = path ? workspace(path) : undefined;
-    if (entry?.snapshot.error) throw new Error("工作区配置无效，无法访问资源");
+    if (entry?.snapshot.error && entry.snapshot.servers.length === 0)
+      throw new Error("工作区配置无效，无法访问资源");
     const declaration = entry?.snapshot.servers.find(
       (server) => server.id === id
     );
     if (declaration) {
-      if (!entry!.snapshot.trusted) throw new Error("工作区配置尚未信任");
+      if (entry!.snapshot.error || !declaration.approved)
+        throw new Error("工作区配置尚未信任或已失效");
       if (!declaration.config)
         throw new Error(declaration.error ?? "工作区配置无效");
       return {
@@ -279,6 +390,7 @@ export function createMcpService(options: {
     const config = configs.find((server) => server.id === id);
     if (
       !config ||
+      entry?.snapshot.shadowedNames?.includes(config.name) ||
       entry?.snapshot.servers.some((server) => server.name === config.name)
     )
       throw new Error("MCP 服务器不属于此工作区或已被覆盖");
@@ -320,7 +432,9 @@ export function createMcpService(options: {
         ) ?? value
       );
     },
-    reload,
+    async reload() {
+      await reload();
+    },
     source: resourceSource,
     enabled: resourcesEnabled,
     async setEnabled(id, enabled, path) {
@@ -339,6 +453,12 @@ export function createMcpService(options: {
     },
   });
   return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     async secretNames(path) {
       if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
       await options.workspaceStore.prepare(path);
@@ -348,22 +468,22 @@ export function createMcpService(options: {
       if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
       await options.workspaceStore.setSecret(name, value, path);
       if (path) {
-        const entry = workspace(path);
-        if (entry) await entry.manager.close();
+        workspace(path);
       } else {
-        await reload();
-        await manager.close();
+        blockChangedGlobalReferences();
+        const changed = await reload();
+        await Promise.all(changed.map((id) => manager.connect(id)));
       }
     },
     async removeSecret(name, path) {
       if (!options.workspaceStore) throw new Error("私有凭据存储不可用");
       await options.workspaceStore.removeSecret(name, path);
       if (path) {
-        const entry = workspace(path);
-        if (entry) await entry.manager.close();
+        workspace(path);
       } else {
-        await reload();
-        await manager.close();
+        blockChangedGlobalReferences();
+        const changed = await reload();
+        await Promise.all(changed.map((id) => manager.connect(id)));
       }
     },
     ...resource.service,
@@ -372,9 +492,10 @@ export function createMcpService(options: {
         await options.workspaceStore?.prepare(workspacePath).catch(() => {});
       await reload();
       const entry = workspacePath ? workspace(workspacePath) : undefined;
-      const overrides = new Set(
-        entry?.snapshot.servers.map((server) => server.name)
-      );
+      const overrides = new Set([
+        ...(entry?.snapshot.shadowedNames ?? []),
+        ...(entry?.snapshot.servers.map((server) => server.name) ?? []),
+      ]);
       const servers: McpServerView[] = await Promise.all(
         declarations.map(async (config) => ({
           ...(await viewOf(config)),
@@ -387,7 +508,9 @@ export function createMcpService(options: {
                 workspaceMcpKey(workspacePath) + "\0" + resourceKey(config.id)
               )
             ),
-          overridden: overrides.has(config.name) || !!entry?.snapshot.error,
+          overridden:
+            overrides.has(config.name) ||
+            (!!entry?.snapshot.error && entry.snapshot.servers.length === 0),
         }))
       );
       if (entry)
@@ -433,6 +556,7 @@ export function createMcpService(options: {
                   name: server.name,
                   id: server.id,
                   error: server.error,
+                  approved: server.approved,
                   config: server.displayConfig ?? null,
                 })),
               },
@@ -453,11 +577,19 @@ export function createMcpService(options: {
       await options.workspaceStore.prepare(path).catch(() => {});
       options.workspaceStore.trust(path, digest, accepted);
       const entry = workspace(path)!;
-      await entry.manager.close();
       if (accepted)
         await Promise.all(
           entry.snapshot.servers.flatMap((server) =>
-            server.config ? [entry.manager.connect(server.id)] : []
+            server.config &&
+            server.approved &&
+            !entry.manager
+              .states()
+              .some(
+                (state) =>
+                  state.serverId === server.id && state.status === "connected"
+              )
+              ? [entry.manager.connect(server.id)]
+              : []
           )
         );
     },
@@ -479,7 +611,7 @@ export function createMcpService(options: {
           .find((state) => state.serverId === id)
           ?.tools.map((tool) => tool.name) ?? [];
       const config = await store.updateServer(id, input, toolNames);
-      await manager.disconnect(id);
+      void manager.retire(id);
       await reload();
       await manager.connect(id);
       return viewOf(config);
@@ -487,7 +619,7 @@ export function createMcpService(options: {
 
     async removeServer(id) {
       await reload();
-      await manager.disconnect(id);
+      void manager.retire(id);
       await store.removeServer(id);
       await reload();
     },
@@ -498,7 +630,11 @@ export function createMcpService(options: {
         await options.workspaceStore?.prepare(workspacePath).catch(() => {});
       const entry = workspacePath ? workspace(workspacePath) : undefined;
       if (entry?.snapshot.servers.some((server) => server.id === id)) {
-        if (!entry.snapshot.trusted || entry.snapshot.error)
+        if (
+          !entry.snapshot.servers.find((server) => server.id === id)
+            ?.approved ||
+          entry.snapshot.error
+        )
           throw new Error("请先确认信任工作区配置");
         const config = entry.snapshot.servers.find(
           (server) => server.id === id
@@ -530,7 +666,7 @@ export function createMcpService(options: {
       const entry = workspacePath ? workspace(workspacePath) : undefined;
       if (workspacePath !== undefined) {
         if (
-          !entry?.snapshot.trusted ||
+          !entry ||
           !entry.manager
             .states()
             .some((state) => state.tools.some((tool) => tool.name === toolName))
@@ -548,9 +684,10 @@ export function createMcpService(options: {
 
     taskTools(builtin = [], workspacePath) {
       const entry = workspacePath ? workspace(workspacePath) : undefined;
-      const shadowed = new Set(
-        entry?.snapshot.servers.map((server) => server.name)
-      );
+      const shadowed = new Set([
+        ...(entry?.snapshot.shadowedNames ?? []),
+        ...(entry?.snapshot.servers.map((server) => server.name) ?? []),
+      ]);
       const globalIds = new Set(
         configs
           .filter((config) => !shadowed.has(config.name))
@@ -562,13 +699,13 @@ export function createMcpService(options: {
           .filter((state) => globalIds.has(state.serverId))
           .flatMap((state) => state.tools.map((tool) => tool.name))
       );
-      const globalTools = entry?.snapshot.error
-        ? []
-        : safeTools(manager, workspacePath).filter((tool) =>
-            allowedNames.has(tool.name)
-          );
+      const globalTools = safeTools(manager, workspacePath).filter(
+        (tool) =>
+          allowedNames.has(tool.name) &&
+          !(entry?.snapshot.error && entry.snapshot.servers.length === 0)
+      );
       const workspaceTools =
-        entry?.snapshot.trusted && !entry.snapshot.error
+        entry && !entry.snapshot.error
           ? safeTools(entry.manager, workspacePath)
           : [];
       const sources: ResourceSource[] = [];
@@ -595,7 +732,17 @@ export function createMcpService(options: {
       const counts = new Map<string, number>();
       for (const tool of mcpTools)
         counts.set(tool.name, (counts.get(tool.name) ?? 0) + 1);
-      const approvedDigest = entry?.snapshot.digest;
+      const workspaceToolNames = new Set(
+        workspaceTools.map((tool) => tool.name)
+      );
+      const globalToolServers = new Map(
+        configs.flatMap((config) =>
+          (
+            manager.states().find((state) => state.serverId === config.id)
+              ?.tools ?? []
+          ).map((tool) => [tool.name, config.name] as const)
+        )
+      );
       return [
         ...builtin,
         ...mcpTools
@@ -622,9 +769,22 @@ export function createMcpService(options: {
                 ? workspace(workspacePath)
                 : undefined;
               if (
-                workspaceTools.includes(tool) &&
-                (!current?.snapshot.trusted ||
-                  current.snapshot.digest !== approvedDigest)
+                (workspaceToolNames.has(tool.name) &&
+                  !safeTools(current!.manager, workspacePath).some(
+                    (candidate) => candidate.name === tool.name
+                  )) ||
+                (!workspaceToolNames.has(tool.name) &&
+                  current?.snapshot.error &&
+                  current.snapshot.servers.length === 0) ||
+                (!workspaceToolNames.has(tool.name) &&
+                  !!globalToolServers.get(tool.name) &&
+                  (current?.snapshot.shadowedNames?.includes(
+                    globalToolServers.get(tool.name)!
+                  ) ||
+                    current?.snapshot.servers.some(
+                      (server) =>
+                        server.name === globalToolServers.get(tool.name)
+                    )))
               )
                 return { isError: true, output: "工作区配置已变化或尚未信任" };
               try {
@@ -654,10 +814,20 @@ export function createMcpService(options: {
         (options.workspaceStore?.workspaces() ?? []).map(async (path) => {
           await options.workspaceStore?.prepare(path).catch(() => {});
           const entry = workspace(path)!;
-          if (entry.snapshot.trusted && !entry.snapshot.error)
+          if (!entry.snapshot.error)
             await Promise.all(
               entry.snapshot.servers.flatMap((server) =>
-                server.config ? [entry.manager.connect(server.id)] : []
+                server.config &&
+                server.approved &&
+                !entry.manager
+                  .states()
+                  .some(
+                    (state) =>
+                      state.serverId === server.id &&
+                      state.status === "connected"
+                  )
+                  ? [entry.manager.connect(server.id)]
+                  : []
               )
             );
         })
@@ -665,6 +835,10 @@ export function createMcpService(options: {
     },
 
     async shutdown() {
+      stopping = true;
+      for (const watcher of watchers.values()) watcher.close();
+      watchers.clear();
+      listeners.clear();
       await manager.close();
       await Promise.all(
         [...workspaces.values()].map((entry) => entry.manager.close())

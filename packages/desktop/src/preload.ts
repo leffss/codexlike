@@ -282,6 +282,13 @@ const api: CodexLikeApi = {
     setView: (view) => ipcRenderer.invoke(IPC.launchState.setView, view),
   },
   mcp: {
+    onChanged: (listener) => {
+      const handle = () => listener();
+      ipcRenderer.on(IPC.mcp.changed, handle);
+      return () => {
+        ipcRenderer.removeListener(IPC.mcp.changed, handle);
+      };
+    },
     secretNames: (path) => ipcRenderer.invoke(IPC.mcp.secretNames, path),
     setSecret: (name, value, path) =>
       ipcRenderer.invoke(IPC.mcp.setSecret, name, value, path),

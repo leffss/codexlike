@@ -35,3 +35,12 @@
 - 09 的资源工具 op(context) 还需 `elicit: context.requestMcpElicitation` 才可接入任务表单；generation 由 manager 权威覆盖。UI 资源预览没有运行任务 owner 时应拒绝，不能从当前选中任务补归属。本票没有复制资源/认证实现。
 
 - 表单 Electron 现还实测 oneOf 空字符串 enum/default 不与占位项混淆，多选默认及追加选项、boolean false/整数默认值，并核对提交后的只读历史真实值；同场景 modern/legacy 均过。新增字段应沿同一真实填写/提交路径扩展，不能只查 DOM 属性。
+
+### 06 → 15 衔接（2026-12-11）
+
+- 新 `mcp-live-switch.mjs` 可用 `MCP_HTTP_ERA=modern` 或默认 legacy 运行；真实 Electron 中保持 main/child HTTP 操作在途，经设置页确认外部 URL/工具表变化，验证同一 main 消息和同一次 child run 下一模型请求更新能力、原结果保留、不重放、稳定服务器继续可用、快速无效→修复及删除通知。已纳入根/desktop scripts 和 desktop `test:e2e:all`。
+- `mcp-workspace.mjs` 保留两目录、主子代理、相对 stdio、初始拒绝/信任和重启回归；`mcp-secrets.mjs` 保留真实 DPAPI 更新/删除/重启回归。service/client 单测还覆盖 affected-only 秘密更新、连接代次排空、发现中取消、同名全局调用守卫及未信任覆盖项删除后重启不回退。
+- watcher 是目录级 `fs.watch`（兼容原子文件替换），执行/工具发现入口同时同步 inspect 兜住 watcher 事件到达前的调用。工作区信任采用语义 JSON 摘要，保留数组顺序、忽略空白及任意对象键顺序；变化文件中仍匹配已批准 runtime config 的服务器保持可用，拒绝新变化不撤销未变化服务器。
+- 已观察名称以本机 `shadows` 持久化：删除声明/文件不会恢复同名全局工具。全文件语法无效时，已知覆盖名被隔离，其余全局服务继续；从未成功解析且无法识别覆盖名的全文件错误保守阻止该工作区全局能力。OAuth 实际登录/刷新与授权方字段归07/08，06只提供 scope-aware invalidation 接缝，不能据此宣称 OAuth 已验收。
+
+- 06×09组合新增 `mcp-live-resources.test.ts`（modern/legacy）：首次只读请求在途，稳定服务器仍可读，修改/信任目标后才释放旧连接传输错误，原操作明确失败且新地址未收到重试，新独立读取成功。资源服务捕获宿主manager/generation并在外层有限重试前复核；不能仅依靠每次manager.request内的lease，否则两次调用之间仍可能迁移地址/账号。
