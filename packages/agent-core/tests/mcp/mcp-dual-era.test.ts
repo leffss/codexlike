@@ -1,4 +1,5 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { Server } from "node:http";
 import { createMcpManager } from "../../src/mcp/manager";
 import { runTool } from "../../src/tools/registry";
 import { fileURLToPath } from "node:url";
@@ -621,3 +622,120 @@ it.each([
     else expect(result.output).toContain("outputSchema");
   }
 );
+
+it.each(["tool", "request"])(
+  "retiring a server blocks stale calls, preserves its in-flight %s result and allows replacement independently",
+  async (operation) => {
+    let release!: () => void;
+    let arrived!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const peer = await startHttpMcpFixture({
+      era: "modern",
+      onCall: async () => {
+        arrived();
+        await gate;
+      },
+    });
+    cleanup.push(() => peer.close());
+    const replacement = await startHttpMcpFixture({ era: "modern" });
+    cleanup.push(() => replacement.close());
+    let url = peer.url;
+    const manager = createMcpManager({
+      servers: () => [
+        {
+          id: "live",
+          name: "live",
+          type: "http",
+          url,
+          command: "",
+          args: [],
+          env: {},
+        },
+      ],
+    });
+    cleanup.push(() => manager.close());
+    const context = {
+      workspacePath: process.cwd(),
+      taskId: "live-task",
+      approvalMode: "full-access" as const,
+    };
+    await manager.connect("live");
+    const old = manager.tools()[0]!;
+    const pending =
+      operation === "tool"
+        ? runTool(old, { text: "original" }, context)
+        : manager.request(
+            "live",
+            "tools/call",
+            { name: "echo", arguments: { text: "original" } },
+            { timeout: 1000 }
+          );
+    await started;
+    try {
+      const drained = manager.retire("live");
+      url = replacement.url;
+      await manager.connect("live");
+      expect((await runTool(old, { text: "stale" }, context)).isError).toBe(
+        true
+      );
+      expect(
+        await runTool(manager.tools()[0]!, { text: "new" }, context)
+      ).toEqual({ output: "http echo: new", isError: false });
+      release();
+      if (operation === "tool")
+        expect(await pending).toEqual({
+          output: "http echo: original",
+          isError: false,
+        });
+      else
+        expect(await pending).toMatchObject({
+          content: [{ type: "text", text: "http echo: original" }],
+        });
+      await drained;
+      expect(
+        peer.requests.filter(
+          (request: { rpc?: { method: string } }) =>
+            request.rpc?.method === "tools/call"
+        )
+      ).toHaveLength(1);
+    } finally {
+      release();
+    }
+  }
+);
+
+it("local HTTP peers recover when Windows allocates a fetch-blocked ephemeral port", async () => {
+  // OS address allocation is the boundary: do not actually reserve a globally fixed test port.
+  const address = vi
+    .spyOn(Server.prototype, "address")
+    .mockReturnValueOnce({ address: "127.0.0.1", family: "IPv4", port: 10080 });
+  let peer;
+  try {
+    peer = await startHttpMcpFixture({ era: "modern" });
+  } finally {
+    address.mockRestore();
+  }
+  cleanup.push(() => peer.close());
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "safe",
+        name: "safe",
+        type: "http",
+        url: peer.url,
+        command: "",
+        args: [],
+        env: {},
+      },
+    ],
+  });
+  cleanup.push(() => manager.close());
+  const state = await manager.connect("safe");
+  expect(state.status, state.error ?? "").toBe("connected");
+  expect(peer.requests[0]?.rpc?.method).toBe("server/discover");
+});

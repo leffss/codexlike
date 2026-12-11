@@ -14,6 +14,8 @@ export async function startHttpMcpFixture({
   resourceText = "resource fixture",
   resourceMode = "normal",
   resourceDelayMs = 200,
+  onCall,
+  onResourceRead,
 } = {}) {
   const requests = [];
   let calls = 0;
@@ -156,6 +158,7 @@ export async function startHttpMcpFixture({
       };
     } else if (message.method === "tools/call") {
       calls++;
+      await onCall?.(message);
       if (mode === "tool-rpc-error") {
         res.writeHead(200, { "content-type": "application/json" }).end(
           JSON.stringify({
@@ -204,11 +207,12 @@ export async function startHttpMcpFixture({
             nextCursor: "second",
           };
     } else if (message.method === "resources/read") {
-      resourceReads++;
+      const attempt = ++resourceReads;
       resourceStarted();
+      await onResourceRead?.(message, attempt);
       if (
         resourceMode === "disconnect" ||
-        (resourceMode === "once-disconnect" && resourceReads === 1)
+        (resourceMode === "once-disconnect" && attempt === 1)
       ) {
         req.socket.destroy();
         return;
@@ -221,7 +225,7 @@ export async function startHttpMcpFixture({
             uri: message.params.uri,
             text:
               typeof resourceText === "function"
-                ? resourceText(resourceReads)
+                ? resourceText(attempt)
                 : resourceText,
           },
         ],
@@ -290,7 +294,13 @@ export async function startHttpMcpFixture({
     else
       res.writeHead(200, { "content-type": "application/json" }).end(envelope);
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  // Windows listen(0) can allocate a WHATWG fetch-denied port (highest: 10080).
+  // Allocate a usable fixture endpoint; a denied port fails before any HTTP request arrives.
+  for (;;) {
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    if (server.address().port > 10080) break;
+    await new Promise((resolve) => server.close(resolve));
+  }
   return {
     url: `http://127.0.0.1:${server.address().port}/mcp`,
     requests,

@@ -335,7 +335,7 @@ describe("McpManager 并发生命周期（真实 stdio）", () => {
     expect(recordedPids(directory).filter(alive)).toEqual([]);
   });
 
-  it.each(["disconnect", "close", "remove"] as const)(
+  it.each(["disconnect", "close", "remove", "retire"] as const)(
     "%s 在发现进行中生效：迟到连接不能复活，仍可显式重新连接",
     async (operation) => {
       const { directory, manager, servers } = lifecycle();
@@ -345,7 +345,11 @@ describe("McpManager 并发生命周期（真实 stdio）", () => {
       const config = servers[0]!;
       if (operation === "remove") servers.splice(0);
       const closing =
-        operation === "close" ? manager.close() : manager.disconnect("srv-1");
+        operation === "close"
+          ? manager.close()
+          : operation === "retire"
+            ? manager.retire("srv-1")
+            : manager.disconnect("srv-1");
       writeFileSync(join(directory, "release"), "release");
       await closing;
       const state = await pending;
@@ -361,7 +365,7 @@ describe("McpManager 并发生命周期（真实 stdio）", () => {
     }
   );
 
-  it.each(["disconnect", "close"] as const)(
+  it.each(["disconnect", "close", "retire"] as const)(
     "%s 后缓存的工具不能惰性复活连接",
     async (operation) => {
       const { directory, manager } = lifecycle();
@@ -370,6 +374,7 @@ describe("McpManager 并发生命周期（真实 stdio）", () => {
         .tools()
         .find((tool) => tool.name === "mcp_fake_echo")!;
       if (operation === "close") await manager.close();
+      else if (operation === "retire") await manager.retire("srv-1");
       else await manager.disconnect("srv-1");
 
       const result = await echo.execute({ text: "late" }, context);

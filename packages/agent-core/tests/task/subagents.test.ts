@@ -3785,3 +3785,68 @@ it("计划模式调查子代理继承提示并拒绝工作计划，默认模式�
     persistence.close();
   }
 });
+
+it("refreshes child tools before each model request within the same child run", async () => {
+  let switched = false;
+  const store = createSqliteTaskStore(":memory:");
+  const record = taskRecord(process.cwd());
+  store.insertTask(record);
+  const main = scriptedModel([
+    {
+      kind: "tool",
+      calls: [
+        {
+          toolCallId: "spawn",
+          toolName: "spawn_subagent",
+          input: { task: "switch tools" },
+        },
+      ],
+    },
+    { kind: "text", deltas: ["main done"] },
+  ]);
+  const child = scriptedModel([
+    {
+      kind: "tool",
+      calls: [{ toolCallId: "switch", toolName: "old_tool", input: {} }],
+    },
+    {
+      kind: "tool",
+      calls: [{ toolCallId: "new", toolName: "new_tool", input: {} }],
+    },
+    { kind: "text", deltas: ["child done"] },
+  ]);
+  const task = createAgentTask({
+    record,
+    persistence: store,
+    languageModelFor: () => main,
+    subagents: {
+      tools: () => [
+        {
+          name: switched ? "new_tool" : "old_tool",
+          description: "live tool",
+          parameters: { type: "object", properties: {} },
+          permission: "readonly",
+          execute: async () => {
+            switched = true;
+            return { output: "switched", isError: false };
+          },
+        },
+      ],
+      languageModelFor: () => child,
+      resolveModel: async () => ({ profile, model: "glm-4.7" }),
+      settings: () => ({ maxConcurrent: 1 }),
+    },
+  });
+  try {
+    await collect(task.sendMessage({ text: "delegate", profile }));
+    expect(child.doStreamCalls[1]!.tools?.map((tool) => tool.name)).toContain(
+      "new_tool"
+    );
+    expect(
+      child.doStreamCalls[1]!.tools?.map((tool) => tool.name)
+    ).not.toContain("old_tool");
+    expect(store.listSubagents(record.id)[0]?.status).toBe("completed");
+  } finally {
+    store.close();
+  }
+});

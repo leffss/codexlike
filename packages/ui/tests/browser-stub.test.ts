@@ -23,13 +23,14 @@ const stub = window.codexlike as unknown as Record<
 const NON_API_NAMESPACES = new Set(["taskEvents"]);
 
 /** IPC 表键与 preload API 方法名不同的方法（表键 -> stub API 名）：
- * 事件订阅两组（表用事件名、API 用 on* 前缀）与 git 提交消息生成器 */
+ * 事件订阅（表用事件名、API 用 on* 前缀）与 git 提交消息生成器 */
 const METHOD_ALIASES: Record<string, string> = {
   "windowControls.stateChanged": "onStateChanged",
   "application.startupChanged": "onStartupState",
   "application.exitChanged": "onExitState",
   "git.commitMessage": "generateCommitMessage",
   "traySettings.changed": "onLaunchAtLoginChanged",
+  "mcp.changed": "onChanged",
   "voice.progress": "onProgress",
   "notifications.navigation": "onNavigate",
   // 终端字节流专用通道（ADR 0033 票03）：表用事件名、API 用 on* 前缀

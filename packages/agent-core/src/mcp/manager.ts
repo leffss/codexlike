@@ -60,8 +60,12 @@ export interface McpManager {
   connect(serverId: string): Promise<McpServerState>;
   /** 主动断开指定 server（设置页删除/重连前调用）；未知 id 忽略 */
   disconnect(serverId: string): Promise<void>;
+  /** Stop accepting operations synchronously; close the old connection after logical operations drain. */
+  retire(serverId: string): Promise<void>;
   /** 全部已配置 server 的状态快照（从未连接过的为 disconnected） */
   states(): McpServerState[];
+  /** Host-only token for a server configuration lifetime; capture across bounded read recovery. */
+  generation(serverId: string): number;
   /**
    * 可用工具，适配为 ToolDefinition（内部再防一次撞名：后发现的跳过）。
    * 断线 server 的工具按「最后已知列表」保留：调用时惰性自动重连（工单 12 的重连策略），
@@ -107,6 +111,8 @@ interface Connection {
 
 /** 每个 server 的管理簿记：活动连接 + 最后已知工具 + 最近错误 */
 interface Entry {
+  active: number;
+  drained?: () => void;
   connection: Connection | null;
   pending: Promise<Connection> | null;
   abort: AbortController | null;
@@ -183,6 +189,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
 
   /** serverId → 管理簿记（断线不清除，保留最后已知工具） */
   const entries = new Map<string, Entry>();
+  const generations = new Map<string, number>();
+  const retired = new Map<Entry, Promise<void>>();
 
   function entryOf(serverId: string): Entry {
     let entry = entries.get(serverId);
@@ -192,7 +200,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         pending: null,
         abort: null,
         closing: null,
-        generation: 0,
+        generation: generations.get(serverId) ?? 0,
+        active: 0,
         enabled: false,
         tools: [],
         status: "disconnected",
@@ -393,7 +402,43 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     return cleanup;
   }
 
+  async function lease(config: McpServerConfig, entry: Entry) {
+    const connection = await ensureConnection(config, entry);
+    if (!entry.enabled || entries.get(config.id) !== entry)
+      throw new Error(`MCP server「${config.name}」配置已变化`);
+    entry.active++;
+    return {
+      connection,
+      release() {
+        entry.active--;
+        if (entry.active === 0) entry.drained?.();
+      },
+    };
+  }
+
   return {
+    generation(serverId) {
+      return entryOf(serverId).generation;
+    },
+    retire(serverId) {
+      const entry = entries.get(serverId);
+      if (!entry) return Promise.resolve();
+      entries.delete(serverId);
+      generations.set(serverId, entry.generation + 1);
+      entry.enabled = false;
+      entry.abort?.abort();
+      const drained =
+        entry.active === 0
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              entry.drained = resolve;
+            });
+      const cleanup = drained
+        .then(() => disconnectEntry(entry))
+        .finally(() => retired.delete(entry));
+      retired.set(entry, cleanup);
+      return cleanup;
+    },
     async connect(serverId) {
       const config = options.servers().find((server) => server.id === serverId);
       if (config === undefined) {
@@ -463,18 +508,25 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       const config = options.servers().find((server) => server.id === serverId);
       if (!config) throw new Error(`MCP server ${serverId} 不存在`);
       const entry = entryOf(serverId);
-      const connection = await ensureConnection(config, entry);
-      return connection.client.request(method, params, {
-        ...requestOptions,
-        redact: options.redact,
-        owner: requestOptions.owner
-          ? { ...requestOptions.owner, generation: entry.generation }
-          : undefined,
-      });
+      const held = await lease(config, entry);
+      try {
+        return await held.connection.client.request(method, params, {
+          ...requestOptions,
+          redact: options.redact,
+          owner: requestOptions.owner
+            ? { ...requestOptions.owner, generation: entry.generation }
+            : undefined,
+        });
+      } finally {
+        held.release();
+      }
     },
 
     async close() {
-      await Promise.all([...entries.values()].map(disconnectEntry));
+      await Promise.all(
+        [...entries.values(), ...retired.keys()].map(disconnectEntry)
+      );
+      await Promise.all(retired.values());
     },
   };
 
@@ -495,6 +547,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         // 解析一次供调用与超时错误消息共用（错误里报告的秒数 = 实际生效值）
         const callTimeoutMs = resolveCallTimeoutMs();
         let sent = false;
+        let held: Awaited<ReturnType<typeof lease>> | undefined;
         try {
           // 惰性自动重连：连接断开（server 崩溃/重启）时先重建，再转发调用
           const entry = entryOf(config.id);
@@ -508,9 +561,9 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             .find((server) => server.id === config.id);
           if (currentConfig === undefined)
             throw new Error(`MCP server「${config.name}」已删除`);
-          const connection = await ensureConnection(currentConfig, entry);
+          held = await lease(currentConfig, entry);
           sent = true;
-          const result = await connection.client.request(
+          const result = await held.connection.client.request(
             "tools/call",
             { name: discovered.originalName, arguments: asRecord(args) },
             {
@@ -547,6 +600,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             ),
             isError: true,
           };
+        } finally {
+          held?.release();
         }
       },
     };

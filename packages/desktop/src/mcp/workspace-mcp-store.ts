@@ -13,6 +13,7 @@ export interface WorkspaceMcpDeclaration {
   config: McpServerConfig | null;
   error: string | null;
   displayConfig?: McpServerConfig | null;
+  approved?: boolean;
 }
 export interface WorkspaceMcpSnapshot {
   workspacePath: string;
@@ -20,10 +21,14 @@ export interface WorkspaceMcpSnapshot {
   trusted: boolean;
   error: string | null;
   servers: WorkspaceMcpDeclaration[];
+  /** Previously observed names remain barriers after a declaration/file is deleted. */
+  shadowedNames?: string[];
 }
 interface State {
   trusted: Record<string, string>;
   disabledTools: string[];
+  approved?: Record<string, Record<string, string>>;
+  shadows?: Record<string, string[]>;
 }
 
 /** Canonical runtime directory, never project/origin identity. */
@@ -36,6 +41,16 @@ export function workspaceMcpKey(path: string): string {
   }
   return process.platform === "win32" ? canonical.toLowerCase() : canonical;
 }
+/** Stable semantic identity: arrays retain order, object property order does not. */
+export function mcpConfigIdentity(value: unknown): string {
+  return JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).sort(([a], [b]) => a.localeCompare(b))
+        )
+      : item
+  );
+}
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** Disk declarations remain the authority; this file stores only content approvals and local preferences. */
@@ -47,6 +62,7 @@ export function createWorkspaceMcpStore(options: {
   const owner = (path?: string) =>
     path === undefined ? "global" : workspaceMcpKey(path);
   const sensitive = new Map<string, Set<string>>();
+  const observed = new Map<string, Set<string>>();
   const file = join(options.dir, "mcp-workspace-state.json");
   const load = (): State =>
     readJsonFile(file, { trusted: {}, disabledTools: [] });
@@ -99,12 +115,18 @@ export function createWorkspaceMcpStore(options: {
   }
   function inspect(path: string): WorkspaceMcpSnapshot {
     const workspacePath = workspaceMcpKey(path);
+    const state = load();
+    const shadows =
+      observed.get(workspacePath) ??
+      new Set(state.shadows?.[workspacePath] ?? []);
+    observed.set(workspacePath, shadows);
     const result: WorkspaceMcpSnapshot = {
       workspacePath,
       digest: "",
       trusted: false,
       error: null,
       servers: [],
+      shadowedNames: [...shadows],
     };
     let raw: string;
     try {
@@ -115,6 +137,13 @@ export function createWorkspaceMcpStore(options: {
       else if (load().trusted[workspacePath])
         result.error =
           "已信任的工作区 .mcp.json 已删除；请恢复配置或拒绝原信任";
+      if (shadows.size) result.error ??= "工作区 .mcp.json 已删除；请恢复配置";
+      result.servers = [...shadows].map((name) => ({
+        name,
+        id: `workspace-${hash(workspacePath + "\0" + name)}`,
+        config: null,
+        error: result.error,
+      }));
       return result;
     }
     result.digest = hash(raw);
@@ -139,6 +168,7 @@ export function createWorkspaceMcpStore(options: {
       )
         throw new Error(".mcp.json 的 mcpServers 必须是对象");
       for (const [name, value] of Object.entries(document.mcpServers)) {
+        shadows.add(name);
         const id = `workspace-${hash(workspacePath + "\0" + name)}`;
         try {
           if (!value || typeof value !== "object" || Array.isArray(value))
@@ -191,11 +221,40 @@ export function createWorkspaceMcpStore(options: {
           });
         }
       }
-      result.digest = hash(raw + "\0" + JSON.stringify(result.servers));
-      result.trusted = load().trusted[workspacePath] === result.digest;
+      result.digest = hash(
+        mcpConfigIdentity(document) +
+          "\0" +
+          mcpConfigIdentity(
+            [...result.servers].sort((a, b) => a.name.localeCompare(b.name))
+          )
+      );
+      result.trusted = state.trusted[workspacePath] === result.digest;
+      for (const server of result.servers)
+        server.approved =
+          result.trusted ||
+          (!!server.config &&
+            state.approved?.[workspacePath]?.[server.name] ===
+              hash(mcpConfigIdentity(server.config)));
+      result.shadowedNames = [...shadows];
     } catch (error) {
       result.error =
         error instanceof Error ? error.message : "工作区配置 JSON 无效";
+      result.servers = [...shadows].map((name) => ({
+        name,
+        id: `workspace-${hash(workspacePath + "\0" + name)}`,
+        config: null,
+        error: result.error,
+      }));
+    }
+    const names = [...shadows].sort();
+    if (
+      mcpConfigIdentity(names) !==
+      mcpConfigIdentity([...(state.shadows?.[workspacePath] ?? [])].sort())
+    ) {
+      const current = load();
+      current.shadows ??= {};
+      current.shadows[workspacePath] = names;
+      writeJsonFile(file, current);
     }
     return result;
   }
@@ -296,11 +355,37 @@ export function createWorkspaceMcpStore(options: {
       )
         throw new Error("请先修复工作区配置问题");
       const state = load();
-      if (accepted) state.trusted[snapshot.workspacePath] = digest;
-      else delete state.trusted[snapshot.workspacePath];
+      state.approved ??= {};
+      state.shadows ??= {};
+      state.shadows[snapshot.workspacePath] = [
+        ...(observed.get(snapshot.workspacePath) ?? []),
+      ];
+      if (accepted) {
+        state.trusted[snapshot.workspacePath] = digest;
+        state.approved[snapshot.workspacePath] = Object.fromEntries(
+          snapshot.servers
+            .filter((server) => server.config)
+            .map((server) => [
+              server.name,
+              hash(mcpConfigIdentity(server.config)),
+            ])
+        );
+      } else {
+        delete state.trusted[snapshot.workspacePath];
+        if (snapshot.trusted) delete state.approved[snapshot.workspacePath];
+      }
       writeJsonFile(file, state);
     },
-    workspaces: () => Object.keys(load().trusted),
+    workspaces: () => {
+      const state = load();
+      return [
+        ...new Set([
+          ...Object.keys(state.trusted),
+          ...Object.keys(state.approved ?? {}),
+          ...Object.keys(state.shadows ?? {}),
+        ]),
+      ];
+    },
     disabledTools: () => load().disabledTools,
     setToolEnabled(name: string, enabled: boolean) {
       const state = load();

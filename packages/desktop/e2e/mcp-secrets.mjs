@@ -22,7 +22,12 @@ import {
 } from "./helpers.mjs";
 const tokens = ["workspace-a-private-fixture", "workspace-b-private-fixture"];
 const peers = await Promise.all(
-  tokens.map((token) => startHttpMcpFixture({ token: `Bearer ${token}` }))
+  tokens.map((token) =>
+    startHttpMcpFixture({
+      token: `Bearer ${token}`,
+      era: process.env.MCP_HTTP_ERA ?? "legacy",
+    })
+  )
 );
 const homeDir = mkdtempSync(join(tmpdir(), "codexlike-e2e-mcp-secrets-"));
 const paths = [join(homeDir, "a"), join(homeDir, "b")];

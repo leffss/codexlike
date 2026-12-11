@@ -164,6 +164,9 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
 
   useEffect(() => {
     void refresh();
+    return window.codexlike.mcp.onChanged?.(() => {
+      void refresh();
+    });
   }, [refresh]);
 
   async function addServer() {
@@ -353,7 +356,9 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
           <p>
             {workspace.trusted
               ? "已信任当前内容"
-              : "尚未信任；不会启动进程、连接远端或登录"}
+              : workspace.servers.some((server) => server.approved)
+                ? "配置已变化；受影响服务器等待信任，未变化服务器可继续使用"
+                : "尚未信任；不会启动进程、连接远端或登录"}
           </p>
           {workspace.error && <p role="alert">{workspace.error}</p>}
           {workspace.digest && (
