@@ -28,6 +28,13 @@
 
 ## Comments
 
+### 07 → 15 衔接（2026-12-11）
+
+- OAuth 登录的本地协议夹具是 `agent-core/tests/mcp/fixtures/oauth-server.mjs`；`mcp-oauth.test.ts` 验证双协议客户端、PKCE/resource、严格 metadata issuer 与 callback state/iss/精确路由、OIDC issuer 扩展、注册/预注册、403 scope 续接、范围隔离、人等候停钟、任务/子代理停止和晚到回调。desktop 同名测试经公开 service 验证全局共享/工作区同名覆盖隔离、加密独立命名空间、损坏/不可用不覆盖、返回内容脱敏。
+- `pnpm test:e2e:mcp-oauth`（先全仓 build）是双协议 Electron 场景：设置登录/DCR/预注册秘密输入、拒绝/取消、本机回调、任务调用、主任务与子代理停止、双工作区并发账户。`MCP_OAUTH_REAL_BROWSER=1` 的本地服务登录已在真实 Windows 系统浏览器完成；常规回归捕获本地授权 URL 后由夹具完成授权，不能把捕获路径声称为真机打开证据。
+- CIMD 只接受用户实际配置的已托管 HTTPS 文档 URL（匹配 client_id/client_name/固定回调），没有虚构公共客户端身份；未配置时按预注册 / DCR 支持情况走可用路径或明确提示缺少 Client ID。自动测试不注册真实个人账号，不验证真实 SaaS OAuth、刷新/退出/重启恢复（后者归 08）。
+- 07 核对的主规范：[Authorization](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization)、[Discovery](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/authorization-server-discovery)、[Registration](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration)、[Security](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)。本地 SDK 仍为 1.32.2，应用承担严格 issuer/iss 检查和 Headers 分流。
+
 ### 13 → 15 衔接（2026-12-11）
 
 - 新旧 form 已有真实 stdio 协议夹具 `tests/mcp/fixtures/elicitation-server.mjs` 与 public manager 测试 `mcp-elicitation.test.ts`；覆盖接受/拒绝/取消、owner/并发、未知 schema、安全无 owner decline、迟到答复、停钟保留已用执行时间与 MRTR 最新 state/input key 续接。`mcp-elicitation.mjs` Electron 同时跑现代与旧版，主任务、双子代理并发、停止、强杀重启不重放。

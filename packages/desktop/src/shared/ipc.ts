@@ -329,6 +329,9 @@ export const IPC = {
   /** MCP servers（工单 12）：配置 + 连接状态 + 工具启停 */
   mcp: {
     changed: "mcp:changed",
+    login: "mcp:login",
+    cancelLogin: "mcp:cancel-login",
+    configureOAuth: "mcp:configure-oauth",
     secretNames: "mcp:secret-names",
     setSecret: "mcp:set-secret",
     removeSecret: "mcp:remove-secret",
@@ -1076,6 +1079,13 @@ export interface CodexLikeApi {
   };
   mcp: {
     onChanged(listener: () => void): () => void;
+    login(id: string, workspacePath?: string): Promise<void>;
+    cancelLogin(id: string, workspacePath?: string): Promise<void>;
+    configureOAuth(
+      id: string,
+      input: import("@codexlike/agent-core/node").McpOAuthClient,
+      workspacePath?: string
+    ): Promise<void>;
     secretNames(workspacePath?: string): Promise<string[]>;
     setSecret(
       name: string,

@@ -6,7 +6,8 @@ import type { McpServerConfig } from "./types";
  * OAuth adapters must use a separate authorization fetch, not requestInit.headers.
  */
 export function createLegacyHttpTransport(
-  config: McpServerConfig
+  config: McpServerConfig,
+  httpFetch: typeof fetch = fetch
 ): StreamableHTTPClientTransport {
   const endpoint = validateMcpHttpConfig(config.url, config.headers);
   return new StreamableHTTPClientTransport(endpoint, {
@@ -19,7 +20,7 @@ export function createLegacyHttpTransport(
       const headers = new Headers(init?.headers);
       for (const [key, value] of Object.entries(config.headers ?? {}))
         headers.set(key, value);
-      const response = await fetch(input, {
+      const response = await httpFetch(input, {
         ...init,
         headers,
         redirect: "manual",
