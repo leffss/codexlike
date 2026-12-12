@@ -6,6 +6,7 @@ import {
 } from "./mcp-resources";
 import {
   createMcpManager,
+  redactCredentials,
   type McpDiscoveredTool,
   type McpManager,
   type McpServerConfig,
@@ -129,7 +130,22 @@ export function createMcpService(options: {
   }) => void;
 }): McpService {
   const { store } = options;
-  const redactOAuth = <T>(value: T): T => options.oauth?.redact(value) ?? value;
+  function redactContent<T>(value: T): T {
+    if (typeof value === "string") {
+      const clean = options.oauth?.redact(value) ?? value;
+      return configs.reduce<string>(
+        (text, config) => redactCredentials(config, text),
+        clean
+      ) as T;
+    }
+    if (Array.isArray(value))
+      return value.map((item) => redactContent(item)) as T;
+    if (value && typeof value === "object")
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, redactContent(item)])
+      ) as T;
+    return value;
+  }
   function configurationInvalidated(
     change: Parameters<
       NonNullable<typeof options.onConfigurationInvalidated>
@@ -167,7 +183,7 @@ export function createMcpService(options: {
             ? options.oauth.httpFetch(snapshot.workspacePath, config, operation)
             : fetch,
         redact: (text) =>
-          redactOAuth(
+          redactContent(
             options.workspaceStore?.redact(
               options.workspaceStore.redact(text),
               snapshot.workspacePath
@@ -231,7 +247,7 @@ export function createMcpService(options: {
     return entry;
   }
   function safeIdentity(value: unknown, path?: string) {
-    if (JSON.stringify(redactOAuth(value)) !== JSON.stringify(value))
+    if (JSON.stringify(redactContent(value)) !== JSON.stringify(value))
       return false;
     if (!options.workspaceStore) return true;
     return (
@@ -243,6 +259,58 @@ export function createMcpService(options: {
       ) === JSON.stringify(value)
     );
   }
+  // Restore only host-authored identities after content redaction.
+  function redactView<T>(value: T): T {
+    const redacted = redactContent(value);
+    const restore = (original: unknown, target: unknown) => {
+      if (
+        !original ||
+        !target ||
+        typeof original !== "object" ||
+        typeof target !== "object"
+      )
+        return;
+      const source = original as Record<string, unknown>,
+        result = target as Record<string, unknown>;
+      for (const key of ["workspacePath", "digest"])
+        if (key in source) result[key] = source[key];
+      if (source.config && result.config) {
+        const config = source.config as Record<string, unknown>,
+          display = result.config as Record<string, unknown>;
+        for (const key of ["id", "name", "cwd"])
+          if (key in config) display[key] = config[key];
+      }
+      for (const key of ["servers", "tools"]) {
+        if (Array.isArray(source[key]) && Array.isArray(result[key])) {
+          (source[key] as Record<string, unknown>[]).forEach((item, index) => {
+            const displayed = (result[key] as Record<string, unknown>[])[
+              index
+            ]!;
+            for (const field of key === "servers"
+              ? ["id", "name"]
+              : ["serverId", "serverName", "originalName", "name"])
+              if (field in item) displayed[field] = item[field];
+            restore(item, displayed);
+          });
+        }
+      }
+      if (source.workspace) restore(source.workspace, result.workspace);
+    };
+    restore(value, redacted);
+    return redacted;
+  }
+  function safeSchemaKeys(value: unknown, path?: string): boolean {
+    if (!value || typeof value !== "object") return true;
+    return Object.entries(value).every(
+      ([key, item]) => safeIdentity(key, path) && safeSchemaKeys(item, path)
+    );
+  }
+  function safePeerTool(tool: McpDiscoveredTool, path?: string) {
+    return (
+      safeIdentity(tool.originalName, path) &&
+      safeSchemaKeys(tool.parameters, path)
+    );
+  }
   function safeTools(selected: McpManager, path?: string): ToolDefinition[] {
     const counts = new Map<string, number>();
     for (const state of selected.states())
@@ -251,7 +319,15 @@ export function createMcpService(options: {
     return selected
       .tools()
       .filter(
-        (tool) => counts.get(tool.name) === 1 && safeIdentity(tool.name, path)
+        (tool) =>
+          counts.get(tool.name) === 1 &&
+          selected
+            .states()
+            .some((state) =>
+              state.tools.some(
+                (peer) => peer.name === tool.name && safePeerTool(peer, path)
+              )
+            )
       );
   }
 
@@ -262,7 +338,8 @@ export function createMcpService(options: {
       config.authMode === "oauth" && options.oauth
         ? options.oauth.httpFetch("global", config, operation)
         : fetch,
-    redact: (text) => redactOAuth(options.workspaceStore?.redact(text) ?? text),
+    redact: (text) =>
+      redactContent(options.workspaceStore?.redact(text) ?? text),
     servers: () => configs,
     disabledTools: () => disabledTools,
     callTimeoutMs: options.callTimeoutMs,
@@ -425,22 +502,13 @@ export function createMcpService(options: {
         ? "MCP 工具规范化后撞名；请修改服务器或工具名称，冲突工具已停用"
         : (configErrors.get(config.id) ?? state?.error ?? null),
       tools: (state?.tools ?? [])
-        .filter((tool) =>
-          safeIdentity(
-            {
-              name: tool.name,
-              originalName: tool.originalName,
-              serverName: tool.serverName,
-            },
-            path
-          )
-        )
+        .filter((tool) => safePeerTool(tool, path))
         .map((tool) => ({
           ...tool,
           enabled: !disabledTools.has(tool.name),
         })),
     };
-    return redactOAuth(
+    return redactView(
       options.workspaceStore?.redact(result, undefined, true) ?? result
     );
   }
@@ -505,7 +573,7 @@ export function createMcpService(options: {
       await options.workspaceStore?.prepare(path).catch(() => {});
     },
     redact(value, path) {
-      return redactOAuth(
+      return redactContent(
         options.workspaceStore?.redact(
           options.workspaceStore.redact(value),
           path
@@ -754,7 +822,7 @@ export function createMcpService(options: {
             }
           : {}),
       };
-      return redactOAuth(
+      return redactView(
         options.workspaceStore?.redact(
           options.workspaceStore.redact(result, undefined, true),
           workspacePath,
@@ -942,7 +1010,7 @@ export function createMcpService(options: {
           )
           .map<ToolDefinition>((tool) => ({
             ...tool,
-            ...redactOAuth(
+            ...redactContent(
               options.workspaceStore?.redact(
                 options.workspaceStore.redact({
                   description: tool.description,
@@ -986,7 +1054,7 @@ export function createMcpService(options: {
               try {
                 const result = await tool.execute(args, context);
                 if (resourceTools.includes(tool)) return result;
-                return redactOAuth(
+                return redactContent(
                   options.workspaceStore?.redact(
                     options.workspaceStore.redact(result),
                     workspacePath

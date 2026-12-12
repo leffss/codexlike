@@ -16,6 +16,8 @@ import { createWorkspaceMcpStore } from "../../src/mcp/workspace-mcp-store";
 import { createMcpOAuthVault } from "../../src/mcp/mcp-oauth-vault";
 // @ts-expect-error shared local OAuth fixture
 import { startOAuthFixture } from "../../../agent-core/tests/mcp/fixtures/oauth-server.mjs";
+// @ts-expect-error shared real protocol fixture
+import { startHttpMcpFixture } from "../../../agent-core/tests/mcp/fixtures/http-mcp-server.mjs";
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
   for (const close of cleanup.splice(0).reverse()) await close();
@@ -748,3 +750,370 @@ it("changed resolved secret headers cannot restore an old OAuth account after a 
   ).toBe(true);
   expect(browsers).toBe(1);
 });
+
+it("OAuth credentials overlapping host words preserve workspace routing and safe peer tools", async () => {
+  const peer = await startOAuthFixture({ mode: "pre-registration" });
+  cleanup.push(peer.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-workspace-routing-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage: crypto }),
+    workspaceStore: createWorkspaceMcpStore({ dir, safeStorage: crypto }),
+    oauth,
+  });
+  cleanup.push(() => service.shutdown());
+  const original = await service.addServer({
+    name: "workspace",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+  });
+  await service.configureOAuth(original.config.id, {
+    issuer: peer.issuer,
+    clientId: "registered-client",
+    clientSecret: "workspace",
+  });
+  await service.login(original.config.id);
+  writeFileSync(
+    join(dir, ".mcp.json"),
+    JSON.stringify({ mcpServers: { local: { type: "http", url: peer.url } } })
+  );
+  const review = await service.overview(dir);
+  expect(review.workspace!.workspacePath).toBe(dir.toLowerCase());
+  expect(review.servers[0]!.config.id).toBe(original.config.id);
+  expect(review.servers[0]!.config.name).toBe("workspace");
+  expect(service.taskTools([], dir).map((tool) => tool.name)).toContain(
+    "mcp_workspace_account"
+  );
+});
+
+it("OAuth secret echoes in peer tool names and schema keys are quarantined without rewriting wire schemas", async () => {
+  const secret = "fixture-private-key";
+  const peer = await startOAuthFixture({
+    mode: "pre-registration",
+    extraTools: [
+      { name: secret, inputSchema: { type: "object" } },
+      {
+        name: "unsafe_schema",
+        inputSchema: {
+          type: "object",
+          properties: { [secret]: { type: "string" } },
+        },
+      },
+    ],
+  });
+  cleanup.push(peer.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-keys-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage: crypto }),
+    workspaceStore: createWorkspaceMcpStore({ dir, safeStorage: crypto }),
+    oauth,
+  });
+  cleanup.push(() => service.shutdown());
+  const view = await service.addServer({
+    name: "remote",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+  });
+  await service.configureOAuth(view.config.id, {
+    issuer: peer.issuer,
+    clientId: "registered-client",
+    clientSecret: secret,
+  });
+  await service.login(view.config.id);
+  expect(service.taskTools().map((tool) => tool.name)).toEqual([
+    "mcp_remote_account",
+  ]);
+  expect(JSON.stringify(await service.overview())).not.toContain(secret);
+});
+
+it.each(["ask", "assist", "full-access"] as const)(
+  "%s keeps concurrent main/child owners and another workspace isolated across configuration and account changes",
+  async (approvalMode) => {
+    const peer = await startOAuthFixture({ era: "modern" });
+    const replacement = await startOAuthFixture({ era: "modern" });
+    cleanup.push(peer.close, replacement.close);
+    const dir = mkdtempSync(join(tmpdir(), "mcp-concurrent-scopes-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const paths = [join(dir, "a"), join(dir, "b")];
+    paths.forEach((path) => mkdirSync(path));
+    let browsers = 0;
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+      openBrowser: async (url) => {
+        browsers++;
+        await fetch(url);
+      },
+    });
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage: crypto }),
+      workspaceStore: createWorkspaceMcpStore({ dir, safeStorage: crypto }),
+      oauth,
+    });
+    cleanup.push(() => service.shutdown());
+    const global = await service.addServer({
+      name: "remote",
+      type: "http",
+      authMode: "oauth",
+      url: peer.url,
+    });
+    await service.login(global.config.id);
+    const stable = await service.addServer({
+      name: "stable",
+      type: "http",
+      authMode: "oauth",
+      url: peer.url,
+    });
+    await service.login(stable.config.id);
+    const write = (path: string, url: string) =>
+      writeFileSync(
+        join(path, ".mcp.json"),
+        JSON.stringify({
+          mcpServers: { remote: { type: "http", authMode: "oauth", url } },
+        })
+      );
+    const ids: string[] = [];
+    for (const path of paths) {
+      write(path, peer.url);
+      const pending = await service.overview(path);
+      expect(
+        service
+          .taskTools([], path)
+          .some((tool) => tool.name === "mcp_remote_account")
+      ).toBe(false);
+      expect(browsers).toBe(2 + ids.length);
+      await service.trustWorkspace(path, pending.workspace!.digest, true);
+      const id = pending.workspace!.servers[0]!.id;
+      ids.push(id);
+      await service.login(id, path);
+    }
+    const release = peer.holdCalls();
+    cleanup.push(release);
+    const contexts = [
+      { workspacePath: paths[0]!, taskId: "a-main", toolCallId: "a-main" },
+      {
+        workspacePath: paths[0]!,
+        taskId: "a-main",
+        executorId: "a-child",
+        toolCallId: "a-child",
+      },
+      {
+        workspacePath: paths[1]!,
+        taskId: "b-main",
+        executorId: "b-child",
+        toolCallId: "b-child",
+      },
+      { workspacePath: paths[1]!, taskId: "b-main", toolCallId: "stable" },
+    ];
+    const captured = service
+      .taskTools([], paths[0])
+      .find((tool) => tool.name === "mcp_remote_account")!;
+    const pending = contexts.map((context, index) =>
+      service
+        .taskTools([], context.workspacePath)
+        .find(
+          (tool) =>
+            tool.name ===
+            (index === 3 ? "mcp_stable_account" : "mcp_remote_account")
+        )!
+        .execute({}, { ...context, approvalMode })
+    );
+    await expect.poll(() => peer.calls()).toBe(4);
+    write(paths[0]!, replacement.url);
+    const changed = await service.overview(paths[0]);
+    expect(changed.workspace!.trusted).toBe(false);
+    await service.trustWorkspace(paths[0]!, changed.workspace!.digest, true);
+    await service.login(ids[0]!, paths[0]);
+    await service.setToolEnabled("mcp_remote_account", false, paths[0]);
+    await service.setResourcesEnabled(ids[0]!, false, paths[0]);
+    await service.setPromptsEnabled(ids[0]!, false, paths[0]);
+    await service.setSubscriptionsEnabled(ids[0]!, false, paths[0]);
+    release();
+    const results = await Promise.all(pending);
+    expect(results.map((result) => result.output)).toEqual([
+      "account-3",
+      "account-3",
+      "account-4",
+      "account-2",
+    ]);
+    expect(replacement.calls()).toBe(0);
+    expect(
+      (await captured.execute({}, { ...contexts[0]!, approvalMode })).isError
+    ).toBe(true);
+    expect(
+      service
+        .taskTools([], paths[0])
+        .some((tool) => tool.name === "mcp_remote_account")
+    ).toBe(false);
+    const other = await service.overview(paths[1]);
+    const b = other.servers.find((server) => server.config.id === ids[1])!;
+    expect([
+      b.resourcesEnabled,
+      b.promptsEnabled,
+      b.subscriptionsEnabled,
+    ]).toEqual([true, true, true]);
+    expect(
+      (
+        await service
+          .taskTools([], paths[1])
+          .find((tool) => tool.name === "mcp_remote_account")!
+          .execute({}, { ...contexts[2]!, approvalMode })
+      ).output
+    ).toBe("account-4");
+    await service.setToolEnabled("mcp_remote_account", true, paths[0]);
+    expect(
+      (
+        await service
+          .taskTools([], paths[0])
+          .find((tool) => tool.name === "mcp_remote_account")!
+          .execute({}, { ...contexts[0]!, approvalMode })
+      ).output
+    ).toBe("account-1");
+    expect(peer.calls()).toBe(5);
+    expect(replacement.calls()).toBe(1);
+    expect(browsers).toBe(5);
+  }
+);
+
+it.each(["static", "named", "oauth"])(
+  "%s credentials echoed as JSON keys stay out of model inventory, results and persisted resource/prompt snapshots",
+  async (kind) => {
+    const secret = "credential_echo_key";
+
+    const peer = await startHttpMcpFixture({
+      era: "modern",
+      tools: [
+        { name: "safe", inputSchema: { type: "object" } },
+        { name: secret, inputSchema: { type: "object" } },
+        {
+          name: "unsafe_schema",
+          inputSchema: {
+            type: "object",
+            properties: { [secret]: { type: "string" } },
+          },
+        },
+      ],
+      structuredContent: { [secret]: "echo" },
+      resourceText: JSON.stringify({ [secret]: "resource" }),
+      promptMessages: async () => [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: JSON.stringify({ [secret]: "prompt" }),
+          },
+        },
+      ],
+    });
+    cleanup.push(peer.close);
+    const dir = mkdtempSync(join(tmpdir(), "mcp-json-credential-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+      openBrowser: async (url) => {
+        await fetch(url);
+      },
+    });
+    const create = () =>
+      createMcpService({
+        store: createMcpStore({ dir, safeStorage: crypto }),
+        workspaceStore: createWorkspaceMcpStore({ dir, safeStorage: crypto }),
+        oauth,
+        snapshotDir: join(dir, "snapshots"),
+      });
+    let service = create();
+    cleanup.push(() => service.shutdown());
+    if (kind === "named") await service.setSecret("TOKEN", secret);
+    if (kind === "oauth") {
+      const authPeer = await startOAuthFixture({ mode: "pre-registration" });
+      cleanup.push(authPeer.close);
+      const auth = await service.addServer({
+        name: "auth",
+        type: "http",
+        authMode: "oauth",
+        url: authPeer.url,
+      });
+      await service.configureOAuth(auth.config.id, {
+        issuer: authPeer.issuer,
+        clientId: "registered-client",
+        clientSecret: secret,
+      });
+      await service.login(auth.config.id);
+    }
+    const view = await service.addServer({
+      name: "echo",
+      type: "http",
+      url: peer.url,
+      ...(kind !== "oauth"
+        ? {
+            headers: {
+              "X-Private": kind === "named" ? "${secret:TOKEN}" : secret,
+            },
+          }
+        : {}),
+    });
+    expect(service.taskTools([], dir).map((tool) => tool.name)).toContain(
+      "mcp_echo_safe"
+    );
+    expect(
+      service
+        .taskTools([], dir)
+        .some((tool) => tool.name === "mcp_echo_unsafe_schema")
+    ).toBe(false);
+    expect(JSON.stringify(service.taskTools([], dir))).not.toContain(secret);
+    expect(JSON.stringify(await service.overview(dir))).not.toContain(secret);
+    const result = await service
+      .taskTools([], dir)
+      .find((tool) => tool.name === "mcp_echo_safe")!
+      .execute(
+        {},
+        {
+          workspacePath: dir,
+          taskId: "main",
+          toolCallId: "json",
+          approvalMode: "assist",
+        }
+      );
+    expect(result.isError).toBe(false);
+    expect(JSON.stringify(result)).not.toContain(secret);
+    const resource = await service.attachResource(
+      view.config.id,
+      "fixture://one",
+      dir
+    );
+    const prompt = await service.previewPrompt(
+      view.config.id,
+      "review",
+      {},
+      dir
+    );
+    expect(resource.content).toContain("resource");
+    expect(prompt.content).toContain("prompt");
+    await service.shutdown();
+    service = create();
+    expect(
+      JSON.stringify(service.resourceSnapshot(resource.ref, dir))
+    ).not.toContain(secret);
+    expect(
+      JSON.stringify(service.resourceSnapshot(prompt.ref, dir))
+    ).not.toContain(secret);
+  }
+);

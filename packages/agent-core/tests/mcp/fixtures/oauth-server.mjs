@@ -126,6 +126,7 @@ export async function startOAuthFixture(options = {}) {
                 : "Read signed-in account",
               inputSchema: { type: "object" },
             },
+            ...(options.extraTools ?? []),
           ],
         });
       if (["resources/subscribe", "resources/unsubscribe"].includes(rpc.method))
