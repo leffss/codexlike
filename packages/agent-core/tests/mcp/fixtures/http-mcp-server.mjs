@@ -16,6 +16,7 @@ export async function startHttpMcpFixture({
   subscriptionMode = "normal",
   resourceText = "resource fixture",
   resourceMode = "normal",
+  resourceContents,
   resourceDelayMs = 200,
   onCall,
   onResourceRead,
@@ -300,7 +301,9 @@ export async function startHttpMcpFixture({
       if (resourceMode === "slow")
         await new Promise((resolve) => setTimeout(resolve, resourceDelayMs));
       result = {
-        contents: [
+        contents: (typeof resourceContents === "function"
+          ? resourceContents(attempt, message.params.uri)
+          : resourceContents) ?? [
           {
             uri: message.params.uri,
             text:

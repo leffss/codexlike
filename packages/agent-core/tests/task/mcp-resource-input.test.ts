@@ -104,3 +104,67 @@ it("all eight MCP inputs retain exact refs after reopen within the shared model 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("eight binary resource snapshots retain exact refs inside the shared metadata budget", async () => {
+  const store = createSqliteTaskStore(":memory:");
+  try {
+    const message: StoredMessage = {
+      id: "binaries",
+      taskId: "t",
+      role: "user",
+      content: "Review",
+      createdAt: "2026-12-12T00:00:00Z",
+      mcpResources: Array.from({ length: 8 }, (_, index) => ({
+        ref: `binary-${index}`,
+        serverId: "server",
+        serverName: "binary",
+        source: "global",
+        workspacePath: "work",
+        uri: "fixture://" + "long".repeat(1000),
+        content: "",
+        originalBytes: 8,
+        completeness: "complete",
+        createdAt: "2026-12-12T00:00:00Z",
+        binaries: Array.from({ length: 8 }, () => ({
+          mimeType: "application/" + "x".repeat(200),
+          base64: "AA==",
+          bytes: 1,
+        })),
+      })),
+    };
+    store.insertTask({
+      id: "t",
+      creationRequestId: null,
+      title: "binary",
+      workspacePath: "work",
+      providerProfileId: null,
+      model: null,
+      status: "idle",
+      workspaceMode: "local",
+      projectId: null,
+      workspaceOriginPath: null,
+      approvalMode: "ask",
+      archivedAt: null,
+      createdAt: message.createdAt,
+      updatedAt: message.createdAt,
+    });
+    store.insertMessage(message);
+    const restored = store.listMessages("t")[0]!;
+    const projected = composeStoredMessageContent(restored);
+    expect(Buffer.byteLength(projected)).toBeLessThanOrEqual(
+      Buffer.byteLength(message.content) + 8192
+    );
+    for (let index = 0; index < 8; index++)
+      expect(projected).toContain(`"ref":"t:binary-${index}"`);
+    expect(projected).toContain("二进制未作为模型输入");
+    expect(projected).not.toContain("AA==");
+    const page = await createReadToolResultTool(store, "t").execute(
+      { ref: "t:binary-0" },
+      { taskId: "t", workspacePath: "work", approvalMode: "ask" }
+    );
+    expect(page.output).toContain("二进制快照不能通过文本分页读取");
+    expect(page.output).not.toContain("AA==");
+  } finally {
+    store.close();
+  }
+});

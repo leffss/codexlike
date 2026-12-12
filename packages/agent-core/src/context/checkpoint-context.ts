@@ -343,6 +343,7 @@ export function composeCheckpointModelPayload(
 
 export interface AssembleCheckpointContextOptions {
   /** 已落库的对话历史（不含当前回合刚开始发送的 activeUser 消息，或空闲态全量消息） */
+  mcpImageBudget?: import("./stored-message").McpImageInputBudget;
   messages: readonly StoredMessage[];
   checkpoints: readonly CompactCheckpointRecord[];
   toolCalls?: readonly ToolCallRecord[];
@@ -372,7 +373,9 @@ export function assembleCheckpointModelContext(
     return {
       latestCheckpoint: null,
       retainedMessages,
-      modelMessages: retainedMessages.map(toModelMessage),
+      modelMessages: retainedMessages.map((message) =>
+        toModelMessage(message, options.mcpImageBudget)
+      ),
     };
   }
 
@@ -415,7 +418,7 @@ export function assembleCheckpointModelContext(
     let trajectoryAttached = false;
     for (let i = 0; i < exchange.length; i += 1) {
       const msg = exchange[i]!;
-      const modelMsg = toModelMessage(msg);
+      const modelMsg = toModelMessage(msg, options.mcpImageBudget);
       const isLastAssistantInExchange =
         msg.role === "assistant" &&
         !exchange.slice(i + 1).some((later) => later.role === "assistant");

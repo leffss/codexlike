@@ -1028,7 +1028,17 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           uri: resource.uri,
           source: resource.source,
         }),
-        output: resource.content,
+        output: resource.binaries
+          ? JSON.stringify({
+              text: resource.content,
+              attachments: resource.binaries.map(({ mimeType, bytes }) => ({
+                mimeType,
+                bytes,
+                status:
+                  "二进制快照不能通过文本分页读取；模型输入按当前模型能力及预算判断",
+              })),
+            })
+          : resource.content,
         isError: false,
         outputBytes: new TextEncoder().encode(resource.content).length,
         argumentBytes: 0,
@@ -1039,6 +1049,7 @@ export function createSqliteTaskStore(dbPath: string): TaskPersistence {
           ? { sourceNote: "远端资源超过 1 MiB，保留前 1 MiB" }
           : {}),
       };
+      snapshot.outputBytes = new TextEncoder().encode(snapshot.output).length;
       snapshot.argumentBytes = new TextEncoder().encode(
         snapshot.arguments
       ).length;

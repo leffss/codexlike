@@ -9,6 +9,8 @@ import { parseThinkingProvider, type ThinkingProvider } from "./thinking";
 
 /** 单个模型项（ADR 0045）：真实请求 ID 与可选展示名/单模型上下文窗口 */
 export interface ModelEntry {
+  /** User-confirmed endpoint/model support; unknown models never receive binary inputs. */
+  imageInput?: boolean;
   /** 真实请求模型 ID（同 Provider Profile 内唯一，任务与子代理持久化外键） */
   id: string;
   /** 可选展示名（仅展示层，留空显示 id） */
@@ -107,6 +109,7 @@ export function normalizeModelEntry(entry: ModelEntryInput): ModelEntry {
   return {
     id,
     ...(displayName !== undefined ? { displayName } : {}),
+    ...(entry.imageInput === true ? { imageInput: true } : {}),
     ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
   };
 }

@@ -3619,9 +3619,47 @@ describe("子代理（spawn_subagent，GLOSSARY「子代理」）", () => {
       (event): event is Extract<TaskEvent, { type: "subagent-tool" }> =>
         event.type === "subagent-tool" && event.phase === "result"
     );
-    expect(toolRowsAtHang.map((row) => row.id)).toEqual(
-      completedTools.map((event) => event.call.id)
+    // Persistence orders by call start time, while concurrent result events follow completion.
+    // Compare the same call identities, then verify each result's owner and content independently.
+    expect(toolRowsAtHang.map((row) => row.id).sort()).toEqual(
+      completedTools.map((event) => event.call.id).sort()
     );
+    const startedTools = events.filter(
+      (event): event is Extract<TaskEvent, { type: "subagent-tool" }> =>
+        event.type === "subagent-tool" && event.phase === "call"
+    );
+    expect(startedTools.map((event) => event.call.id).sort()).toEqual(
+      completedTools.map((event) => event.call.id).sort()
+    );
+    const startedById = new Map(
+      startedTools.map((event) => [event.call.id, event])
+    );
+    const toolRowsById = new Map(toolRowsAtHang.map((row) => [row.id, row]));
+    for (const event of completedTools) {
+      expect([...idByTask.values()]).toContain(event.subagentId);
+      expect(startedById.get(event.call.id)).toMatchObject({
+        subagentId: event.subagentId,
+        call: {
+          id: event.call.id,
+          taskId: "task-1",
+          toolName: "read_file",
+          arguments: event.call.arguments,
+        },
+      });
+      expect(event.call.taskId).toBe("task-1");
+      const row = toolRowsById.get(event.call.id);
+      expect(row).toMatchObject({
+        taskId: "task-1",
+        subagentId: event.subagentId,
+        toolName: "read_file",
+        arguments: event.call.arguments,
+        output: event.call.output,
+        isError: false,
+        createdAt: event.call.createdAt,
+      });
+      expect(JSON.parse(row!.arguments)).toEqual({ path: "note.txt" });
+      expect(row!.output).toContain("并发归属用例的文件内容");
+    }
     const readA = toolRowsAtHang.find(
       (row) => row.subagentId === idByTask.get("并发任务甲")
     );

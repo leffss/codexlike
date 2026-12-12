@@ -1,3 +1,4 @@
+import { McpResourceContent } from "./McpResourceContent";
 import {
   latestProposedPlan,
   parseProposedPlanRanges,
@@ -1400,9 +1401,7 @@ function CompactedOriginals({ taskId }: { taskId: string }) {
                       ? "源内容已截取至 1 MiB"
                       : "固定原次快照"}
                   </p>
-                  <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
-                    {resource.content}
-                  </pre>
+                  <McpResourceContent resource={resource} />
                 </details>
               ))}
               {message.mentions?.map((mention) => (
@@ -1506,9 +1505,7 @@ function MessageBubble(props: {
                 ? "源内容已截取至 1 MiB"
                 : "固定原次快照"}
             </p>
-            <pre className="max-h-96 overflow-auto whitespace-pre-wrap">
-              {resource.content}
-            </pre>
+            <McpResourceContent resource={resource} />
           </details>
         ))}
       </li>

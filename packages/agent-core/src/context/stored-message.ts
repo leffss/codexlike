@@ -33,6 +33,19 @@ export function composeStoredMessageContent(message: StoredMessage): string {
         source: resource.source,
         uri: resource.uri,
         completeness: resource.completeness,
+        ...(resource.binaries
+          ? {
+              attachments: resource.binaries.map(
+                ({ mimeType, bytes }, index) => ({
+                  mimeType,
+                  bytes,
+                  status:
+                    resource.modelInput?.status[index] ??
+                    "二进制未作为模型输入",
+                })
+              ),
+            }
+          : {}),
       };
       let text = "";
       const render = () =>
@@ -49,6 +62,15 @@ export function composeStoredMessageContent(message: StoredMessage): string {
           source: resource.source,
           completeness: resource.completeness,
           metadataOmitted: true,
+          ...(resource.binaries
+            ? {
+                binaryInput: resource.modelInput?.status.some((value) =>
+                  value.startsWith("本轮采用")
+                )
+                  ? "本次请求包含支持且预算内的图片；其余二进制未读取，详情查看本地附件"
+                  : "二进制未作为模型输入，详情查看本地附件",
+              }
+            : {}),
         };
       }
       const textBudget = Math.max(
@@ -76,10 +98,73 @@ export function composeStoredMessageContent(message: StoredMessage): string {
   return content;
 }
 
-/** 摘要、续跑指令与用户发言统一按 user 角色发送给模型。 */
-export function toModelMessage(message: StoredMessage) {
-  return {
-    role: message.role === "assistant" ? "assistant" : "user",
-    content: composeStoredMessageContent(message),
-  } satisfies ModelMessage;
+/** One shared conservative token allowance per request, accounting for encoded bytes and image tiles. */
+export interface McpImageInputBudget {
+  model: string;
+  supported: boolean;
+  remaining: number;
+  remainingBytes: number;
+}
+
+export function projectMcpResourceMessage(
+  message: StoredMessage,
+  budget?: McpImageInputBudget
+) {
+  message = structuredClone(message);
+  const images: {
+    type: "file";
+    data: string;
+    mediaType: string;
+    filename: string;
+  }[] = [];
+  const projected: StoredMessage = {
+    ...message,
+    mcpResources: message.mcpResources?.map((resource) => ({
+      ...resource,
+      ...(resource.binaries
+        ? {
+            modelInput: {
+              model: budget?.model ?? "",
+              status: resource.binaries.map((binary) => {
+                if (binary.mimeType !== "image/png")
+                  return "应用不支持此格式的预览或模型输入，模型未读取";
+                if (!budget?.supported)
+                  return "模型未声明图片输入支持，模型未读取";
+                const cost = Math.max(4096, binary.imageTokens ?? 0);
+                const encodedBytes = binary.base64.length + 128;
+                if (
+                  budget.remaining < cost ||
+                  budget.remainingBytes < encodedBytes
+                )
+                  return "图片输入预算不足，模型未读取";
+                budget.remaining -= cost;
+                budget.remainingBytes -= encodedBytes;
+                images.push({
+                  type: "file",
+                  data: `data:${binary.mimeType};base64,${binary.base64}`,
+                  mediaType: binary.mimeType,
+                  filename: `mcp-resource-snapshot.${cost}.png`,
+                });
+                return "本轮采用图片输入；不代表模型已读取或理解";
+              }),
+            },
+          }
+        : {}),
+    })),
+  };
+  const role = message.role === "assistant" ? "assistant" : "user";
+  const text = composeStoredMessageContent(projected);
+  const model: ModelMessage =
+    role === "user" && images.length
+      ? { role, content: [{ type: "text", text }, ...images] }
+      : { role, content: text };
+  return { stored: projected, model };
+}
+
+/** Summary and restored history default to metadata only unless the active model explicitly supports input. */
+export function toModelMessage(
+  message: StoredMessage,
+  budget?: McpImageInputBudget
+): ModelMessage {
+  return projectMcpResourceMessage(message, budget).model;
 }

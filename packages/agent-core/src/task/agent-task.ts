@@ -29,7 +29,7 @@ import {
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from "../context/context-warning";
 import {
   composeStoredMessageContent,
-  toModelMessage,
+  projectMcpResourceMessage,
 } from "../context/stored-message";
 import type { TerminalSessionRecord } from "../terminal/types";
 import { createInteractionController } from "../interaction/controller";
@@ -53,6 +53,7 @@ import {
 } from "../provider/language-model";
 import type { ProviderProfile } from "../provider/provider-profile";
 import {
+  findModelEntryOf,
   resolveContextWindowOf,
   resolveModelOf,
 } from "../provider/provider-profile";
@@ -298,13 +299,6 @@ export interface AgentTask {
     focus?: string;
     signal?: AbortSignal;
   }): Promise<CompactResult>;
-}
-
-function toContextEntry(message: StoredMessage) {
-  return {
-    stored: structuredClone(message),
-    model: toModelMessage(message),
-  };
 }
 
 /**
@@ -751,9 +745,23 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           updatedAt: now(),
         });
 
+        const makeImageBudget = () => ({
+          model,
+          supported: findModelEntryOf(profile, model)?.imageInput === true,
+          remainingBytes: 2 * 1024 * 1024,
+          remaining: Math.min(
+            256 * 1024,
+            Math.floor(
+              (resolveContextWindowOf(profile, model) ??
+                DEFAULT_CONTEXT_WINDOW_TOKENS) / 4
+            )
+          ),
+        });
+        const imageBudget = makeImageBudget();
         const priorMessages = [...allMessages];
         const persistedToolCalls = persistence.listToolCalls(record.id);
         const assembledPrior = assembleCheckpointModelContext({
+          mcpImageBudget: imageBudget,
           messages: priorMessages,
           checkpoints: persistence.listCompactCheckpoints(record.id),
           toolCalls: persistedToolCalls,
@@ -777,8 +785,14 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
               : undefined,
           createdAt: now(),
         };
+        const beforeActiveImages = imageBudget.remaining;
+        const beforeActiveImageBytes = imageBudget.remainingBytes;
+        const userEntry = projectMcpResourceMessage(userMessage, imageBudget);
+        const activeImageCost = beforeActiveImages - imageBudget.remaining;
+        const activeImageBytes =
+          beforeActiveImageBytes - imageBudget.remainingBytes;
+        userMessage.mcpResources = userEntry.stored.mcpResources;
         persistence.insertMessage(userMessage);
-        const userEntry = toContextEntry(userMessage);
         activeUser = userEntry.stored;
         activeUserContext = userEntry.model;
         allMessages.push(userEntry.stored);
@@ -937,6 +951,17 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                   compactResult.checkpoint,
                 ];
                 const reassembled = assembleCheckpointModelContext({
+                  mcpImageBudget: {
+                    ...makeImageBudget(),
+                    remainingBytes: Math.max(
+                      0,
+                      makeImageBudget().remainingBytes - activeImageBytes
+                    ),
+                    remaining: Math.max(
+                      0,
+                      makeImageBudget().remaining - activeImageCost
+                    ),
+                  },
                   messages: priorMessages,
                   checkpoints: nextCheckpoints,
                   toolCalls: currentToolCalls,

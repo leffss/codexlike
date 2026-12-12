@@ -1,4 +1,5 @@
 import { McpUriTemplate } from "@codexlike/agent-core/node";
+import { validateResourcePng } from "./resource-binary";
 import { randomUUID } from "node:crypto";
 import type {
   McpResourceAttachment,
@@ -91,6 +92,7 @@ export interface McpResourceService {
     op?: McpOperationOptions
   ): Promise<{
     content: string;
+    binaries?: McpResourceAttachment["binaries"];
     originalBytes: number;
     completeness: "complete" | "source-limited";
   }>;
@@ -580,29 +582,84 @@ export function createMcpResourceService(options: {
         { uri },
         op
       );
-      if (!Array.isArray(result.contents) || !result.contents.length)
+      if (
+        !Array.isArray(result.contents) ||
+        !result.contents.length ||
+        result.contents.length > 8
+      )
         throw new Error("服务器未返回资源内容");
+      const binaries: NonNullable<McpResourceAttachment["binaries"]> = [];
       const text = result.contents
         .map((raw: unknown) => {
-          if (
-            !raw ||
-            typeof raw !== "object" ||
-            !("text" in raw) ||
-            typeof raw.text !== "string"
-          )
-            throw new Error("此资源包含当前不支持的二进制内容");
+          if (!raw || typeof raw !== "object") throw new Error("资源内容无效");
           if (
             "uri" in raw &&
             typeof raw.uri === "string" &&
             clean(raw.uri, source, path) !== raw.uri
           )
             throw new Error("资源内容标识含有私有凭据，已拒绝返回");
+          if ("blob" in raw) {
+            if (
+              "text" in raw ||
+              typeof raw.blob !== "string" ||
+              raw.blob.length === 0 ||
+              raw.blob.length % 4 !== 0 ||
+              !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+                raw.blob
+              )
+            )
+              throw new Error("二进制资源编码无效");
+            if (raw.blob.length > Math.ceil(RESOURCE_SNAPSHOT_BYTES / 3) * 4)
+              throw new Error("二进制资源超过 1 MiB 上限");
+            const bytes = Buffer.from(raw.blob, "base64");
+            if (bytes.length > RESOURCE_SNAPSHOT_BYTES)
+              throw new Error("二进制资源超过 1 MiB 上限");
+            if (bytes.toString("base64") !== raw.blob)
+              throw new Error("二进制资源编码无效");
+            const originalMimeType =
+              "mimeType" in raw && typeof raw.mimeType === "string"
+                ? raw.mimeType
+                : "application/octet-stream";
+            const mimeType = originalMimeType.toLowerCase();
+            if (
+              mimeType.length > 255 ||
+              clean(originalMimeType, source, path) !== originalMimeType ||
+              !/^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(mimeType) ||
+              clean(mimeType, source, path) !== mimeType
+            )
+              throw new Error("二进制资源类型无效");
+            // Opaque bytes are never rewritten or decoded as text. Quarantine credential echoes.
+            if (
+              clean(bytes.toString("latin1"), source, path) !==
+                bytes.toString("latin1") ||
+              clean(raw.blob, source, path) !== raw.blob ||
+              clean(bytes.toString("utf8"), source, path) !==
+                bytes.toString("utf8")
+            )
+              throw new Error("二进制资源含有私有凭据，已拒绝返回");
+            const imageTokens =
+              mimeType === "image/png" ? validateResourcePng(bytes) : undefined;
+            binaries.push({
+              mimeType,
+              base64: raw.blob,
+              bytes: bytes.length,
+              ...(imageTokens ? { imageTokens } : {}),
+            });
+            return "";
+          }
+          if (!("text" in raw) || typeof raw.text !== "string")
+            throw new Error("资源内容无效");
           return clean(raw.text, source, path);
         })
         .join("\n\n");
-      const originalBytes = Buffer.byteLength(text);
+      const originalBytes =
+        Buffer.byteLength(text) +
+        binaries.reduce((total, value) => total + value.bytes, 0);
+      if (binaries.length && originalBytes > RESOURCE_SNAPSHOT_BYTES)
+        throw new Error("二进制资源超过 1 MiB 上限");
       return {
         content: resourceTextWithin(text, RESOURCE_SNAPSHOT_BYTES),
+        ...(binaries.length ? { binaries } : {}),
         originalBytes,
         completeness:
           originalBytes > RESOURCE_SNAPSHOT_BYTES
@@ -797,6 +854,15 @@ export function createMcpResourceService(options: {
             serverId: input.serverId,
             uri: input.uri,
             text: result.content,
+            ...(result.binaries
+              ? {
+                  attachments: result.binaries.map(({ mimeType, bytes }) => ({
+                    mimeType,
+                    bytes,
+                    status: "二进制未作为模型输入；请由用户附加固定快照",
+                  })),
+                }
+              : {}),
           });
           return {
             isError: false,

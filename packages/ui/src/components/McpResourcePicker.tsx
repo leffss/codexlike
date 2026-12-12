@@ -1,3 +1,4 @@
+import { McpResourceContent } from "./McpResourceContent";
 import { useEffect, useRef, useState } from "react";
 import type { McpResourceAttachment } from "@codexlike/agent-core";
 import type { McpServerView } from "@codexlike/desktop/ipc";
@@ -365,9 +366,7 @@ export function McpResourcePicker(props: {
               </button>
             </p>
           )}
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap">
-            {value.content}
-          </pre>
+          <McpResourceContent resource={value} />
           <button
             type="button"
             data-testid="mcp-resource-remove"
@@ -402,10 +401,10 @@ export function McpResourcePicker(props: {
       {open && (
         <div
           data-testid="mcp-resource-picker"
-          className="absolute bottom-full left-0 z-40 mb-2 w-80 rounded border border-line bg-surface p-3 shadow-xl"
+          className="fixed bottom-24 left-1/2 z-40 max-h-[70vh] w-80 max-w-[calc(100vw-2rem)] -translate-x-1/2 overflow-y-auto rounded border border-line bg-surface p-3 shadow-xl"
         >
           <div className="mb-2 flex justify-between">
-            <span>MCP 文本资源</span>
+            <span>MCP 资源</span>
             <button
               type="button"
               data-testid="mcp-resource-close"
