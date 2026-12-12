@@ -335,6 +335,12 @@ export const IPC = {
     secretNames: "mcp:secret-names",
     setSecret: "mcp:set-secret",
     removeSecret: "mcp:remove-secret",
+    resourceTemplates: "mcp:resource-templates",
+    completeArgument: "mcp:complete-argument",
+    attachResourceTemplate: "mcp:attach-resource-template",
+    listenResources: "mcp:listen-resources",
+    resourceChanged: "mcp:resource-changed",
+    setSubscriptionsEnabled: "mcp:set-subscriptions-enabled",
     resources: "mcp:resources",
     attachResource: "mcp:attach-resource",
     resourceSnapshot: "mcp:resource-snapshot",
@@ -1093,6 +1099,48 @@ export interface CodexLikeApi {
       workspacePath?: string
     ): Promise<void>;
     removeSecret(name: string, workspacePath?: string): Promise<void>;
+    resourceTemplates(
+      target: McpResourceTarget,
+      serverId: string,
+      cursor: string | undefined,
+      requestId: string
+    ): Promise<{
+      resourceTemplates: import("../mcp/mcp-resources").McpResourceTemplateInfo[];
+      nextCursor?: string;
+    }>;
+    completeArgument(
+      target: McpResourceTarget,
+      serverId: string,
+      ref: import("../mcp/mcp-resources").McpCompletionReference,
+      argument: { name: string; value: string },
+      args: Record<string, string>,
+      requestId: string
+    ): Promise<import("../mcp/mcp-resources").McpArgumentCompletion>;
+    attachResourceTemplate(
+      target: McpResourceTarget,
+      serverId: string,
+      uriTemplate: string,
+      args: Record<string, string>,
+      requestId: string
+    ): Promise<import("@codexlike/agent-core").McpResourceAttachment>;
+    listenResources(
+      target: McpResourceTarget,
+      serverId: string,
+      uris: string[],
+      requestId: string
+    ): Promise<void>;
+    onResourceChanged(
+      requestId: string,
+      listener: (event: {
+        method: string;
+        params: Record<string, unknown>;
+      }) => void
+    ): () => void;
+    setSubscriptionsEnabled(
+      serverId: string,
+      enabled: boolean,
+      workspacePath?: string
+    ): Promise<void>;
     resources(
       target: {
         taskId?: string;
@@ -1193,4 +1241,10 @@ export interface CodexLikeApi {
      */
     open(input: OpenerOpenInput): Promise<OpenerOpenResult>;
   };
+}
+
+export interface McpResourceTarget {
+  taskId?: string;
+  workspacePath?: string;
+  draftRequestId?: string;
 }

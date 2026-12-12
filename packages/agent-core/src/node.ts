@@ -79,7 +79,13 @@ export {
   MCP_DEFAULT_CONNECT_TIMEOUT_MS,
 } from "./mcp/manager";
 export type { McpManager, McpManagerOptions } from "./mcp/manager";
-export type { McpConnection, McpOperationOptions } from "./mcp/connection";
+export type {
+  McpConnection,
+  McpOperationOptions,
+  McpNotificationFilter,
+  McpListenOptions,
+  McpNotification,
+} from "./mcp/connection";
 export { McpRemoteError, McpRequestNotSentError } from "./mcp/connection";
 export { McpOperationBudget } from "./mcp/operation-budget";
 export { createMcpOAuth } from "./mcp/oauth";
@@ -227,3 +233,5 @@ export {
   generateStructuredCompactSummary,
 } from "./task/compact";
 export type { GenerateCompactSummaryOptions } from "./task/compact";
+
+export { UriTemplate as McpUriTemplate } from "@modelcontextprotocol/sdk/shared/uriTemplate.js";

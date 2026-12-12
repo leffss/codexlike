@@ -2898,6 +2898,11 @@ export function WorkspacePage(props: {
                             target={{ taskId: currentId }}
                             workspacePath={current?.workspacePath}
                             refs={workspaceState.resourceRefs(currentId)}
+                            pinned={displayMessages.flatMap((item) =>
+                              item.kind === "user"
+                                ? (item.mcpResources ?? [])
+                                : []
+                            )}
                             onChange={(refs) =>
                               workspaceState.setResourceRefs(currentId, refs)
                             }

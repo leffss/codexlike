@@ -48,7 +48,14 @@ input.on("line", (line) => {
     return reply({
       resultType: "complete",
       supportedVersions: ["2026-07-28"],
-      capabilities: { tools: {}, resources: {}, prompts: {} },
+      capabilities: {
+        tools: {},
+        resources:
+          mode === "subscriptions"
+            ? { subscribe: true, listChanged: true }
+            : {},
+        prompts: {},
+      },
       ttlMs: 0,
       cacheScope: "private",
     });
@@ -71,6 +78,29 @@ input.on("line", (line) => {
         '{"elicitation":{"form":{}}}'
     )
       return fail(-32602, "Required per-request metadata missing");
+  }
+  if (request.method === "subscriptions/listen") {
+    const notify = (method, params, id = request.id) =>
+      process.stdout.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method, params: { ...params, _meta: { "io.modelcontextprotocol/subscriptionId": id } } })}\n`
+      );
+    // Other subscriptions can interleave before this subscription's acknowledgment.
+    notify(
+      "notifications/resources/updated",
+      { uri: "fixture://unrelated" },
+      -9999
+    );
+    notify("notifications/subscriptions/acknowledged", {
+      notifications: request.params.notifications,
+    });
+    setTimeout(
+      () =>
+        notify("notifications/resources/updated", {
+          uri: request.params.notifications.resourceSubscriptions[0],
+        }),
+      20
+    );
+    return;
   }
   if (request.method === "tools/list") {
     const result = {

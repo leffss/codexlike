@@ -299,6 +299,48 @@ const api: CodexLikeApi = {
       ipcRenderer.invoke(IPC.mcp.setSecret, name, value, path),
     removeSecret: (name, path) =>
       ipcRenderer.invoke(IPC.mcp.removeSecret, name, path),
+    resourceTemplates: (target, id, cursor, requestId) =>
+      ipcRenderer.invoke(
+        IPC.mcp.resourceTemplates,
+        target,
+        id,
+        cursor,
+        requestId
+      ),
+    completeArgument: (target, id, ref, argument, args, requestId) =>
+      ipcRenderer.invoke(
+        IPC.mcp.completeArgument,
+        target,
+        id,
+        ref,
+        argument,
+        args,
+        requestId
+      ),
+    attachResourceTemplate: (target, id, uriTemplate, args, requestId) =>
+      ipcRenderer.invoke(
+        IPC.mcp.attachResourceTemplate,
+        target,
+        id,
+        uriTemplate,
+        args,
+        requestId
+      ),
+    listenResources: (target, id, uris, requestId) =>
+      ipcRenderer.invoke(IPC.mcp.listenResources, target, id, uris, requestId),
+    onResourceChanged: (requestId, listener) => {
+      const receive = (
+        _event: Electron.IpcRendererEvent,
+        id: string,
+        event: { method: string; params: Record<string, unknown> }
+      ) => {
+        if (id === requestId) listener(event);
+      };
+      ipcRenderer.on(IPC.mcp.resourceChanged, receive);
+      return () => ipcRenderer.removeListener(IPC.mcp.resourceChanged, receive);
+    },
+    setSubscriptionsEnabled: (id, enabled, path) =>
+      ipcRenderer.invoke(IPC.mcp.setSubscriptionsEnabled, id, enabled, path),
     resources: (target, id, cursor, requestId) =>
       ipcRenderer.invoke(IPC.mcp.resources, target, id, cursor, requestId),
     attachResource: (target, id, uri, requestId) =>

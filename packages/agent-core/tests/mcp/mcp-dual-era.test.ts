@@ -739,3 +739,46 @@ it("local HTTP peers recover when Windows allocates a fetch-blocked ephemeral po
   expect(state.status, state.error ?? "").toBe("connected");
   expect(peer.requests[0]?.rpc?.method).toBe("server/discover");
 });
+
+it("modern stdio demultiplexes concurrent subscription IDs and cancels each listener independently", async () => {
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "stdio",
+        name: "stdio",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/modern-stdio-server.mjs", import.meta.url)
+          ),
+          "subscriptions",
+        ],
+        env: {},
+      },
+    ],
+  });
+  cleanup.push(() => manager.close());
+  expect((await manager.connect("stdio")).status).toBe("connected");
+  const first = new AbortController(),
+    second = new AbortController();
+  const events: string[][] = [[], []];
+  const listeners = [first, second].map((controller, index) =>
+    manager.listen(
+      "stdio",
+      { resourceSubscriptions: [`fixture://${index}`] },
+      {
+        timeout: 1000,
+        signal: controller.signal,
+        onNotification: (event) =>
+          events[index]!.push(String(event.params.uri)),
+      }
+    )
+  );
+  const ended = listeners.map((lifetime) => expect(lifetime).rejects.toThrow());
+  await expect.poll(() => events).toEqual([["fixture://0"], ["fixture://1"]]);
+  first.abort();
+  await ended[0];
+  expect(events[1]).toEqual(["fixture://1"]);
+  second.abort();
+  await ended[1];
+});

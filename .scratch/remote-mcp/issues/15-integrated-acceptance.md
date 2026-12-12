@@ -51,3 +51,9 @@
 - 已观察名称以本机 `shadows` 持久化：删除声明/文件不会恢复同名全局工具。全文件语法无效时，已知覆盖名被隔离，其余全局服务继续；从未成功解析且无法识别覆盖名的全文件错误保守阻止该工作区全局能力。OAuth 实际登录/刷新与授权方字段归07/08，06只提供 scope-aware invalidation 接缝，不能据此宣称 OAuth 已验收。
 
 - 06×09组合新增 `mcp-live-resources.test.ts`（modern/legacy）：首次只读请求在途，稳定服务器仍可读，修改/信任目标后才释放旧连接传输错误，原操作明确失败且新地址未收到重试，新独立读取成功。资源服务捕获宿主manager/generation并在外层有限重试前复核；不能仅依靠每次manager.request内的lease，否则两次调用之间仍可能迁移地址/账号。
+
+### 11 → 15 衔接（2026-12-11）
+
+- 新增实际 Electron 入口 `pnpm test:e2e:mcp-resource-templates` 与 `pnpm test:e2e:mcp-resource-templates:modern`；两者都先全仓 build，亦纳入 desktop `test:e2e:all`。场景包括首次发送前模板分页／补全竞争、取消读取、不支持订阅来源、内容／列表更新、显式新快照替换、已发送历史只向下次输入附加新版本、重启固定内容与关闭订阅；fixture不会使用个人账号。
+- 核心监听接缝验证现代POST SSE／stdio ID分流与旧SDK通知。订阅初始握手有界，之后由 owner scope 信号取消；取消／离开输入区目标／禁用资源或订阅／配置或账号代次失效后回收。断线恢复有界，不能复用工具30秒预算当监听存活时间。
+- URI模板和补全值可能回显凭据：模板／URI／分页标识不安全时排除或拒绝，completion候选不重写后拿去读，subscription metadata不透传IPC。新版本提示不读内容、不请求模型，用户点击才使用09 attachResource生成新ref，原快照及历史消息仍固定。

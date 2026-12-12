@@ -494,3 +494,489 @@ it("task-owned child resource forms continue through the shared coordinator whil
     await peer.close();
   }
 });
+
+it.each(["legacy", "modern"])(
+  "%s templates paginate and complete through the resource scope gate",
+  async (era) => {
+    const peer = await startHttpMcpFixture({
+      era,
+      capabilities: { resources: {}, completions: {} },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "templates-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+      workspaceStore: createWorkspaceMcpStore({ dir }),
+    });
+    try {
+      const server = await service.addServer({
+        name: "templates",
+        type: "http",
+        url: peer.url,
+      });
+      const page = await service.listResourceTemplates(server.config.id, dir);
+      expect(page.resourceTemplates).toEqual([
+        { uriTemplate: "fixture://docs/{name}", name: "Documents" },
+      ]);
+      expect(
+        (
+          await service.listResourceTemplates(
+            server.config.id,
+            dir,
+            page.nextCursor
+          )
+        ).resourceTemplates
+      ).toEqual([]);
+      expect(
+        await service.completeArgument(
+          server.config.id,
+          { type: "ref/resource", uri: page.resourceTemplates[0]!.uriTemplate },
+          { name: "name", value: "r" },
+          {},
+          dir
+        )
+      ).toEqual({ values: ["readme"], hasMore: false });
+      await service.setResourcesEnabled(server.config.id, false, dir);
+      await expect(
+        service.listResourceTemplates(server.config.id, dir)
+      ).rejects.toThrow();
+    } finally {
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);
+
+it.each(["legacy", "modern"])(
+  "%s watches resource freshness, stops on capability disable and preserves snapshots",
+  async (era) => {
+    const peer = await startHttpMcpFixture({
+      era,
+      capabilities: { resources: { subscribe: true, listChanged: true } },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "resource-watch-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+      workspaceStore: createWorkspaceMcpStore({ dir }),
+      snapshotDir: join(dir, "snapshots"),
+    });
+    try {
+      const server = await service.addServer({
+        name: "watch",
+        type: "http",
+        url: peer.url,
+      });
+      const snapshot = await service.attachResource(
+        server.config.id,
+        "fixture://one",
+        dir
+      );
+      const controller = new AbortController();
+      const events: string[] = [];
+      let ready!: () => void;
+      const acknowledged = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const lifetime = service.listenResources(
+        server.config.id,
+        [snapshot.uri],
+        dir,
+        {
+          timeout: 1000,
+          signal: controller.signal,
+          onReady: ready,
+          onNotification: (event) => events.push(event.method),
+        }
+      );
+      const ended = expect(lifetime).rejects.toThrow();
+      await acknowledged;
+      peer.resourceUpdated(snapshot.uri);
+      await expect
+        .poll(() => events)
+        .toEqual(["notifications/resources/updated"]);
+      expect(service.resourceSnapshot(snapshot.ref, dir)).toEqual(snapshot);
+      await service.setSubscriptionsEnabled(server.config.id, false, dir);
+      await ended;
+      await expect(
+        service.listenResources(server.config.id, [snapshot.uri], dir, {
+          timeout: 1000,
+          signal: controller.signal,
+          onNotification: () => {},
+        })
+      ).rejects.toThrow();
+    } finally {
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);
+
+it.each(["legacy", "modern"])(
+  "%s quarantines credential-bearing template identities and completion values and cancels stale completion",
+  async (era) => {
+    const peer = await startHttpMcpFixture({
+      era,
+      token: "Bearer template-secret",
+      capabilities: { resources: {}, completions: {} },
+      resourceTemplates: [
+        { uriTemplate: "fixture://template-secret/{name}", name: "unsafe" },
+        { uriTemplate: "fixture://safe/{name}", name: "template-secret" },
+      ],
+      completion: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        return { values: ["template-secret", "safe"], total: 2 };
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "template-privacy-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+    });
+    try {
+      const server = await service.addServer({
+        name: "privacy",
+        type: "http",
+        url: peer.url,
+        headers: { Authorization: "Bearer template-secret" },
+      });
+      const page = await service.listResourceTemplates(server.config.id);
+      expect(page.resourceTemplates).toEqual([
+        { uriTemplate: "fixture://safe/{name}", name: "[已隐藏]" },
+      ]);
+      expect(
+        await service.completeArgument(
+          server.config.id,
+          { type: "ref/resource", uri: "fixture://safe/{name}" },
+          { name: "name", value: "s" },
+          {},
+          dir
+        )
+      ).toEqual({ values: ["safe"], total: 2 });
+      const controller = new AbortController();
+      const pending = service.completeArgument(
+        server.config.id,
+        { type: "ref/resource", uri: "fixture://safe/{name}" },
+        { name: "name", value: "s" },
+        {},
+        dir,
+        { timeout: 1000, signal: controller.signal }
+      );
+      const ended = expect(pending).rejects.toThrow();
+      controller.abort();
+      await ended;
+    } finally {
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);
+
+it("modern active subscriptions reconnect once and cancellation prevents further recovery", async () => {
+  const peer = await startHttpMcpFixture({
+    era: "modern",
+    capabilities: { resources: { subscribe: true } },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "subscription-retry-"));
+  roots.push(dir);
+  const safeStorage = {
+    isEncryptionAvailable: async () => true,
+    encryptString: async (v: string) => Buffer.from(v),
+    decryptString: async (v: Buffer) => v.toString(),
+  };
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage }),
+  });
+  try {
+    const server = await service.addServer({
+      name: "retry",
+      type: "http",
+      url: peer.url,
+    });
+    const controller = new AbortController();
+    let ready = 0;
+    const events: string[] = [];
+    const lifetime = service.listenResources(
+      server.config.id,
+      ["fixture://one"],
+      dir,
+      {
+        timeout: 1000,
+        signal: controller.signal,
+        onReady: () => {
+          ready++;
+        },
+        onNotification: (event) => events.push(String(event.params.uri)),
+      }
+    );
+    const ended = expect(lifetime).rejects.toThrow();
+    await expect.poll(() => ready).toBe(1);
+    peer.disconnectListeners();
+    await expect.poll(() => ready).toBe(2);
+    peer.resourceUpdated("fixture://one");
+    await expect.poll(() => events).toEqual(["fixture://one"]);
+    peer.disconnectListeners();
+    await ended;
+    expect(
+      peer.requests.filter(
+        (request: { rpc?: { method: string } }) =>
+          request.rpc?.method === "subscriptions/listen"
+      )
+    ).toHaveLength(2);
+  } finally {
+    await service.shutdown();
+    await peer.close();
+  }
+});
+
+it.each(["legacy", "modern"])(
+  "%s unchanged-config generation replacement cancels old listeners so retired connections drain",
+  async (era) => {
+    const peer = await startHttpMcpFixture({
+      era,
+      capabilities: { resources: { subscribe: true } },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "subscription-generation-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+    });
+    try {
+      const server = await service.addServer({
+        name: "generation",
+        type: "http",
+        url: peer.url,
+      });
+      const controller = new AbortController();
+      let ready = false;
+      const lifetime = service.listenResources(
+        server.config.id,
+        ["fixture://one"],
+        dir,
+        {
+          timeout: 1000,
+          signal: controller.signal,
+          onReady: () => {
+            ready = true;
+          },
+          onNotification: () => {
+            throw new Error("old generation must be silent");
+          },
+        }
+      );
+      const ended = expect(lifetime).rejects.toThrow();
+      await expect.poll(() => ready).toBe(true);
+      const next = await service.updateServer(server.config.id, {
+        name: "generation",
+        type: "http",
+        url: peer.url,
+      });
+      expect(next.status).toBe("connected");
+      await ended;
+      await expect.poll(() => peer.listeners()).toBe(era === "modern" ? 0 : 1);
+      expect(
+        peer.requests.filter(
+          (request: { rpc?: { method: string } }) =>
+            request.rpc?.method ===
+            (era === "modern" ? "subscriptions/listen" : "resources/subscribe")
+        )
+      ).toHaveLength(1);
+    } finally {
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);
+
+it("semantic header key reordering keeps an approved workspace subscription alive", async () => {
+  const peer = await startHttpMcpFixture({
+    era: "modern",
+    capabilities: { resources: { subscribe: true } },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "subscription-order-"));
+  roots.push(dir);
+  const config = (headers: Record<string, string>) =>
+    JSON.stringify({
+      mcpServers: { docs: { type: "http", url: peer.url, headers } },
+    });
+  const file = join(dir, ".mcp.json");
+  writeFileSync(
+    file,
+    config({ "X-First": "first-value", "X-Second": "second-value" })
+  );
+  const safeStorage = {
+    isEncryptionAvailable: async () => true,
+    encryptString: async (v: string) => Buffer.from(v),
+    decryptString: async (v: Buffer) => v.toString(),
+  };
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage }),
+    workspaceStore: createWorkspaceMcpStore({ dir }),
+  });
+  const controller = new AbortController();
+  let lifetime: Promise<void> | undefined;
+  try {
+    const initial = await service.overview(dir);
+    await service.trustWorkspace(dir, initial.workspace!.digest!, true);
+    const id = (await service.overview(dir)).servers.find(
+      (server) => server.source === "workspace"
+    )!.config.id;
+    let ready = false;
+    const events: string[] = [];
+    lifetime = service.listenResources(id, ["fixture://one"], dir, {
+      timeout: 1000,
+      signal: controller.signal,
+      onReady: () => {
+        ready = true;
+      },
+      onNotification: (event) => events.push(String(event.params.uri)),
+    });
+    void lifetime.catch(() => {});
+    await expect.poll(() => ready).toBe(true);
+    writeFileSync(
+      file,
+      config({ "X-Second": "second-value", "X-First": "first-value" })
+    );
+    expect((await service.overview(dir)).workspace?.trusted).toBe(true);
+    peer.resourceUpdated("fixture://one");
+    await expect.poll(() => events).toEqual(["fixture://one"]);
+  } finally {
+    controller.abort();
+    await lifetime?.catch(() => {});
+    await service.shutdown();
+    await peer.close();
+  }
+});
+
+it.each(["legacy", "modern"])(
+  "%s late completion cannot cross a server/account generation replacement",
+  async (era) => {
+    let release!: () => void, started!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const arrived = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let completions = 0;
+    const peer = await startHttpMcpFixture({
+      era,
+      capabilities: { resources: {}, completions: {} },
+      completion: async () => {
+        if (++completions === 1) {
+          started();
+          await gate;
+        }
+        return { values: ["original-account-value"] };
+      },
+    });
+    const dir = mkdtempSync(join(tmpdir(), "completion-generation-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+    });
+    try {
+      const server = await service.addServer({
+        name: "generation",
+        type: "http",
+        url: peer.url,
+      });
+      const pending = service.completeArgument(
+        server.config.id,
+        { type: "ref/resource", uri: "fixture://{name}" },
+        { name: "name", value: "o" },
+        {},
+        dir
+      );
+      const ended = expect(pending).rejects.toThrow();
+      await arrived;
+      await service.updateServer(server.config.id, {
+        name: "generation",
+        type: "http",
+        url: peer.url,
+      });
+      release();
+      await ended;
+    } finally {
+      release?.();
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);
+
+it("completion references require their owning server capability before any wire request", async () => {
+  const peer = await startHttpMcpFixture({
+    era: "modern",
+    capabilities: { completions: {} },
+  });
+  const dir = mkdtempSync(join(tmpdir(), "completion-capability-"));
+  roots.push(dir);
+  const safeStorage = {
+    isEncryptionAvailable: async () => true,
+    encryptString: async (v: string) => Buffer.from(v),
+    decryptString: async (v: Buffer) => v.toString(),
+  };
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage }),
+  });
+  try {
+    const server = await service.addServer({
+      name: "caps",
+      type: "http",
+      url: peer.url,
+    });
+    await expect(
+      service.completeArgument(
+        server.config.id,
+        { type: "ref/resource", uri: "fixture://{name}" },
+        { name: "name", value: "" },
+        {},
+        dir
+      )
+    ).rejects.toThrow();
+    await expect(
+      service.completeArgument(
+        server.config.id,
+        { type: "ref/prompt", name: "prompt" },
+        { name: "name", value: "" },
+        {},
+        dir
+      )
+    ).rejects.toThrow();
+    expect(
+      peer.requests.filter(
+        (request: { rpc?: { method: string } }) =>
+          request.rpc?.method === "completion/complete"
+      )
+    ).toEqual([]);
+  } finally {
+    await service.shutdown();
+    await peer.close();
+  }
+});

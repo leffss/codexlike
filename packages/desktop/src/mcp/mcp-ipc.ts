@@ -124,6 +124,77 @@ export function registerMcpHandlers(
       operations.delete(id);
     }
   }
+  ipcMain.handle(
+    IPC.mcp.resourceTemplates,
+    (_e, target, id, cursor, requestId) =>
+      operation(target, requestId, (workspace, op) =>
+        service.listResourceTemplates(
+          string(id),
+          workspace,
+          cursor === undefined ? undefined : string(cursor),
+          op
+        )
+      )
+  );
+  ipcMain.handle(
+    IPC.mcp.completeArgument,
+    (_e, target, id, ref, argument, args, requestId) =>
+      operation(target, requestId, (workspace, op) =>
+        service.completeArgument(string(id), ref, argument, args, workspace, op)
+      )
+  );
+  ipcMain.handle(
+    IPC.mcp.attachResourceTemplate,
+    (_e, target, id, uriTemplate, args, requestId) =>
+      operation(target, requestId, (workspace, op) =>
+        service.attachResourceTemplate(
+          string(id),
+          string(uriTemplate),
+          args,
+          workspace,
+          op,
+          typeof target?.draftRequestId === "string"
+            ? string(target.draftRequestId)
+            : undefined
+        )
+      )
+  );
+  ipcMain.handle(
+    IPC.mcp.listenResources,
+    (event, target, id, uris, requestId) =>
+      operation(target, requestId, async (workspace, op) => {
+        const controller = new AbortController();
+        const close = () => controller.abort(new Error("资源窗口已关闭"));
+        event.sender.once("destroyed", close);
+        try {
+          await service.listenResources(string(id), uris, workspace, {
+            timeout: 15_000,
+            signal: AbortSignal.any([op.signal!, controller.signal]),
+            onNotification: (notification) => {
+              if (!event.sender.isDestroyed())
+                event.sender.send(
+                  IPC.mcp.resourceChanged,
+                  requestId,
+                  notification
+                );
+            },
+          });
+        } finally {
+          event.sender.removeListener("destroyed", close);
+        }
+      })
+  );
+  ipcMain.handle(
+    IPC.mcp.setSubscriptionsEnabled,
+    (_e, id, enabled, workspace) => {
+      if (typeof enabled !== "boolean") throw new Error("订阅开关无效");
+      return service.setSubscriptionsEnabled(
+        string(id),
+        enabled,
+        path(workspace)
+      );
+    }
+  );
   ipcMain.handle(IPC.mcp.resources, (_e, target, id, cursor, requestId) =>
     operation(target, requestId, (workspace, op) =>
       service.listResources(
