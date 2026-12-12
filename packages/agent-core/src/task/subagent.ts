@@ -252,6 +252,10 @@ export interface SubagentHostPort {
           "id" | "taskId" | "turnId" | "createdAt"
         >
       | Omit<
+          Extract<InteractionRequest, { kind: "mcp-url" }>,
+          "id" | "taskId" | "turnId" | "createdAt"
+        >
+      | Omit<
           Extract<InteractionRequest, { kind: "questions" }>,
           "id" | "taskId" | "turnId" | "createdAt"
         >
@@ -486,8 +490,9 @@ export function createSubagentOrchestrator(
       requestMcpElicitation: async (input, interactionSignal) => {
         const result = await port.requestInteraction(
           {
-            ...input,
-            kind: "mcp-form",
+            ...(input.mode === "url"
+              ? { ...input, kind: "mcp-url" as const }
+              : { ...input, kind: "mcp-form" as const }),
             toolCallId,
             source: {
               kind: "subagent",
@@ -499,7 +504,8 @@ export function createSubagentOrchestrator(
         );
         return !signal?.aborted &&
           result.status === "resolved" &&
-          result.response?.kind === "mcp-form"
+          (result.response?.kind === "mcp-form" ||
+            result.response?.kind === "mcp-url")
           ? result.response
           : { action: "cancel" };
       },

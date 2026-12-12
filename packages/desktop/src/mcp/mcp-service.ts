@@ -107,6 +107,8 @@ export interface McpService extends McpResourceService {
  * 任一写操作后从 store 重新加载。
  */
 export function createMcpService(options: {
+  openUrl?: (url: string) => Promise<void>;
+  inspectUrl?: (url: string) => Promise<void>;
   store: McpStore;
   snapshotDir?: string;
   workspaceStore?: WorkspaceMcpStore;
@@ -158,6 +160,8 @@ export function createMcpService(options: {
     if (!entry) {
       const created = { snapshot, manager: undefined as unknown as McpManager };
       created.manager = createMcpManager({
+        openUrl: options.openUrl,
+        inspectUrl: options.inspectUrl,
         httpFetch: (config, operation) =>
           config.authMode === "oauth" && options.oauth
             ? options.oauth.httpFetch(snapshot.workspacePath, config, operation)
@@ -252,6 +256,8 @@ export function createMcpService(options: {
   }
 
   const manager: McpManager = createMcpManager({
+    openUrl: options.openUrl,
+    inspectUrl: options.inspectUrl,
     httpFetch: (config, operation) =>
       config.authMode === "oauth" && options.oauth
         ? options.oauth.httpFetch("global", config, operation)

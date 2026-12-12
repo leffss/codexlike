@@ -109,6 +109,18 @@ export function parseInteractionResponse(
   request: InteractionRequest,
   input: unknown
 ): InteractionResponse {
+  if (request.kind === "mcp-url") {
+    const r = object(input, ["kind", "action"], "MCP URL response");
+    if (
+      r.kind !== "mcp-url" ||
+      (r.action !== "accept" &&
+        r.action !== "decline" &&
+        r.action !== "cancel" &&
+        r.action !== "inspect")
+    )
+      throw new Error("Invalid MCP URL response");
+    return { kind: "mcp-url", action: r.action };
+  }
   if (request.kind === "mcp-form") {
     const r = object(input, ["kind", "action", "content"], "MCP 表单响应");
     if (r.kind !== "mcp-form") throw new Error("交互响应类型与请求不匹配");

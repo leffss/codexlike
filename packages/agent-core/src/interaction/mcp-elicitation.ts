@@ -3,9 +3,20 @@ export type McpFormContent = Record<
   string | number | boolean | string[]
 >;
 export type McpElicitationResult =
-  | { action: "accept"; content: McpFormContent }
+  | { action: "accept"; content?: McpFormContent }
   | { action: "decline" | "cancel" };
+export type McpElicitationResponse =
+  McpElicitationResult | { action: "inspect" };
+export interface McpUrlInput extends Omit<McpFormInput, "schema" | "mode"> {
+  mode: "url";
+  phase?: "open" | "resume";
+  inspected?: boolean;
+  /** Safe origin only. Private path, query and fragment remain in the active connection owner. */
+  url: string;
+}
+export type McpElicitationInput = McpFormInput | McpUrlInput;
 export interface McpFormInput {
+  mode?: "form";
   serverId: string;
   serverName: string;
   operationId: string;

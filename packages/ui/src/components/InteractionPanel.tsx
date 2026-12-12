@@ -103,6 +103,61 @@ export function InteractionPanel(props: {
           </button>
         </header>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col break-words [overflow-wrap:anywhere]">
+          {request.kind === "mcp-url" && (
+            <div data-testid="mcp-elicitation-url" className="overflow-y-auto">
+              <h2>MCP 外部流程 · {request.serverName}</h2>
+              <p>{request.message}</p>
+              <p data-testid="mcp-elicitation-target" className="break-all">
+                {request.url}（私有路径与参数已隐藏）
+              </p>
+              <p className="text-xs text-fg-muted">
+                操作 {request.operationId} ·
+                先检查完整地址，再确认打开；仅在系统浏览器中提供敏感信息。打开页面表示同意继续，外部流程是否完成由服务器确认。
+              </p>
+              <div className="mt-3 flex gap-2">
+                <button
+                  data-testid="mcp-url-inspect"
+                  disabled={disabled}
+                  className={actionClass}
+                  onClick={() =>
+                    props.onRespond({ kind: "mcp-url", action: "inspect" })
+                  }
+                >
+                  检查完整地址
+                </button>
+                <button
+                  data-testid="mcp-url-accept"
+                  disabled={disabled || !request.inspected}
+                  className={actionClass}
+                  onClick={() =>
+                    props.onRespond({ kind: "mcp-url", action: "accept" })
+                  }
+                >
+                  {request.phase === "resume" ? "已完成，继续检查" : "确认打开"}
+                </button>
+                <button
+                  data-testid="mcp-url-decline"
+                  disabled={disabled}
+                  className={actionClass}
+                  onClick={() =>
+                    props.onRespond({ kind: "mcp-url", action: "decline" })
+                  }
+                >
+                  拒绝
+                </button>
+                <button
+                  data-testid="mcp-url-cancel"
+                  disabled={disabled}
+                  className={actionClass}
+                  onClick={() =>
+                    props.onRespond({ kind: "mcp-url", action: "cancel" })
+                  }
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
           {request.kind === "mcp-form" && (
             <McpElicitationForm
               key={request.id}

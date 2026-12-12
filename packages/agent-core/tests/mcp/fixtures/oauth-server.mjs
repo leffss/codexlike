@@ -1,7 +1,15 @@
+import { listenSafePort } from "../../safe-listener.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 export async function startOAuthFixture(options = {}) {
   let base;
+  const externalNonce = `private-once-${randomBytes(12).toString("hex")}`;
+  let externalDone = false;
+  const externalInput = () => ({
+    mode: "url",
+    message: "Complete the external account flow",
+    url: `${base}/external/${externalNonce}?once=${externalNonce}#${externalNonce}`,
+  });
   let issuerSuffix = "";
   let mode = options.mode ?? "success";
   const requests = [],
@@ -163,8 +171,8 @@ export async function startOAuthFixture(options = {}) {
           return result({
             resultType: "input_required",
             requestState: "account-bound-state",
-            inputRequests:
-              options.inputAfterAuth === "form"
+            inputRequests: {
+              ...(["form", "mixed"].includes(options.inputAfterAuth)
                 ? {
                     choice: {
                       method: "elicitation/create",
@@ -178,7 +186,27 @@ export async function startOAuthFixture(options = {}) {
                       },
                     },
                   }
-                : {},
+                : {}),
+              ...(options.inputAfterAuth === "mixed"
+                ? {
+                    external: {
+                      method: "elicitation/create",
+                      params: externalInput(),
+                    },
+                  }
+                : {}),
+            },
+          });
+        if (options.inputAfterAuth === "mixed" && !externalDone)
+          return result({
+            resultType: "input_required",
+            requestState: "account-bound-state",
+            inputRequests: {
+              external: {
+                method: "elicitation/create",
+                params: externalInput(),
+              },
+            },
           });
         return result({
           resultType: "complete",
@@ -192,6 +220,14 @@ export async function startOAuthFixture(options = {}) {
       }
       res.statusCode = 405;
       return res.end();
+    }
+    if (url.pathname === `/external/${externalNonce}`) {
+      externalDone = true;
+      res.setHeader("content-type", "text/html");
+      res.end(
+        "<!doctype html><title>Mixed MCP external flow completed</title><p>Return to the application.</p>"
+      );
+      return;
     }
     if (
       url.pathname === "/protected" ||
@@ -319,12 +355,8 @@ export async function startOAuthFixture(options = {}) {
     res.statusCode = 404;
     json({});
   });
-  for (;;) {
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    if (server.address().port > 10080) break;
-    await new Promise((resolve) => server.close(resolve));
-  }
-  base = `http://127.0.0.1:${server.address().port}`;
+  const port = await listenSafePort(server);
+  base = `http://127.0.0.1:${port}`;
   return {
     url: base + "/mcp",
     get issuer() {

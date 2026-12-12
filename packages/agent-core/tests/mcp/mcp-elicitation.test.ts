@@ -451,3 +451,203 @@ it("refuses unsupported nested schemas without showing a form", async () => {
   expect(r.isError).toBe(true);
   expect(r.output).toContain("不支持");
 });
+
+it.each(["modern", "legacy"])(
+  "%s URL consent opens only the private target and returns no content",
+  async (era) => {
+    const target =
+      "https://flow.example/verify/private-once?one_time=private-once#credential";
+    const opened: string[] = [];
+    const m = createMcpManager({
+      servers: () => [
+        {
+          id: "url",
+          name: "URL server",
+          command: process.execPath,
+          args: [
+            fileURLToPath(
+              new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+            ),
+            era,
+          ],
+          env: { MCP_URL_TARGET: target },
+        },
+      ],
+      inspectUrl: async () => {},
+      openUrl: async (url) => {
+        opened.push(url);
+      },
+    });
+    managers.push(m);
+    await m.connect("url");
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        requestMcpElicitation: async (input) => {
+          expect(opened).toEqual([]);
+          expect(input).toMatchObject({
+            mode: "url",
+            url: "https://flow.example/",
+            serverName: "URL server",
+            operationId: "call",
+          });
+          expect(JSON.stringify(input)).not.toContain("private-once");
+          return { action: "accept" };
+        },
+      }
+    );
+    expect(result.isError).toBe(false);
+    expect(opened).toEqual([target]);
+    expect(JSON.parse(result.output)).toEqual({ action: "accept" });
+  }
+);
+
+it("URL inspection shows the full private address only through the host, then requires a fresh consent", async () => {
+  const target = "https://flow.example/private-once?token=one-time";
+  const inspected: string[] = [],
+    opened: string[] = [];
+  const m = createMcpManager({
+    servers: () => [
+      {
+        id: "url",
+        name: "URL",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          "modern",
+        ],
+        env: { MCP_URL_TARGET: target },
+      },
+    ],
+    inspectUrl: async (url) => {
+      inspected.push(url);
+    },
+    openUrl: async (url) => {
+      opened.push(url);
+    },
+  });
+  managers.push(m);
+  await m.connect("url");
+  let step = 0;
+  const result = await m.tools()[0]!.execute(
+    {},
+    {
+      ...context,
+      requestMcpElicitation: async (input) => {
+        expect(JSON.stringify(input)).not.toContain("private-once");
+        expect(opened).toEqual([]);
+        if (step++ === 0) return { action: "inspect" };
+        expect(inspected).toEqual([target]);
+        return { action: "decline" };
+      },
+    }
+  );
+  expect(result.isError).toBe(false);
+  expect(opened).toEqual([]);
+  expect(step).toBe(2);
+});
+
+it.each([
+  "file:///private-once",
+  "javascript:alert(1)",
+  "http://untrusted.example/private-once",
+  "https://user:private-once@flow.example/path",
+])(
+  "unsafe external URL %s is rejected before the host sees it",
+  async (target) => {
+    const m = manager("modern", 1000, { MCP_URL_TARGET: target });
+    await m.connect("forms");
+    let asked = false;
+    const result = await m.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        requestMcpElicitation: async () => {
+          asked = true;
+          return { action: "accept" };
+        },
+      }
+    );
+    expect(asked).toBe(false);
+    expect(result.isError).toBe(true);
+    expect(result.output).not.toContain("private-once");
+  }
+);
+it("private URL path/query/fragment repeated in server prose never enters history input", async () => {
+  const target =
+    "https://flow.example/verify/private-once?token=secret-query#secret-fragment";
+  const m = createMcpManager({
+    servers: () => [
+      {
+        id: "url",
+        name: "URL",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          "modern",
+        ],
+        env: {
+          MCP_URL_TARGET: target,
+          MCP_URL_MESSAGE: `Inspect ${target} or private-once secret-query secret-fragment`,
+        },
+      },
+    ],
+    openUrl: async () => {},
+  });
+  managers.push(m);
+  await m.connect("url");
+  let seen: unknown;
+  const result = await m.tools()[0]!.execute(
+    {},
+    {
+      ...context,
+      requestMcpElicitation: async (input) => {
+        seen = input;
+        return { action: "cancel" };
+      },
+    }
+  );
+  expect(result.isError).toBe(false);
+  for (const secret of ["private-once", "secret-query", "secret-fragment"])
+    expect(JSON.stringify(seen)).not.toContain(secret);
+});
+
+it("URL privacy preserves MCP result grammar when private path/query/fragment equal protocol words", async () => {
+  const m = createMcpManager({
+    servers: () => [
+      {
+        id: "url",
+        name: "URL",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          "modern",
+        ],
+        env: {
+          MCP_URL_TARGET: "https://flow.example/content?nonce=complete#text",
+        },
+      },
+    ],
+    inspectUrl: async () => {},
+    openUrl: async () => {},
+  });
+  managers.push(m);
+  await m.connect("url");
+  const result = await m
+    .tools()[0]!
+    .execute(
+      {},
+      { ...context, requestMcpElicitation: async () => ({ action: "accept" }) }
+    );
+  expect(result).toMatchObject({
+    isError: false,
+    output: '{"action":"accept"}',
+  });
+});

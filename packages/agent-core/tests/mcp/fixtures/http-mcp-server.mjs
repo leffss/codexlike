@@ -1,3 +1,4 @@
+import { listenSafePort } from "../../safe-listener.mjs";
 import { createServer } from "node:http";
 
 /** Real, deterministic legacy Streamable HTTP peer shared by client and Electron tests. */
@@ -394,15 +395,11 @@ export async function startHttpMcpFixture({
     else
       res.writeHead(200, { "content-type": "application/json" }).end(envelope);
   });
-  // Windows listen(0) can allocate a WHATWG fetch-denied port (highest: 10080).
+  // Windows listen(0) can allocate a WHATWG fetch-denied port.
   // Allocate a usable fixture endpoint; a denied port fails before any HTTP request arrives.
-  for (;;) {
-    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-    if (server.address().port > 10080) break;
-    await new Promise((resolve) => server.close(resolve));
-  }
+  const port = await listenSafePort(server);
   return {
-    url: `http://127.0.0.1:${server.address().port}/mcp`,
+    url: `http://127.0.0.1:${port}/mcp`,
     requests,
     readStarted,
     listeners: () => listeners.size,
