@@ -450,6 +450,10 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
           "id" | "taskId" | "turnId" | "createdAt"
         >
       | Omit<
+          Extract<InteractionRequest, { kind: "mcp-url" }>,
+          "id" | "taskId" | "turnId" | "createdAt"
+        >
+      | Omit<
           Extract<InteractionRequest, { kind: "questions" }>,
           "id" | "taskId" | "turnId" | "createdAt"
         >
@@ -1308,8 +1312,9 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         ) => {
                           const result = await requestInteraction(
                             {
-                              ...input,
-                              kind: "mcp-form",
+                              ...(input.mode === "url"
+                                ? { ...input, kind: "mcp-url" as const }
+                                : { ...input, kind: "mcp-form" as const }),
                               toolCallId: call.hostCallId,
                               source: { kind: "main" },
                             },
@@ -1317,7 +1322,8 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                           );
                           return !signal.aborted &&
                             result.status === "resolved" &&
-                            result.response?.kind === "mcp-form"
+                            (result.response?.kind === "mcp-form" ||
+                              result.response?.kind === "mcp-url")
                             ? result.response
                             : { action: "cancel" };
                         },
@@ -1347,8 +1353,9 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       ) => {
                         const result = await requestInteraction(
                           {
-                            ...input,
-                            kind: "mcp-form",
+                            ...(input.mode === "url"
+                              ? { ...input, kind: "mcp-url" as const }
+                              : { ...input, kind: "mcp-form" as const }),
                             toolCallId: call.hostCallId,
                             source: { kind: "main" },
                           },
@@ -1356,7 +1363,8 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         );
                         return !signal.aborted &&
                           result.status === "resolved" &&
-                          result.response?.kind === "mcp-form"
+                          (result.response?.kind === "mcp-form" ||
+                            result.response?.kind === "mcp-url")
                           ? result.response
                           : { action: "cancel" };
                       },

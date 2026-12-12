@@ -9,6 +9,7 @@ import {
   ResultSchema,
   ContentBlockSchema,
   ElicitRequestSchema,
+  ElicitationCompleteNotificationSchema,
   ResourceUpdatedNotificationSchema,
   ResourceListChangedNotificationSchema,
   type JSONRPCMessage,
@@ -21,8 +22,9 @@ import { McpOperationBudget } from "./operation-budget";
 import {
   validateMcpFormSchema,
   validateMcpFormContent,
-  type McpFormInput,
+  type McpElicitationInput,
   type McpElicitationResult,
+  type McpElicitationResponse,
 } from "../interaction/mcp-elicitation";
 import {
   prepareToolSchema,
@@ -42,15 +44,17 @@ export class McpRemoteError extends McpError {}
 
 export interface McpOperationOptions {
   timeout: number;
+  openUrl?: (url: string) => Promise<void>;
+  inspectUrl?: (url: string) => Promise<void>;
   signal?: AbortSignal;
   /** Shared across logical continuations; future authentication waits reuse pause(). */
   budget?: McpOperationBudget;
   /** Host credential redactor, including historical values for this scope. */
   redact?: (text: string) => string;
   elicit?: (
-    input: McpFormInput,
+    input: McpElicitationInput,
     signal?: AbortSignal
-  ) => Promise<McpElicitationResult>;
+  ) => Promise<McpElicitationResponse>;
   /** Stable application identity, separate from JSON-RPC IDs. Never inferred from inbound IDs. */
   owner?: {
     taskId: string;
@@ -224,15 +228,274 @@ type WireRequest = (
   }
 ) => Promise<Record<string, unknown>>;
 
+/** Cancellation ends the logical owner even if a native browser/dialog promise settles later. */
+async function abortable<T>(
+  promise: Promise<T>,
+  signal: AbortSignal
+): Promise<T> {
+  let abort: (() => void) | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        abort = () => reject(signal.reason);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      }),
+    ]);
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
+type UrlFlow = { inspected: boolean; opened: boolean; secrets: string[] };
+function scrubUrlText(text: string, flows: Map<string, UrlFlow>): string {
+  return [...new Set([...flows.values()].flatMap((flow) => flow.secrets))]
+    .sort((a, b) => b.length - a.length)
+    .reduce((safe, secret) => safe.split(secret).join("[已隐藏]"), text);
+}
+function scrubUrlValue<T>(value: T, flows: Map<string, UrlFlow>): T {
+  if (!flows.size) return value;
+  if (typeof value === "string") return scrubUrlText(value, flows) as T;
+  if (Array.isArray(value))
+    return value.map((item) => scrubUrlValue(item, flows)) as T;
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        scrubUrlText(key, flows),
+        scrubUrlValue(item, flows),
+      ])
+    ) as T;
+  return value;
+}
+/** Preserve protocol grammar while masking peer-controlled payloads and JSON property names. */
+function scrubUrlResult(
+  result: Record<string, unknown>,
+  flows: Map<string, UrlFlow>
+): Record<string, unknown> {
+  if (!flows.size) return result;
+  type Frame = "result" | "block" | "resource" | "message";
+  const keys: Record<Frame, Set<string>> = {
+    result: new Set([
+      "resultType",
+      "content",
+      "structuredContent",
+      "isError",
+      "contents",
+      "messages",
+      "description",
+      "_meta",
+    ]),
+    block: new Set([
+      "type",
+      "text",
+      "data",
+      "mimeType",
+      "uri",
+      "name",
+      "title",
+      "description",
+      "size",
+      "annotations",
+      "resource",
+      "_meta",
+    ]),
+    resource: new Set(["uri", "mimeType", "text", "blob", "_meta"]),
+    message: new Set(["role", "content"]),
+  };
+  const frame = (value: unknown, kind: Frame): unknown => {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+      return scrubUrlValue(value, flows);
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => {
+        const safeKey = keys[kind].has(key) ? key : scrubUrlText(key, flows);
+        if (
+          (kind === "result" && key === "resultType" && item === "complete") ||
+          (kind === "block" &&
+            key === "type" &&
+            ["text", "image", "audio", "resource", "resource_link"].includes(
+              String(item)
+            )) ||
+          (kind === "message" &&
+            key === "role" &&
+            ["user", "assistant"].includes(String(item)))
+        )
+          return [safeKey, item];
+        if (
+          kind === "result" &&
+          ["content", "contents", "messages"].includes(key) &&
+          Array.isArray(item)
+        )
+          return [
+            safeKey,
+            item.map((part) =>
+              frame(
+                part,
+                key === "content"
+                  ? "block"
+                  : key === "contents"
+                    ? "resource"
+                    : "message"
+              )
+            ),
+          ];
+        if (kind === "message" && key === "content")
+          return [safeKey, frame(item, "block")];
+        if (kind === "block" && key === "resource")
+          return [safeKey, frame(item, "resource")];
+        return [safeKey, scrubUrlValue(item, flows)];
+      })
+    );
+  };
+  return frame(result, "result") as Record<string, unknown>;
+}
+function scrubUrlError(error: unknown, flows: Map<string, UrlFlow>): unknown {
+  if (!flows.size || !(error instanceof Error)) return error;
+  const message = scrubUrlText(error.message, flows);
+  if (error instanceof McpRequestNotSentError)
+    return new McpRequestNotSentError(message);
+  if (error instanceof McpRemoteError)
+    return new McpRemoteError(error.code, message);
+  if (error instanceof McpError) return new McpError(error.code, message);
+  return error instanceof TypeError
+    ? new TypeError(message)
+    : new Error(message);
+}
+
 async function elicitForm(
   config: McpServerConfig,
   raw: unknown,
   options: McpOperationOptions,
   budget: McpOperationBudget,
-  signal: AbortSignal = budget.signal
+  signal: AbortSignal = budget.signal,
+  urlFlows = new Map<string, UrlFlow>()
 ): Promise<McpElicitationResult> {
   if (!options.owner || !options.elicit) return { action: "decline" };
   const params = { ...object(raw) };
+  if (params.mode === "url") {
+    if (
+      typeof params.url !== "string" ||
+      params.url.length > 16000 ||
+      typeof params.message !== "string" ||
+      params.message.length > 16000
+    )
+      throw new McpRequestNotSentError("MCP URL 信息征询无效");
+    let target: URL;
+    try {
+      target = new URL(params.url);
+    } catch {
+      throw new McpRequestNotSentError("MCP 外部地址无效");
+    }
+    if (
+      (target.protocol !== "https:" &&
+        !(
+          target.protocol === "http:" &&
+          ["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)
+        )) ||
+      target.username ||
+      target.password
+    )
+      throw new McpRequestNotSentError("MCP 外部流程需要安全的 HTTPS 地址");
+    if (!options.openUrl)
+      throw new McpRequestNotSentError("MCP 系统浏览器不可用");
+    // Servers sometimes repeat capability URLs or their path/query tokens in prose.
+    // Only a safe origin and scrubbed explanation may enter interaction persistence.
+    const privateText = [
+      params.url,
+      target.pathname,
+      target.search,
+      target.hash,
+      ...target.pathname.split("/"),
+      ...target.searchParams.values(),
+      ...target.searchParams.keys(),
+      target.hash.slice(1),
+      ...Object.values(config.env),
+      ...Object.values(config.headers ?? {}),
+    ]
+      .flatMap((value) => {
+        try {
+          return [value, decodeURIComponent(value)];
+        } catch {
+          return [value];
+        }
+      })
+      .filter((value) => value.length > 2)
+      .sort((a, b) => b.length - a.length);
+    const flow = urlFlows.get(target.href) ?? {
+      inspected: false,
+      opened: false,
+      secrets: privateText,
+    };
+    urlFlows.set(target.href, flow);
+    const message =
+      options.redact?.(
+        privateText.reduce(
+          (text, secret) => text.split(secret).join("[已隐藏]"),
+          params.message
+        )
+      ) ??
+      privateText.reduce(
+        (text, secret) => text.split(secret).join("[已隐藏]"),
+        params.message
+      );
+    const resume = budget.pause();
+    try {
+      for (;;) {
+        signal.throwIfAborted();
+        const result = await abortable(
+          options.elicit(
+            {
+              mode: "url",
+              phase: flow.opened ? "resume" : "open",
+              inspected: flow.inspected,
+              serverId: config.id,
+              serverName: config.name,
+              operationId: options.owner.operationId,
+              generation: options.owner.generation,
+              message,
+              url: target.origin + "/",
+            },
+            signal
+          ),
+          signal
+        );
+        signal.throwIfAborted();
+        if (
+          result.action === "inspect" ||
+          (result.action === "accept" && !flow.inspected)
+        ) {
+          if (!options.inspectUrl)
+            throw new McpRequestNotSentError("MCP 地址检查不可用");
+          try {
+            await abortable(options.inspectUrl(target.href), signal);
+            flow.inspected = true;
+          } catch {
+            throw new McpRequestNotSentError("MCP 地址检查已结束或失败");
+          }
+          continue;
+        }
+        if (
+          !["accept", "decline", "cancel"].includes(result.action) ||
+          ("content" in result && result.content !== undefined)
+        )
+          throw new McpRequestNotSentError("MCP URL 答复无效");
+        if (result.action === "accept" && !flow.opened) {
+          try {
+            await abortable(options.openUrl(target.href), signal);
+          } catch {
+            throw new McpRequestNotSentError(
+              "MCP 外部流程已停止或系统浏览器打开失败"
+            );
+          }
+          signal.throwIfAborted();
+          flow.opened = true;
+        }
+        return { action: result.action };
+      }
+    } finally {
+      resume();
+    }
+  }
   if (params.mode !== undefined && params.mode !== "form")
     throw new McpRequestNotSentError("MCP 不支持此信息征询模式");
   if (typeof params.message !== "string" || params.message.length > 16000)
@@ -455,7 +718,7 @@ export async function openMcpConnection(
           ...((params._meta as Record<string, unknown> | undefined) ?? {}),
           "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
           "io.modelcontextprotocol/clientCapabilities": {
-            elicitation: { form: {} },
+            elicitation: { form: {}, url: {} },
             prompts: {},
             completions: {},
           },
@@ -625,7 +888,7 @@ export async function openMcpConnection(
         };
     if (httpEndpoint) transport = legacyTransport;
     const client = new Client(CLIENT_INFO, {
-      capabilities: { elicitation: { form: {} } },
+      capabilities: { elicitation: { form: {}, url: {} } },
     });
     // Discovery/shared channels have no originating operation. Never guess the active task.
     client.setRequestHandler(ElicitRequestSchema, async () => ({
@@ -784,7 +1047,7 @@ export async function openMcpConnection(
             // A separate initialized channel contains exactly one originating operation.
             // Inbound request IDs identify only the reverse request, not the host tool call.
             const owned = new Client(CLIENT_INFO, {
-              capabilities: { elicitation: { form: {} } },
+              capabilities: { elicitation: { form: {}, url: {} } },
             });
             operationClients.add(owned);
             const budget =
@@ -795,6 +1058,58 @@ export async function openMcpConnection(
               );
             activeBudgets.add(budget);
             let sent = false;
+            const urlFlows = new Map<string, UrlFlow>();
+            const urlCompletions = new Map<
+              string,
+              {
+                target: unknown;
+                done: boolean;
+                resume?: () => void;
+                complete(): void;
+                promise: Promise<void>;
+              }
+            >();
+            function registerUrl(raw: unknown) {
+              const input = object(raw);
+              if (
+                input.mode !== "url" ||
+                typeof input.elicitationId !== "string" ||
+                !input.elicitationId ||
+                input.elicitationId.length > 256
+              )
+                throw new McpRequestNotSentError("MCP URL elicitationId 无效");
+              let completion = urlCompletions.get(input.elicitationId);
+              if (completion && completion.target !== input.url)
+                throw new McpRequestNotSentError(
+                  "MCP URL 标识对应的目标已变化"
+                );
+              if (!completion) {
+                let resolve!: () => void;
+                const promise = new Promise<void>((r) => {
+                  resolve = r;
+                });
+                completion = {
+                  target: input.url,
+                  done: false,
+                  promise,
+                  complete() {
+                    if (this.done) return;
+                    this.done = true;
+                    this.resume?.();
+                    resolve();
+                  },
+                };
+                urlCompletions.set(input.elicitationId, completion);
+              }
+              return completion;
+            }
+            owned.setNotificationHandler(
+              ElicitationCompleteNotificationSchema,
+              (event) => {
+                if (sent && !budget.signal.aborted)
+                  urlCompletions.get(event.params.elicitationId)?.complete();
+              }
+            );
             const humanWaits = new Set<AbortController>();
             owned.setRequestHandler(
               ElicitRequestSchema,
@@ -804,13 +1119,30 @@ export async function openMcpConnection(
                 const wait = new AbortController();
                 humanWaits.add(wait);
                 try {
-                  return await elicitForm(
+                  if (input.params.mode === "url") registerUrl(input.params);
+                  const answer = await elicitForm(
                     config,
                     input.params,
                     requestOptions,
                     budget,
-                    AbortSignal.any([budget.signal, wait.signal, extra.signal])
+                    AbortSignal.any([budget.signal, wait.signal, extra.signal]),
+                    urlFlows
                   );
+                  if (
+                    input.params.mode === "url" &&
+                    answer.action === "accept"
+                  ) {
+                    const completion = registerUrl(input.params);
+                    if (!completion.done && !completion.resume)
+                      completion.resume = budget.pause();
+                  }
+                  return answer;
+                } catch (error) {
+                  // A failed native flow is a local operation failure; a peer cannot turn
+                  // the reverse-request error into a successful tool result.
+                  if (input.params.mode === "url")
+                    budget.controller.abort(error);
+                  throw error;
                 } finally {
                   humanWaits.delete(wait);
                 }
@@ -839,15 +1171,96 @@ export async function openMcpConnection(
               });
               budget.signal.throwIfAborted();
               sent = true;
-              const result = await owned.request(
-                { method, params },
-                ResultSchema,
-                { signal: budget.signal, timeout: 2147483647 }
-              );
-              budget.signal.throwIfAborted();
-              return { ...result, resultType: "complete" };
+              for (let round = 0; ; round++) {
+                try {
+                  const result = await owned.request(
+                    { method, params },
+                    ResultSchema,
+                    { signal: budget.signal, timeout: 2147483647 }
+                  );
+                  budget.signal.throwIfAborted();
+                  return scrubUrlResult(
+                    { ...result, resultType: "complete" },
+                    urlFlows
+                  );
+                } catch (error) {
+                  // -32042 explicitly says this operation needs external input, not uncertain execution.
+                  // Only this legacy protocol continuation may repeat the original request.
+                  if (!(error instanceof McpError) || error.code !== -32042)
+                    throw error;
+                  if (round >= 16 || !requestOptions.elicit)
+                    throw new McpRequestNotSentError(
+                      "MCP 外部流程不可续接或超过上限"
+                    );
+                  const elicitations = object(error.data).elicitations;
+                  if (
+                    !Array.isArray(elicitations) ||
+                    !elicitations.length ||
+                    elicitations.length > 16
+                  )
+                    throw new McpRequestNotSentError(
+                      "MCP URL-required 信息无效"
+                    );
+                  await Promise.all(
+                    elicitations.map(async (raw) => {
+                      const wait = new AbortController();
+                      humanWaits.add(wait);
+                      const waitSignal = AbortSignal.any([
+                        budget.signal,
+                        wait.signal,
+                      ]);
+                      try {
+                        const completion = registerUrl(raw);
+                        const answer = await elicitForm(
+                          config,
+                          raw,
+                          requestOptions,
+                          budget,
+                          waitSignal,
+                          urlFlows
+                        );
+                        if (answer.action !== "accept")
+                          throw new McpRequestNotSentError(
+                            "MCP 外部流程已拒绝或取消"
+                          );
+                        if (!completion.done) {
+                          const manual = elicitForm(
+                            config,
+                            raw,
+                            requestOptions,
+                            budget,
+                            waitSignal,
+                            urlFlows
+                          );
+                          const action = await Promise.race([
+                            manual,
+                            completion.promise.then(() => ({
+                              action: "accept" as const,
+                            })),
+                          ]);
+                          budget.signal.throwIfAborted();
+                          if (action.action !== "accept")
+                            throw new McpRequestNotSentError(
+                              "MCP 外部流程已取消"
+                            );
+                        }
+                      } finally {
+                        wait.abort(new Error("MCP external flow check ended"));
+                        humanWaits.delete(wait);
+                      }
+                    })
+                  );
+                  budget.signal.throwIfAborted();
+                }
+              }
+            } catch (error) {
+              throw scrubUrlError(error, urlFlows);
             } finally {
               sent = false;
+              for (const completion of urlCompletions.values())
+                completion.resume?.();
+              urlCompletions.clear();
+              urlFlows.clear();
               // Peer completion/closure may race a reverse request; no waiter outlives its operation.
               for (const wait of humanWaits)
                 wait.abort(new Error("MCP operation ended"));
@@ -857,20 +1270,27 @@ export async function openMcpConnection(
               await owned.close().catch(() => undefined);
             }
           }
-          const result =
+          const result = await (
             method === "tools/list"
-              ? await client.listTools(params, requestOptions)
+              ? client.listTools(params, requestOptions)
               : method === "tools/call"
-                ? await client.callTool(
+                ? client.callTool(
                     { ...params, name: String(params.name) },
                     undefined,
                     requestOptions
                   )
-                : await client.request(
+                : client.request(
                     { method, params },
                     ResultSchema,
                     requestOptions
-                  );
+                  )
+          ).catch((error) => {
+            if (error instanceof McpError && error.code === -32042)
+              throw new McpRequestNotSentError(
+                "MCP URL 请求无法可靠归属任务，已拒绝"
+              );
+            throw error;
+          });
           if (
             result.resultType !== undefined &&
             result.resultType !== "complete"
@@ -1039,6 +1459,7 @@ export async function openMcpConnection(
           new McpOperationBudget(requestOptions.timeout, requestOptions.signal);
         activeBudgets.add(budget);
         let result: Record<string, unknown>;
+        const urlFlows = new Map<string, UrlFlow>();
         try {
           let continuation = params;
           for (let round = 0; ; round++) {
@@ -1089,7 +1510,9 @@ export async function openMcpConnection(
                       config,
                       input.params,
                       requestOptions,
-                      budget
+                      budget,
+                      budget.signal,
+                      urlFlows
                     ),
                   ];
                 })
@@ -1123,11 +1546,13 @@ export async function openMcpConnection(
                 )));
           if (!requestOptions.budget || !transportFailure)
             budget.controller.abort(error);
-          throw error;
+          throw scrubUrlError(error, urlFlows);
         } finally {
           activeBudgets.delete(budget);
           if (!requestOptions.budget) budget.dispose();
         }
+        result = scrubUrlResult(result, urlFlows);
+        urlFlows.clear();
         if (method === "tools/list") {
           if (!Array.isArray(result.tools))
             throw new Error("MCP tools/list 缺少 tools 数组");

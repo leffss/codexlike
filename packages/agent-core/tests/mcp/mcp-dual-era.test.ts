@@ -60,7 +60,7 @@ it("modern HTTP discovers capabilities and calls tools without initialization", 
   expect(peer.requests[2].rpc.params._meta).toEqual({
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
     "io.modelcontextprotocol/clientCapabilities": {
-      elicitation: { form: {} },
+      elicitation: { form: {}, url: {} },
       prompts: {},
       completions: {},
     },

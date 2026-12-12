@@ -7,6 +7,17 @@ const schema = JSON.parse(
   process.env.MCP_FORM_SCHEMA ??
     '{"type":"object","properties":{"name":{"type":"string","minLength":2}},"required":["name"]}'
 );
+const input = process.env.MCP_URL_TARGET
+  ? {
+      mode: "url",
+      url: process.env.MCP_URL_TARGET,
+      elicitationId: "external-flow",
+      message: process.env.MCP_URL_MESSAGE ?? "Complete external flow",
+    }
+  : {
+      message: process.env.MCP_FORM_MESSAGE ?? "Your name",
+      requestedSchema: schema,
+    };
 let call;
 createInterface({ input: process.stdin })
   .on("line", async (line) => {
@@ -89,8 +100,7 @@ createInterface({ input: process.stdin })
                   name: {
                     method: "elicitation/create",
                     params: {
-                      message: process.env.MCP_FORM_MESSAGE ?? "Your name",
-                      requestedSchema: schema,
+                      ...input,
                     },
                   },
                 },
@@ -104,8 +114,7 @@ createInterface({ input: process.stdin })
             id: 999,
             method: "elicitation/create",
             params: {
-              message: process.env.MCP_FORM_MESSAGE ?? "Your name",
-              requestedSchema: schema,
+              ...input,
             },
           }) + "\n"
         );

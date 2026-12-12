@@ -39,6 +39,8 @@ export const MCP_DEFAULT_CONNECT_TIMEOUT_MS =
   DEFAULT_MCP_CONNECT_TIMEOUT_SECONDS * 1000;
 
 export interface McpManagerOptions {
+  openUrl?: (url: string) => Promise<void>;
+  inspectUrl?: (url: string) => Promise<void>;
   /** Host authentication boundary, separate from MCP endpoint/header configuration. */
   httpFetch?: (
     config: McpServerConfig,
@@ -555,6 +557,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         budget,
         signal: budget.signal,
         redact: options.redact,
+        openUrl: options.openUrl,
+        inspectUrl: options.inspectUrl,
         owner: requestOptions.owner
           ? { ...requestOptions.owner, generation: entry.generation }
           : undefined,
@@ -618,6 +622,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             signal: budget.signal,
             elicit: context.requestMcpElicitation,
             redact: options.redact,
+            openUrl: options.openUrl,
+            inspectUrl: options.inspectUrl,
             owner: context.toolCallId
               ? {
                   taskId: context.taskId,

@@ -1,3 +1,4 @@
+import { listenSafePort } from "../safe-listener.mjs";
 import { createServer, request as httpRequest } from "node:http";
 import { afterEach, expect, it } from "vitest";
 import type { McpElicitationResult } from "../../src/interaction/mcp-elicitation";
@@ -59,14 +60,8 @@ it("completes a scoped native PKCE login without leaking MCP headers to authoriz
       res.end("{}");
     }
   });
-  for (;;) {
-    await new Promise<void>((resolve) =>
-      server.listen(0, "127.0.0.1", resolve)
-    );
-    if ((server.address() as { port: number }).port > 10080) break;
-    await new Promise<void>((resolve) => server.close(() => resolve()));
-  }
-  base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const port = await listenSafePort(server);
+  base = `http://127.0.0.1:${port}`;
   cleanup.push(() => new Promise((resolve) => server.close(() => resolve())));
   const values = new Map<string, unknown>();
   const oauth = createMcpOAuth({

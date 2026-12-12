@@ -9,6 +9,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   Menu,
   nativeTheme,
@@ -655,6 +656,32 @@ void app.whenReady().then(async () => {
     // server（失败不拖垮应用，状态在设置页可见）。任务工具 = 内置 + 启用的 MCP 工具，
     // 工厂逐次解析——设置页启停/断线重连对后续消息即时生效。
     const mcpService = createMcpService({
+      openUrl: async (url) => {
+        if (
+          process.env.CODEXLIKE_TEST_URL_BROWSER === "local" &&
+          process.env.CODEXLIKE_HOME &&
+          new URL(url).hostname === "127.0.0.1"
+        ) {
+          // Deterministic test adapter; native verification omits this variable entirely.
+          mkdirSync(dataDir(), { recursive: true });
+          appendFileSync(
+            join(dataDir(), "url-browser.jsonl"),
+            JSON.stringify({ origin: new URL(url).origin }) + "\n"
+          );
+          const response = await fetch(url, { redirect: "error" });
+          await response.arrayBuffer();
+        } else await shell.openExternal(url);
+      },
+      inspectUrl: async (url) => {
+        await dialog.showMessageBox({
+          type: "info",
+          title: "检查 MCP 外部目标",
+          message: "完整目标地址（仅本次显示，不保存）",
+          detail: url,
+          buttons: ["返回确认"],
+          noLink: true,
+        });
+      },
       oauth: createMcpOAuth({
         storage: createMcpOAuthVault({
           dir: dataDir(),

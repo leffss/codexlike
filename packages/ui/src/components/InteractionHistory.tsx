@@ -36,10 +36,13 @@ export function InteractionHistory({
                 ? "已批准（任务授权批量通过）"
                 : "已批准（本次）"
               : "已拒绝"
-          : response?.kind === "mcp-form"
-            ? { accept: "已接受", decline: "已拒绝", cancel: "已取消" }[
-                response.action
-              ]
+          : response?.kind === "mcp-form" || response?.kind === "mcp-url"
+            ? {
+                accept: "已接受",
+                decline: "已拒绝",
+                cancel: "已取消",
+                inspect: "已检查地址",
+              }[response.action]
             : "已回答";
   return (
     <li
@@ -72,7 +75,7 @@ export function InteractionHistory({
             {" · "}
             {request.kind === "approval"
               ? "执行审批"
-              : request.kind === "mcp-form"
+              : request.kind === "mcp-form" || request.kind === "mcp-url"
                 ? `MCP 信息征询 · ${request.serverName}`
                 : "交互问答"}
             {" · "}
@@ -90,6 +93,12 @@ export function InteractionHistory({
             <pre className="whitespace-pre-wrap break-all rounded-lg bg-surface p-2 text-code-fg">
               {request.command}
             </pre>
+          ) : request.kind === "mcp-url" ? (
+            <div>
+              <p>{request.message}</p>
+              <p>{request.url}</p>
+              <p>操作 {request.operationId} · 打开页面不表示外部流程成功</p>
+            </div>
           ) : request.kind === "mcp-form" ? (
             <div>
               <p>{request.message}</p>

@@ -100,7 +100,9 @@
     "test:e2e:mcp-resource-templates": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates",
     "test:e2e:mcp-resource-templates:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates:modern",
     "test:e2e:mcp-binary-resources": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-binary-resources",
-    "test:e2e:mcp-binary-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-binary-resources:modern"
+    "test:e2e:mcp-binary-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-binary-resources:modern",
+    "test:e2e:mcp-url-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-url-elicitation",
+    "test:e2e:mcp-mixed-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-mixed-elicitation"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -774,7 +774,7 @@ export function createMcpOAuth(options: {
           controller.signal
         );
         guard();
-        if (response.action !== "accept" || response.content.allow !== true)
+        if (response.action !== "accept" || response.content?.allow !== true)
           throw new OAuthLoginError("OAuth 登录已取消");
       }
       // Browser launch itself may outlive an owner stop; callback cancellation wins immediately.

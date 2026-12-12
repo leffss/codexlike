@@ -363,6 +363,9 @@ export {
 } from "./interaction/mcp-elicitation";
 export type {
   McpFormInput,
+  McpUrlInput,
+  McpElicitationInput,
+  McpElicitationResponse,
   McpFormContent,
   McpElicitationResult,
   McpFormField,
