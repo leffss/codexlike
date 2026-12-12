@@ -334,10 +334,10 @@ export function createMcpService(options: {
   }
 
   const unsubscribeOAuthIdentity = options.oauth?.onIdentityReplaced(
-    (scope, config) => {
+    (scope, config, continuationOwner) => {
       const selected =
         scope === "global" ? manager : workspaces.get(scope)?.manager;
-      if (selected) void selected.retire(config.id);
+      if (selected) void selected.retire(config.id, continuationOwner);
       notify();
     }
   );

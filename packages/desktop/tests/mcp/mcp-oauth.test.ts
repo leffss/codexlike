@@ -1117,3 +1117,54 @@ it.each(["static", "named", "oauth"])(
     ).not.toContain(secret);
   }
 );
+it("legacy OAuth logout rejects queued old-account dispatch while preserving the already sent result", async () => {
+  const peer = await startOAuthFixture({ era: "legacy" });
+  cleanup.push(peer.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-queued-oauth-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage: crypto }),
+    oauth,
+  });
+  cleanup.push(() => service.shutdown());
+  const view = await service.addServer({
+    name: "remote",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+  });
+  await service.login(view.config.id);
+  const release = peer.holdCalls();
+  cleanup.push(release);
+  const tool = service.taskTools()[0]!;
+  const context = {
+    taskId: "same",
+    workspacePath: dir,
+    approvalMode: "full-access" as const,
+  };
+  const first = tool.execute({}, { ...context, toolCallId: "first" });
+  await expect.poll(() => peer.calls()).toBe(1);
+  const queued = tool.execute({}, { ...context, toolCallId: "queued" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await service.logout(view.config.id);
+  await service.login(view.config.id);
+  release();
+  expect(await first).toMatchObject({ isError: false, output: "account-1" });
+  const cancelled = await queued;
+  expect(cancelled.isError).toBe(true);
+  expect(cancelled.output).not.toContain("结果未知");
+  expect(peer.calls()).toBe(1);
+  expect(
+    await service
+      .taskTools()[0]!
+      .execute({}, { ...context, toolCallId: "fresh" })
+  ).toMatchObject({ isError: false, output: "account-2" });
+  expect(peer.calls()).toBe(2);
+});

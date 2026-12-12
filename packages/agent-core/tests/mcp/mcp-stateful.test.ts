@@ -230,3 +230,96 @@ it("legacy HTTP resolves authentication fetch against the current operation and 
   );
   expect(seen).toEqual(["create", "use"]);
 });
+it("legacy rejects a pre-aborted host executor lifetime even when its operation signal is live", async () => {
+  const http = await startStatefulHttp();
+  cleanup.push(http.close);
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "stateful",
+        name: "stateful",
+        command: "",
+        args: [],
+        env: {},
+        type: "http",
+        url: http.url,
+      },
+    ],
+  });
+  cleanup.push(() => manager.close());
+  await manager.connect("stateful");
+  const stopped = new AbortController();
+  stopped.abort(new Error("executor already stopped"));
+  await expect(
+    manager.request(
+      "stateful",
+      "tools/call",
+      { name: "create_session" },
+      {
+        timeout: 1000,
+        executorSignal: stopped.signal,
+        signal: new AbortController().signal,
+        owner: { taskId: "stopped", operationId: "never-send", generation: 0 },
+        elicit: async () => ({ action: "decline" }),
+      }
+    )
+  ).rejects.toThrow();
+});
+it("legacy source retirement during owned initialization never sends the pending first tool call", async () => {
+  const http = await startStatefulHttp();
+  cleanup.push(http.close);
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "stateful",
+        name: "stateful",
+        command: "",
+        args: [],
+        env: {},
+        type: "http",
+        url: http.url,
+      },
+    ],
+    httpFetch: (_server, operation) => async (input, init) => {
+      if (
+        operation.owner?.operationId === "initializing" &&
+        typeof init?.body === "string" &&
+        JSON.parse(init.body).method === "initialize"
+      ) {
+        entered();
+        await gate;
+      }
+      return fetch(input, init);
+    },
+  });
+  cleanup.push(() => manager.close());
+  await manager.connect("stateful");
+  const pending = manager
+    .request(
+      "stateful",
+      "tools/call",
+      { name: "create_session" },
+      {
+        timeout: 1000,
+        owner: { taskId: "task", operationId: "initializing", generation: 0 },
+        elicit: async () => ({ action: "decline" }),
+      }
+    )
+    .then(
+      () => "sent",
+      () => "not-sent"
+    );
+  await started;
+  const draining = manager.retire("stateful");
+  release();
+  expect(await pending).toBe("not-sent");
+  await draining;
+  expect(http.calls).toHaveLength(0);
+});

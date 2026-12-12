@@ -53,6 +53,7 @@ function peer() {
 }
 export async function startStatefulHttp() {
   const peers = new Map();
+  const calls = [];
   const server = createServer(async (req, res) => {
     if (req.method === "GET") {
       res.writeHead(405).end();
@@ -66,6 +67,7 @@ export async function startStatefulHttp() {
     let body = "";
     for await (const chunk of req) body += chunk;
     const request = JSON.parse(body);
+    if (request.method === "tools/call") calls.push(request);
     let session = req.headers["mcp-session-id"];
     if (request.method === "initialize") {
       session = randomUUID();
@@ -87,6 +89,7 @@ export async function startStatefulHttp() {
   const port = await listenSafePort(server);
   return {
     url: `http://127.0.0.1:${port}/mcp`,
+    calls,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

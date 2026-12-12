@@ -770,3 +770,70 @@ it("legacy stopping an executor cancels its active and queued operations without
       .filter((line) => line && JSON.parse(line).method === "tools/call")
   ).toHaveLength(1);
 });
+it("legacy promptly removes a queued operation when its independent host lifetime stops", async () => {
+  const m = manager("legacy");
+  await m.connect("forms");
+  let shown!: () => void;
+  let accept!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    shown = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    accept = resolve;
+  });
+  const first = m.request(
+    "forms",
+    "tools/call",
+    { name: "form" },
+    {
+      timeout: 1000,
+      owner: { taskId: "same", operationId: "active", generation: 0 },
+      elicit: async () => {
+        shown();
+        await gate;
+        return { action: "accept", content: { name: "Active" } };
+      },
+    }
+  );
+  await ready;
+  const stopped = new AbortController();
+  let queuedShown = false;
+  const queued = m.request(
+    "forms",
+    "tools/call",
+    { name: "form" },
+    {
+      timeout: 1000,
+      signal: new AbortController().signal,
+      executorSignal: stopped.signal,
+      owner: { taskId: "same", operationId: "queued", generation: 0 },
+      elicit: async () => {
+        queuedShown = true;
+        return { action: "decline" };
+      },
+    }
+  );
+  const result = queued.then(
+    () => "sent",
+    () => "cancelled"
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  stopped.abort();
+  let outcome;
+  try {
+    outcome = await Promise.race([
+      result,
+      new Promise<string>((resolve) =>
+        setTimeout(() => resolve("still queued"), 50)
+      ),
+    ]);
+  } finally {
+    accept();
+  }
+  expect((await first).content).toEqual([
+    { type: "text", text: '{"action":"accept","content":{"name":"Active"}}' },
+  ]);
+  await result;
+  expect(queuedShown).toBe(false);
+  expect(outcome).toBe("cancelled");
+});

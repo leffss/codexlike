@@ -113,3 +113,100 @@ it.each(["modern", "legacy"])(
     }
   }
 );
+it("legacy retirement preserves the dispatched call but never sends a queued old-source call", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mcp-queued-retirement-"));
+  const oldLog = join(root, "old.jsonl"),
+    nextLog = join(root, "next.jsonl");
+  let log = oldLog;
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "forms",
+        name: "Forms",
+        command: process.execPath,
+        args: [
+          fileURLToPath(
+            new URL("./fixtures/elicitation-server.mjs", import.meta.url)
+          ),
+          "legacy",
+        ],
+        env: { MCP_WIRE_LOG: log },
+      },
+    ],
+  });
+  let arrived!: () => void, answer!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    arrived = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  try {
+    await manager.connect("forms");
+    const first = manager.request(
+      "forms",
+      "tools/call",
+      { name: "form" },
+      {
+        timeout: 5000,
+        owner: { taskId: "same", operationId: "first", generation: 0 },
+        elicit: async () => {
+          arrived();
+          await gate;
+          return { action: "accept", content: { name: "Original" } };
+        },
+      }
+    );
+    await ready;
+    const queued = manager
+      .request(
+        "forms",
+        "tools/call",
+        { name: "form" },
+        {
+          timeout: 5000,
+          owner: { taskId: "same", operationId: "queued", generation: 0 },
+          elicit: async () => ({ action: "decline" }),
+        }
+      )
+      .then(
+        () => "sent",
+        () => "not-sent"
+      );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const draining = manager.retire("forms");
+    log = nextLog;
+    await manager.connect("forms");
+    const next = await manager.request(
+      "forms",
+      "tools/call",
+      { name: "form" },
+      {
+        timeout: 5000,
+        owner: { taskId: "same", operationId: "next", generation: 1 },
+        elicit: async () => ({ action: "decline" }),
+      }
+    );
+    answer();
+    expect((await first).content).toEqual([
+      {
+        type: "text",
+        text: '{"action":"accept","content":{"name":"Original"}}',
+      },
+    ]);
+    const outcome = await queued;
+    await draining;
+    const calls = (path: string) =>
+      readFileSync(path, "utf8")
+        .split("\n")
+        .filter((line) => line && JSON.parse(line).method === "tools/call");
+    expect(next.resultType).toBe("complete");
+    expect(calls(oldLog)).toHaveLength(1);
+    expect(calls(nextLog)).toHaveLength(1);
+    expect(outcome).toBe("not-sent");
+  } finally {
+    answer();
+    await manager.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

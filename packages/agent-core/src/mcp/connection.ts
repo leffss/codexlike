@@ -49,6 +49,10 @@ export interface McpOperationOptions {
   signal?: AbortSignal;
   /** Host executor lifetime, retained across successful calls to fence idle legacy sessions. */
   executorSignal?: AbortSignal;
+  /** Host source retirement fences only the first application dispatch, never active continuations. */
+  dispatchSignal?: AbortSignal;
+  /** Host-only exact-owner exception for a verified first OAuth challenge. */
+  canDispatch?: () => boolean;
   /** Shared across logical continuations; future authentication waits reuse pause(). */
   budget?: McpOperationBudget;
   /** Host credential redactor, including historical values for this scope. */
@@ -919,7 +923,17 @@ export async function openMcpConnection(
         operation.owner!.taskId,
         operation.owner!.subagentId ?? null,
       ]);
-      operation.signal?.throwIfAborted();
+      if (operation.executorSignal?.aborted)
+        throw new McpRequestNotSentError("MCP 执行者已停止，未发送操作");
+      const queueSignal = AbortSignal.any(
+        [
+          operation.signal,
+          operation.executorSignal,
+          operation.dispatchSignal,
+        ].filter((signal): signal is AbortSignal => !!signal)
+      );
+      if (queueSignal.aborted)
+        throw new McpRequestNotSentError("MCP 来源或执行者已停止，未发送操作");
       let session = sessions.get(key);
       if (!session) {
         // Never silently evict server state. Manager/config/account retirement closes
@@ -939,6 +953,7 @@ export async function openMcpConnection(
         };
         sessions.set(key, session);
         session.client.onclose = () => {
+          session!.stop?.();
           session!.closed = true;
           if (sessions.get(key) === session) sessions.delete(key);
         };
@@ -956,14 +971,16 @@ export async function openMcpConnection(
       selected.pending++;
       let abort!: () => void;
       const cancelled = new Promise<never>((_resolve, reject) => {
-        abort = () => reject(operation.signal!.reason);
-        operation.signal?.addEventListener("abort", abort, { once: true });
-        if (operation.signal?.aborted) abort();
+        abort = () => reject(queueSignal.reason);
+        queueSignal.addEventListener("abort", abort, { once: true });
+        if (queueSignal.aborted) abort();
       });
       const resume = operation.budget?.pause();
       try {
         await Promise.race([previous, cancelled]);
-        operation.signal?.throwIfAborted();
+        queueSignal.throwIfAborted();
+        if (operation.executorSignal?.aborted)
+          throw new McpRequestNotSentError("MCP 执行者已停止，未发送操作");
         if (selected.closed)
           throw new McpError(
             ErrorCode.ConnectionClosed,
@@ -973,14 +990,14 @@ export async function openMcpConnection(
         // A cancelled waiter neither sends nor closes the active operation's channel.
         void previous.then(release);
         selected.pending--;
-        if (operation.signal?.aborted)
+        if (queueSignal.aborted)
           throw new McpRequestNotSentError("MCP 等待操作已取消", {
             cause: error,
           });
         throw error;
       } finally {
         resume?.();
-        operation.signal?.removeEventListener("abort", abort);
+        queueSignal.removeEventListener("abort", abort);
       }
       return {
         key,
@@ -1142,6 +1159,19 @@ export async function openMcpConnection(
           ) {
             const held = await acquireSession(requestOptions);
             const session = held.session;
+            // acquireSession resolves asynchronously: fence a lifetime abort before
+            // registering its persistent listener or binding the next operation.
+            if (
+              requestOptions.executorSignal?.aborted ||
+              (requestOptions.dispatchSignal?.aborted &&
+                !requestOptions.canDispatch?.())
+            ) {
+              await closeSession(held.key, session);
+              held.release();
+              throw new McpRequestNotSentError(
+                "MCP 来源或执行者已停止，未发送操作"
+              );
+            }
             const owned = session.client;
             session.stop?.();
             session.operation = requestOptions;
@@ -1280,6 +1310,13 @@ export async function openMcpConnection(
                 session.connected = true;
               }
               budget.signal.throwIfAborted();
+              if (
+                requestOptions.dispatchSignal?.aborted &&
+                !requestOptions.canDispatch?.()
+              )
+                throw new McpRequestNotSentError(
+                  "MCP 配置已变化，操作尚未发送"
+                );
               sent = true;
               for (let round = 0; ; round++) {
                 try {
