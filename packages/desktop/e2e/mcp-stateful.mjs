@@ -24,8 +24,22 @@ const provider = await startMockProvider((ctx, { body }) => {
   if (last.role === "tool") {
     if (last.content.includes("session retained")) {
       proofs.push(child ? "child" : "main");
+      const created = parsed.messages.find(
+        (message) =>
+          message.role === "tool" &&
+          /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/.test(
+            message.content
+          )
+      );
+      const session = created?.content.match(
+        /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/
+      )?.[0];
       return ctx.textRound(
-        reuse ? "Stateful follow-up completed" : "Stateful operation completed"
+        reuse
+          ? "Stateful follow-up completed"
+          : child
+            ? "Stateful operation completed"
+            : `Stateful operation completed\n\nSession ID: ${session}`
       );
     }
     const session = last.content.match(
@@ -43,7 +57,7 @@ const provider = await startMockProvider((ctx, { body }) => {
   if (reuse) {
     const created = parsed.messages.find(
       (message) =>
-        message.role === "tool" &&
+        message.role === "assistant" &&
         /[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/.test(
           message.content
         )

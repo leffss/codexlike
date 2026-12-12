@@ -112,3 +112,14 @@
 - 最终应用UI真实匿名Cloudflare Documentation和Microsoft Learn（78946）在2026-12-13 06:41:17 Asia/Shanghai，均协商modern2026-07-28，分别发现当前schemas并实际任务各一次只读search成功。产物SHA256、声明能力、请求/结果及未验证项见[真实服务验收](../real-service-acceptance.md)。无个人账户/token/注册/付费；自动测试只使用本地假账号。
 - AC9为条件项：选定匿名公共只读范围无需额外账户或授权，阻塞条件没有触发，无待人工步骤。真实SaaS OAuth、旧协议、Resources/Prompts操作、subscription、binary、form/url均未验证，明确保留覆盖限制；不将本地fixture冒充真实能力。
 - mixed关闭期Git finalized诊断已证实对应既有基线路径，并在最终业务通过后再次观察；保留日志与祖先证据，按编排范围决定不在本票扩展无关Git生命周期重构。独立Standards/Spec最终审查由后续fresh审查者完成，本票不代作该审查。
+
+### 独立审查修复补充验收（2026-12-13）
+
+原审查 HEAD `8767adfb38981829a6e2e52d85bc8905254acdec`，最终产品修复 `1f97f75f800bbeddc5cec7de4a8ff78ff37beb2b`（前置产品提交 `c91573411a3081e0bc62f021928694d66c7cda0e`）。Standards 原判断性 Duplicated Code 与 Spec 原P1、各自修复、原审查者只读复核、全部原失败/复验及协议限制分别保存在 [review.md](../review.md)，不以实施者测试替代独立审查。
+
+- legacy stdio 与 HTTP 的真实 stateful create→use 保留同执行者对象；main/child 不共享对象。公开 AgentTask 与真实 Electron 均覆盖主任务跨消息继续，双子代理真实调用保持独立。
+- 独立 executor lifetime 的 pre-abort / queue-abort、stop 与 queued 零发送、同执行者当前 owner/预算、容量不驱逐、manager/config/account retirement 的 first-dispatch fence 均覆盖。已发出旧操作保留结果；尚在队列或 initialize 的旧操作明确 not-sent；合法首次401仅同 owner 引用可继续，克隆与后续普通空-entry retire 均拒绝，旧 state/response 不跨账号继续。
+- 共享 host identity 恢复函数替代两套递归，原静态/命名/OAuth 凭据、schema/key/URI/cursor 及 workspace/host identity 边界断言保留。
+- 正常完整产品 hook41165 exit0：core1182 +1既有skip、desktop928 +1既有skip、UI1010，ADR/locator/scripts/lint（10既有warning、0error）/format/typecheck/bundles 均过；字面全仓 build3842 exit0 先于9个最终 Electron 进程，runner12006全部exit0，详见 review 命令表。中间hook14124曾仅因既有UI Escape单例exit1；原文件单次6/6、最终全量1010原样复验均exit0，无timeout/skip/断言弱化。
+- 最终应用50429 exit0，在07:40:13 Asia/Shanghai各匿名服务一次 schemas发现+只读search；bundle SHA-256 `35a05d0443bf9446e266355da5ed68e48d66a587d6a1c04a35dd6bcad09323a2`。真实服务覆盖限制与原15相同，原报告保留并追加本轮证据。
+- 保留legacy无父request ID的固有限制、64执行者/64未结算操作的显式容量拒绝，以及既有Git关闭期finalized诊断；不会把本地fixture或业务exit0冒称额外SaaS能力或无退出诊断。
