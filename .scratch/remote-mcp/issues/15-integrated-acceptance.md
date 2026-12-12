@@ -86,3 +86,8 @@
 - `McpPromptPicker` 首条消息前/已有任务入口相同，来源列表与分页不取正文；用户选取和参数补全后主动预览，确认只附加固定 ref，空草稿预填可见可编辑短指令，手动 Send 才启动任务/模型，既有文字不覆盖。取消不改草稿、不启动模型。
 - 文本和嵌入文本资源含 URI/MIME 呈现，角色在用户输入正文中保留，拒绝 system/未知角色，不能修改真正任务/system 指令。超过 1 MiB、图像/音频/二进制/未知块明确拒绝完整发送，不静默丢弃；原次内容重启不重新获取。
 - 目前在 integration3645242（含10+11）之上：desktop prompts/resources/live33 tests、core dual-era/snapshot37 tests、UI typecheck、changed-file eslint exit0；全仓 build99822 exit0 后 legacy59776/modern44477 Electron 提示模板场景 exit0。最终08共存merge和正常hook结果待12完成记录补齐。
+
+### 12 完成证据（2026-12-12）
+
+- 12 feature `03018cf` 已基于 integration3437809 吸收08/10/11并完成。最终build56661后提示双era与binary/templates现代 Electron均 exit0；正常hook37346完整 exit0（core1125/1skip、desktop917/1skip、UI1010、typecheck/lint/build全过）。12所有AC已勾选，原次ref、独立prompt偏好及用户显式动作边界见12票面与上方handoff。
+- 15应使用最终应用路径另行记录真实服务协议/认证/声明能力及实际请求结果；上述本地协议与Electron证据不替代真实SaaS验证。14后续修改客户端能力元数据时保留prompts/completions，并与elicitation form/url声明并存；不要把prompt kind加入resource watch/subscribe。

@@ -4,17 +4,17 @@
 
 **Blocked by:** 03 工作区 MCP 配置发现、信任与隔离；05 2026-07-28 协议接入与自动识别
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Acceptance criteria
 
-- [ ] 新旧协议按服务器能力提供分页模板列表、参数填写和模板读取，显示来源；设置页提供能力开关。
-- [ ] 仅用户主动选择模板后获取并预览内容，服务端模板不能直接改写系统指令、已有任务指令或自动开始执行。
-- [ ] 支持服务端参数补全，取消/快速切换时忽略迟到结果；缺项和服务端错误清晰可见。
-- [ ] 预览能呈现模板返回的内容及必要的嵌入资源信息，内容受预算约束；不支持的内容不能静默丢弃或伪装可用。
-- [ ] 确认发送后保存当时内容供重启回看，回看不重新获取模板；取消不发送消息，不开始模型调用。
-- [ ] 工作区隔离、主任务归属及服务禁用规则生效；子代理不能借模板接口绕过用户主动调用。
-- [ ] 用新旧协议服务验证分页、补全、预览、确认/取消、长内容、来源隔离和重启回看，实跑相关 Electron E2E。
+- [x] 新旧协议按服务器能力提供分页模板列表、参数填写和模板读取，显示来源；设置页提供能力开关。
+- [x] 仅用户主动选择模板后获取并预览内容，服务端模板不能直接改写系统指令、已有任务指令或自动开始执行。
+- [x] 支持服务端参数补全，取消/快速切换时忽略迟到结果；缺项和服务端错误清晰可见。
+- [x] 预览能呈现模板返回的内容及必要的嵌入资源信息，内容受预算约束；不支持的内容不能静默丢弃或伪装可用。
+- [x] 确认发送后保存当时内容供重启回看，回看不重新获取模板；取消不发送消息，不开始模型调用。
+- [x] 工作区隔离、主任务归属及服务禁用规则生效；子代理不能借模板接口绕过用户主动调用。
+- [x] 用新旧协议服务验证分页、补全、预览、确认/取消、长内容、来源隔离和重启回看，实跑相关 Electron E2E。
 
 ## Context
 
@@ -70,3 +70,10 @@
 
 - 确定性真实服务 barrier 保持预览在途，用户改参数后新预览按钮锁住的 Electron red 已复现；`invalidate` 复位 busy 并切换来源时清除旧列表后，full build54347 exit0，扩展新旧协议 Electron（modern 最终重跑、legacy50187）exit0。新增断言包含既有任务确认不覆盖草稿、无模型调用，以及设置页禁用提示后来源不可选。测试 locator 需先展开 details 再点击移除；原生 option 不等待 visible，改为等待具体来源 option detached。
 - public service 用真实 SQLite input/task 两种队列保存选中 ref，关闭再重开后均解析为原次提示内容，远端后续变化不能改写固定版本。targeted92533 两era该 case 及其余6项过，首个legacy偏好/分页 case 出现一次5秒超时（6.074秒）；原封不动单条复验 exit0（file3.92秒）。未增 timeout、未放宽断言；共享 fixture bad-port 收敛由14处理，待合并后完整检查。
+
+### 完成与最终验证（2026-12-12）
+
+- feature `03018cf59ca07f463eca5ec0c93aad73f8f48c90` 基于最新 integration `3437809`（含08/10/11）交付全部验收条件。README 已描述提示入口、显式预览/发送与当前内容限制；本票不声明真实 SaaS 验收，最终外部服务覆盖仍归15。
+- 最终 public service 组合：prompts/resources/live/OAuth 四文件45项 exit0；包含提示的两种持久队列重启固定输入、取消/来源代次、独立能力偏好。UI typecheck 与变更文件 eslint exit0。
+- 全仓 `pnpm build`（56661）exit0 后，`mcp-prompts.mjs legacy`（21418）、`mcp-prompts.mjs modern`、`mcp-binary-resources.mjs modern`、`mcp-resource-templates.mjs modern` 均实跑 Electron exit0。双协议提示场景覆盖全部初始态、明确动作及竞态；二进制与资源模板回归确认共存。
+- 唯一正常 commit hook（37346，`VITEST_MAX_WORKERS=1`）完整 exit0：ADR、E2E locator/scripts、lint/lint-staged、全仓 typecheck；core78文件1125 passed/1 skipped、desktop100文件917 passed/1 skipped、UI85文件1010 passed；最后 desktop/UI builds 通过。未绕过hook、未改timeout/断言兜底；此前独立legacy慢样本与复验如上，最终全测无失败。
