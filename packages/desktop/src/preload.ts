@@ -300,6 +300,19 @@ const api: CodexLikeApi = {
       ipcRenderer.invoke(IPC.mcp.setSecret, name, value, path),
     removeSecret: (name, path) =>
       ipcRenderer.invoke(IPC.mcp.removeSecret, name, path),
+    prompts: (target, id, cursor, requestId) =>
+      ipcRenderer.invoke(IPC.mcp.prompts, target, id, cursor, requestId),
+    previewPrompt: (target, id, name, args, requestId) =>
+      ipcRenderer.invoke(
+        IPC.mcp.previewPrompt,
+        target,
+        id,
+        name,
+        args,
+        requestId
+      ),
+    setPromptsEnabled: (id, enabled, path) =>
+      ipcRenderer.invoke(IPC.mcp.setPromptsEnabled, id, enabled, path),
     resourceTemplates: (target, id, cursor, requestId) =>
       ipcRenderer.invoke(
         IPC.mcp.resourceTemplates,

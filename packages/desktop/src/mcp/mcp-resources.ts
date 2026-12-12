@@ -40,7 +40,27 @@ export interface McpArgumentCompletion {
   total?: number;
   hasMore?: boolean;
 }
+export interface McpPromptInfo {
+  name: string;
+  description?: string;
+  arguments?: { name: string; description?: string; required?: boolean }[];
+}
 export interface McpResourceService {
+  listPrompts(
+    id: string,
+    path?: string,
+    cursor?: string,
+    op?: McpOperationOptions
+  ): Promise<{ prompts: McpPromptInfo[]; nextCursor?: string }>;
+  previewPrompt(
+    id: string,
+    name: string,
+    args: Record<string, string>,
+    path: string,
+    op?: McpOperationOptions,
+    draftRequestId?: string
+  ): Promise<McpResourceAttachment>;
+  setPromptsEnabled(id: string, enabled: boolean, path?: string): Promise<void>;
   listenResources(
     id: string,
     uris: string[],
@@ -128,6 +148,8 @@ export function createMcpResourceService(options: {
   reload(): Promise<void>;
   source(id: string, path?: string): ResourceSource;
   enabled(id: string, path?: string): boolean;
+  promptsEnabled(id: string, path?: string): boolean;
+  setPromptsEnabled(id: string, enabled: boolean, path?: string): Promise<void>;
   setEnabled(id: string, enabled: boolean, path?: string): Promise<void>;
   subscriptionsEnabled(id: string, path?: string): boolean;
   setSubscriptionsEnabled(
@@ -191,9 +213,11 @@ export function createMcpResourceService(options: {
       )
     );
   }
-  function available(id: string, path?: string) {
+  function available(id: string, path?: string, prompt = false) {
     const source = options.source(id, path);
-    if (!options.enabled(id, path))
+    if (
+      !(prompt ? options.promptsEnabled(id, path) : options.enabled(id, path))
+    )
       throw new Error("此范围的 MCP 资源能力已禁用");
     return source;
   }
@@ -207,11 +231,19 @@ export function createMcpResourceService(options: {
     if (options.callTimeoutMs) op = { ...op, timeout: options.callTimeoutMs() };
     await options.prepare?.(path);
     await options.reload();
-    const source = available(id, path);
+    const prompt =
+      method.startsWith("prompts/") ||
+      (method === "completion/complete" &&
+        (params.ref as McpCompletionReference).type === "ref/prompt");
+    const source = available(id, path, prompt);
     if (
       !source.manager.states().find((state) => state.serverId === id)?.protocol
         ?.capabilities[
-        method === "completion/complete" ? "completions" : "resources"
+        method === "completion/complete"
+          ? "completions"
+          : prompt
+            ? "prompts"
+            : "resources"
       ]
     )
       throw new Error("服务器未声明资源能力");
@@ -226,6 +258,7 @@ export function createMcpResourceService(options: {
     op.signal?.throwIfAborted();
     for (const value of [
       params.uri,
+      params.name,
       params.cursor,
       params.ref && typeof params.ref === "object"
         ? ((params.ref as Record<string, unknown>).uri ??
@@ -247,7 +280,7 @@ export function createMcpResourceService(options: {
     try {
       const invoke = () => {
         // Disk scope is revalidated immediately before each new wire request, including recovery.
-        const current = available(id, path);
+        const current = available(id, path, prompt);
         if (
           current.manager !== source.manager ||
           source.manager.generation(id) !== generation
@@ -272,12 +305,156 @@ export function createMcpResourceService(options: {
       if (result.resultType !== "complete")
         throw new Error("资源操作尚未完成，需要用户交互");
       if (result.isError) throw new Error("服务器拒绝资源操作");
+      if (prompt) {
+        const current = available(id, path, true);
+        if (
+          current.manager !== source.manager ||
+          source.manager.generation(id) !== generation
+        )
+          throw new Error("提示来源已变化，已丢弃迟到结果");
+      }
       return { result, source, generation };
     } finally {
       if (ownedBudget) budget.dispose();
     }
   }
   const service: McpResourceService = {
+    setPromptsEnabled: options.setPromptsEnabled,
+    async listPrompts(id, path, cursor, op) {
+      if (
+        cursor !== undefined &&
+        (typeof cursor !== "string" || cursor.length > 8192)
+      )
+        throw new Error("提示游标无效");
+      const { result, source } = await request(
+        id,
+        path,
+        "prompts/list",
+        cursor ? { cursor } : {},
+        op
+      );
+      if (!Array.isArray(result.prompts) || result.prompts.length > 1000)
+        throw new Error("提示列表无效");
+      const prompts = result.prompts.map((raw: unknown): McpPromptInfo => {
+        if (
+          !raw ||
+          typeof raw !== "object" ||
+          !("name" in raw) ||
+          typeof raw.name !== "string" ||
+          !raw.name ||
+          raw.name.length > 8192 ||
+          !safeIdentity(raw.name, source, path)
+        )
+          throw new Error("提示标识无效");
+        const value = raw as McpPromptInfo;
+        if (
+          value.description !== undefined &&
+          (typeof value.description !== "string" ||
+            value.description.length > 8192)
+        )
+          throw new Error("提示说明无效");
+        if (
+          value.arguments !== undefined &&
+          (!Array.isArray(value.arguments) ||
+            value.arguments.length > 100 ||
+            value.arguments.some(
+              (arg) =>
+                !arg ||
+                typeof arg.name !== "string" ||
+                !arg.name ||
+                arg.name.length > 256 ||
+                (arg.required !== undefined &&
+                  typeof arg.required !== "boolean")
+            ))
+        )
+          throw new Error("提示参数无效");
+        if (
+          value.arguments?.some((arg) => !safeIdentity(arg.name, source, path))
+        )
+          throw new Error("提示参数标识含有私有凭据");
+        return clean(value, source, path);
+      });
+      if (
+        result.nextCursor !== undefined &&
+        (typeof result.nextCursor !== "string" ||
+          result.nextCursor.length > 8192 ||
+          !safeIdentity(result.nextCursor, source, path))
+      )
+        throw new Error("提示游标无效");
+      return {
+        prompts,
+        ...(typeof result.nextCursor === "string"
+          ? { nextCursor: result.nextCursor }
+          : {}),
+      };
+    },
+    async previewPrompt(id, name, args, path, op, draftRequestId) {
+      if (!snapshots) throw new Error("提示快照存储未配置");
+      if (
+        typeof name !== "string" ||
+        !name ||
+        name.length > 8192 ||
+        !stringArguments(args)
+      )
+        throw new Error("提示参数无效");
+      const { result, source } = await request(
+        id,
+        path,
+        "prompts/get",
+        { name, arguments: args },
+        op
+      );
+      if (
+        !Array.isArray(result.messages) ||
+        !result.messages.length ||
+        result.messages.length > 1000
+      )
+        throw new Error("提示消息无效");
+      const content = result.messages
+        .map((raw: unknown) => {
+          const message = raw as {
+            role?: string;
+            content?: {
+              type?: string;
+              text?: string;
+              resource?: { uri?: string; mimeType?: string; text?: string };
+            };
+          } | null;
+          if (!message || !["user", "assistant"].includes(message.role ?? ""))
+            throw new Error("不支持的提示角色");
+          const block = message.content;
+          let text: string;
+          if (block?.type === "text" && typeof block.text === "string")
+            text = block.text;
+          else if (
+            block?.type === "resource" &&
+            typeof block.resource?.uri === "string" &&
+            typeof block.resource.text === "string" &&
+            safeIdentity(block.resource.uri, source, path)
+          )
+            text = `嵌入资源 ${block.resource.uri} (${block.resource.mimeType ?? "text"})\n${block.resource.text}`;
+          else
+            throw new Error("提示包含不支持的图像、音频或二进制资源，无法发送");
+          return `[${message.role}]\n${clean(text, source, path)}`;
+        })
+        .join("\n\n");
+      const originalBytes = Buffer.byteLength(content);
+      if (originalBytes > RESOURCE_SNAPSHOT_BYTES)
+        throw new Error("提示超过 1 MiB 预算，无法完整预览或发送");
+      return snapshots.save({
+        kind: "prompt",
+        promptName: name,
+        serverId: id,
+        serverName: clean(source.config.name, source, path),
+        source: source.source,
+        uri: `mcp-prompt:${name}`,
+        content,
+        originalBytes,
+        completeness: "complete",
+        workspacePath: workspaceMcpKey(path),
+        ...(draftRequestId ? { draftRequestId } : {}),
+      });
+    },
     async listenResources(id, uris, path, listenOptions) {
       if (
         !Array.isArray(uris) ||
@@ -485,7 +662,7 @@ export function createMcpResourceService(options: {
       );
       // Completion suggestions are ephemeral UI state, never migrate an old account's
       // candidates into a replacement declaration even when its ordinary read may drain.
-      const current = available(id, path);
+      const current = available(id, path, ref.type === "ref/prompt");
       if (
         current.manager !== source.manager ||
         source.manager.generation(id) !== generation
@@ -700,7 +877,11 @@ export function createMcpResourceService(options: {
       return refs.map((ref) => {
         const snapshot = snapshots.read(ref, sourcePath);
         options.source(snapshot.serverId, sourcePath);
-        if (!options.enabled(snapshot.serverId, sourcePath))
+        if (
+          !(snapshot.kind === "prompt"
+            ? options.promptsEnabled(snapshot.serverId, sourcePath)
+            : options.enabled(snapshot.serverId, sourcePath))
+        )
           throw new Error("此范围的 MCP 资源能力已禁用");
         if (snapshot.draftRequestId !== draftRequestId)
           throw new Error("资源快照不属于此新建任务草稿");
@@ -728,7 +909,11 @@ export function createMcpResourceService(options: {
         if (snapshot.originWorkspacePath && snapshot.draftRequestId)
           return snapshot;
         options.source(snapshot.serverId, path);
-        if (!options.enabled(snapshot.serverId, path))
+        if (
+          !(snapshot.kind === "prompt"
+            ? options.promptsEnabled(snapshot.serverId, path)
+            : options.enabled(snapshot.serverId, path))
+        )
           throw new Error("此范围的 MCP 资源能力已禁用");
         return snapshot;
       });

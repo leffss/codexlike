@@ -96,6 +96,7 @@
     "test:e2e:mcp-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resources:modern",
     "test:e2e:mcp-live-switch": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-live-switch",
     "test:e2e:mcp-oauth": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-oauth",
+    "test:e2e:mcp-prompts": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-prompts",
     "test:e2e:mcp-resource-templates": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates",
     "test:e2e:mcp-resource-templates:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates:modern",
     "test:e2e:mcp-binary-resources": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-binary-resources",

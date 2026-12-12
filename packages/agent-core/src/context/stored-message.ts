@@ -28,6 +28,9 @@ export function composeStoredMessageContent(message: StoredMessage): string {
       const ref = message.taskId + ":" + resource.ref;
       let metadata: Record<string, unknown> = {
         ref,
+        ...(resource.kind === "prompt"
+          ? { kind: "prompt", promptName: resource.promptName }
+          : {}),
         serverId: resource.serverId,
         serverName: resource.serverName,
         source: resource.source,

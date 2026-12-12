@@ -14,6 +14,8 @@ export async function startHttpMcpFixture({
   resourceTemplates,
   completion,
   subscriptionMode = "normal",
+  promptMessages,
+  promptDefinitions,
   resourceText = "resource fixture",
   resourceMode = "normal",
   resourceContents,
@@ -313,11 +315,26 @@ export async function startHttpMcpFixture({
           },
         ],
       };
+    } else if (message.method === "prompts/list") {
+      result = {
+        prompts: promptDefinitions ?? [
+          {
+            name: message.params?.cursor ? "explain" : "review",
+            arguments: [{ name: "topic", required: true }],
+          },
+        ],
+        ...(!message.params?.cursor ? { nextCursor: "page2" } : {}),
+      };
     } else if (message.method === "prompts/get") {
       result = {
-        messages: [
-          { role: "user", content: { type: "text", text: "prompt fixture" } },
-        ],
+        messages: promptMessages
+          ? await promptMessages(message.params)
+          : [
+              {
+                role: "user",
+                content: { type: "text", text: "prompt fixture" },
+              },
+            ],
       };
     } else {
       res.writeHead(400).end();

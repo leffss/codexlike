@@ -59,7 +59,11 @@ it("modern HTTP discovers capabilities and calls tools without initialization", 
   expect(peer.requests[2].headers["mcp-name"]).toBe("echo");
   expect(peer.requests[2].rpc.params._meta).toEqual({
     "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-    "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
+    "io.modelcontextprotocol/clientCapabilities": {
+      elicitation: { form: {} },
+      prompts: {},
+      completions: {},
+    },
     "io.modelcontextprotocol/clientInfo": {
       name: "codexlike",
       version: "0.1.0",

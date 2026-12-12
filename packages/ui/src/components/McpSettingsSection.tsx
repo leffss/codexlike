@@ -621,6 +621,26 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                 </div>
               </div>
 
+              {!!view.protocol?.capabilities.prompts && (
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    data-testid="mcp-prompts-toggle"
+                    checked={view.promptsEnabled !== false}
+                    onChange={(e) =>
+                      void window.codexlike.mcp
+                        .setPromptsEnabled(
+                          view.config.id,
+                          e.target.checked,
+                          props.workspacePath ?? undefined
+                        )
+                        .then(refresh)
+                        .catch((error) => setLoadError(String(error)))
+                    }
+                  />
+                  启用 MCP 提示模板
+                </label>
+              )}
               {!!view.protocol?.capabilities.resources && (
                 <label className="flex items-center gap-2 text-xs">
                   <input

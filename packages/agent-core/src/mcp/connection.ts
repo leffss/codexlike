@@ -456,6 +456,8 @@ export async function openMcpConnection(
           "io.modelcontextprotocol/protocolVersion": MODERN_VERSION,
           "io.modelcontextprotocol/clientCapabilities": {
             elicitation: { form: {} },
+            prompts: {},
+            completions: {},
           },
           "io.modelcontextprotocol/clientInfo": CLIENT_INFO,
         },

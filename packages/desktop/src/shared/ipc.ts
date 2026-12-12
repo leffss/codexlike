@@ -336,6 +336,9 @@ export const IPC = {
     secretNames: "mcp:secret-names",
     setSecret: "mcp:set-secret",
     removeSecret: "mcp:remove-secret",
+    prompts: "mcp:prompts",
+    previewPrompt: "mcp:preview-prompt",
+    setPromptsEnabled: "mcp:set-prompts-enabled",
     resourceTemplates: "mcp:resource-templates",
     completeArgument: "mcp:complete-argument",
     attachResourceTemplate: "mcp:attach-resource-template",
@@ -1101,6 +1104,27 @@ export interface CodexLikeApi {
       workspacePath?: string
     ): Promise<void>;
     removeSecret(name: string, workspacePath?: string): Promise<void>;
+    prompts(
+      target: McpResourceTarget,
+      serverId: string,
+      cursor: string | undefined,
+      requestId: string
+    ): Promise<{
+      prompts: import("../mcp/mcp-resources").McpPromptInfo[];
+      nextCursor?: string;
+    }>;
+    previewPrompt(
+      target: McpResourceTarget,
+      serverId: string,
+      name: string,
+      args: Record<string, string>,
+      requestId: string
+    ): Promise<import("@codexlike/agent-core").McpResourceAttachment>;
+    setPromptsEnabled(
+      id: string,
+      enabled: boolean,
+      path?: string
+    ): Promise<void>;
     resourceTemplates(
       target: McpResourceTarget,
       serverId: string,
