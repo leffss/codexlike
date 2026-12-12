@@ -4,19 +4,19 @@
 
 **Blocked by:** 06 配置变化与运行中能力切换；08 OAuth 刷新、退出与重启恢复；10 二进制资源附件与模型适配；11 资源模板、参数补全与订阅更新；12 MCP 提示模板选择、预览与发送；14 URL 信息征询与外部流程续接
 
-**Status:** ready-for-agent
+**Status:** done
 
 ## Acceptance criteria
 
-- [ ] 对照已确认规格逐项记录验收结果，前序各票先完成自身验证，本票聚焦组合路径与遗留缺口，不替代前序验收。
-- [ ] 本地可重复服务覆盖新旧协议、stdio/HTTP、JSON/流式响应、静态凭据/OAuth，以及 Tools、Resources、Prompts、form/url 信息征询。
-- [ ] 组合验证两个工作区、全局同名覆盖、主任务/子代理并发、工具及能力开关、各审批模式、配置变化和账号切换不互相污染。
-- [ ] 覆盖 OAuth/信息征询等待中停止、刷新与退出竞争、断网结果未知、订阅重连、强制退出和重启；无自动重放、无迟到恢复、无静默上下文替换。
-- [ ] 启动就绪与队列恢复在需要登录、服务失败或未受信任配置时不无限阻塞，也不绕过信任或发起无人确认的浏览器流程。
-- [ ] 凭据、OAuth token、表单敏感内容及原始错误的脱敏和持久化边界得到组合验证；自动测试只用假账号和本地授权服务。
-- [ ] 运行相关完整构建、测试和 Electron E2E，直接记录退出码与覆盖结果；修复失败后再验收，不把未跑项目标为通过。
-- [ ] 执行真实 SaaS 接入验证，记录服务、日期、协议、认证、能力与成功/失败结果；真实服务缺少某能力不能用本地结果冒充真实覆盖。
-- [ ] 真实验证如缺少账号或用户授权，明确列出待人工步骤及未完成验收，保持本票未完成；不得自动注册、付费或使用未经授权的个人账号。
+- [x] 对照已确认规格逐项记录验收结果，前序各票先完成自身验证，本票聚焦组合路径与遗留缺口，不替代前序验收。
+- [x] 本地可重复服务覆盖新旧协议、stdio/HTTP、JSON/流式响应、静态凭据/OAuth，以及 Tools、Resources、Prompts、form/url 信息征询。
+- [x] 组合验证两个工作区、全局同名覆盖、主任务/子代理并发、工具及能力开关、各审批模式、配置变化和账号切换不互相污染。
+- [x] 覆盖 OAuth/信息征询等待中停止、刷新与退出竞争、断网结果未知、订阅重连、强制退出和重启；无自动重放、无迟到恢复、无静默上下文替换。
+- [x] 启动就绪与队列恢复在需要登录、服务失败或未受信任配置时不无限阻塞，也不绕过信任或发起无人确认的浏览器流程。
+- [x] 凭据、OAuth token、表单敏感内容及原始错误的脱敏和持久化边界得到组合验证；自动测试只用假账号和本地授权服务。
+- [x] 运行相关完整构建、测试和 Electron E2E，直接记录退出码与覆盖结果；修复失败后再验收，不把未跑项目标为通过。
+- [x] 执行真实 SaaS 接入验证，记录服务、日期、协议、认证、能力与成功/失败结果；真实服务缺少某能力不能用本地结果冒充真实覆盖。
+- [x] 真实验证如缺少账号或用户授权，明确列出待人工步骤及未完成验收，保持本票未完成；不得自动注册、付费或使用未经授权的个人账号。
 
 ## Context
 
@@ -103,3 +103,12 @@
 - **待15明确判断的退出日志**：fresh pnpm build15603后执行 node packages/desktop/e2e/mcp-mixed-elicitation.mjs（首轮工具chunk1c6e48，exit0），打印现代混合业务通过后，在finally调用closeApp时主进程记录 Error occurred in handler for 'git:status': Error: 读取 git 状态失败：statement has been finalized；cause code=ERR_INVALID_STATE。原stack位于desktop/dist/main.cjs的 Object.listTasks(43091)、Object.list(48776)、git refresh(81856)、handler(81670)；这只是当次bundle偏移，实际入口应从git:status处理器及TaskPersistence关闭次序追踪。此场景会在重授权ready后有限发现、完成同一逻辑操作，随即关闭应用。未确定为既有问题，也未因业务exit0将其排除；15需判断是否本次改动引入/暴露退出资源清理竞争并处理。原profile与fixture均为临时目录/本地假账号，日志中无private target。
 
 - 14合流后追加验证：mcp-oauth-url.test.ts 的现代HTTP外部服务在owner停止后仍可完成页面，迟到页面完成/accept不增加tools/call；mcp-url-elicitation.test.ts 双era公开request验证structuredContent业务键中的原target与nonce不泄露。两文件3821共30例exit0。最终相关Electron URL99926、form72908、OAuth50750、prompts37211均双eraexit0，现代mixed入口exit0。功能提交 `718cb5ac787b3b25acd60dadee3636d61d50439c` 正常完整pre-commit96771已exit0：core1166/1skip、desktop919/1skip、UI1010，ADR/locator/scripts/lint（0errors/10既有warnings）/typecheck及最终desktop/UI build全部通过。14所有AC已勾选并置done，基线包含最新integration51b96b6；没有hook bypass。
+
+### 15 最终组合验收（2026-12-13）
+
+- 产品提交`440e59e3c4b112b1a55dd95d4f061a71a86de782`已完成正常完整hook（84909）exit0；core1166/desktop927/UI1010通过，另两个既有skip。定向7文件74项exit0；fresh全仓build67258 exit0后，13个相关Electron进程串行全部exit0（runner20314），其中URL/form/OAuth各包含双era，其余prompts/binary/templates/live显式legacy+modern。
+- 逐规格通过/限制、实际命令/退出码、原始red与修复green、静态/命名/OAuth JSON key与宿主身份脱敏、A/B主子并发和账号/偏好边界、实际启动屏障与两类持久队列组合见[完整验收记录](../acceptance.md)。不会以service.execute的mode字段冒称实际审批决策；任务审批仍由已有core task和实际Electron覆盖。
+- 新组合发现并修复：OAuth秘密误伤宿主路径/前缀；工具schema JSON键（含static Header）泄露；持久队列固定快照被当前来源门禁阻断。队列例外只在宿主已接受的source=queue内部按实际workspace读本地内容，IPC新send、异workspace任意ref和未信任read继续拒绝，不授予trust/账号/工具权。
+- 最终应用UI真实匿名Cloudflare Documentation和Microsoft Learn（78946）在2026-12-13 06:41:17 Asia/Shanghai，均协商modern2026-07-28，分别发现当前schemas并实际任务各一次只读search成功。产物SHA256、声明能力、请求/结果及未验证项见[真实服务验收](../real-service-acceptance.md)。无个人账户/token/注册/付费；自动测试只使用本地假账号。
+- AC9为条件项：选定匿名公共只读范围无需额外账户或授权，阻塞条件没有触发，无待人工步骤。真实SaaS OAuth、旧协议、Resources/Prompts操作、subscription、binary、form/url均未验证，明确保留覆盖限制；不将本地fixture冒充真实能力。
+- mixed关闭期Git finalized诊断已证实对应既有基线路径，并在最终业务通过后再次观察；保留日志与祖先证据，按编排范围决定不在本票扩展无关Git生命周期重构。独立Standards/Spec最终审查由后续fresh审查者完成，本票不代作该审查。
