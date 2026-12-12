@@ -1,7 +1,11 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { afterEach, expect, it } from "vitest";
 import { fileURLToPath } from "node:url";
 import { createMcpManager } from "../../src/mcp/manager";
 import { McpOperationBudget } from "../../src/mcp/operation-budget";
+const roots: string[] = [];
 const managers: ReturnType<typeof createMcpManager>[] = [];
 function manager(
   era: string,
@@ -36,6 +40,8 @@ const context = {
 };
 afterEach(async () => {
   for (const m of managers.splice(0)) await m.close();
+  for (const root of roots.splice(0))
+    rmSync(root, { recursive: true, force: true });
 });
 it.each(["modern", "legacy"])(
   "%s successful operation preserves the caller-owned budget signal",
@@ -650,4 +656,117 @@ it("URL privacy preserves MCP result grammar when private path/query/fragment eq
     isError: false,
     output: '{"action":"accept"}',
   });
+});
+it("legacy serializes one executor with current operation ownership; cancelling a queued call never sends or cancels its neighbor", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mcp-serial-"));
+  roots.push(root);
+  const log = join(root, "wire.jsonl");
+  const m = manager("legacy", 1000, { MCP_WIRE_LOG: log });
+  await m.connect("forms");
+  const tool = m.tools()[0]!;
+  let accept!: () => void;
+  let shown!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    shown = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    accept = resolve;
+  });
+  const seen: string[] = [];
+  const first = tool.execute(
+    {},
+    {
+      ...context,
+      toolCallId: "first",
+      requestMcpElicitation: async (input) => {
+        seen.push(input.operationId);
+        shown();
+        await gate;
+        return { action: "accept", content: { name: "First" } };
+      },
+    }
+  );
+  await ready;
+  const cancelled = new AbortController();
+  const second = tool.execute(
+    {},
+    {
+      ...context,
+      signal: cancelled.signal,
+      toolCallId: "cancelled",
+      requestMcpElicitation: async () => {
+        throw new Error("cancelled operation was sent");
+      },
+    }
+  );
+  const third = tool.execute(
+    {},
+    {
+      ...context,
+      toolCallId: "third",
+      requestMcpElicitation: async (input) => {
+        seen.push(input.operationId);
+        return { action: "accept", content: { name: "Third" } };
+      },
+    }
+  );
+  cancelled.abort(new Error("cancel queued only"));
+  expect((await second).isError).toBe(true);
+  expect(seen).toEqual(["first"]);
+  accept();
+  expect(JSON.parse((await first).output).content.name).toBe("First");
+  expect(JSON.parse((await third).output).content.name).toBe("Third");
+  expect(seen).toEqual(["first", "third"]);
+  expect(
+    readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line && JSON.parse(line).method === "tools/call")
+  ).toHaveLength(2);
+});
+it("legacy stopping an executor cancels its active and queued operations without sending queued calls", async () => {
+  const root = mkdtempSync(join(tmpdir(), "mcp-stop-queue-"));
+  roots.push(root);
+  const log = join(root, "wire.jsonl");
+  const m = manager("legacy", 1000, { MCP_WIRE_LOG: log });
+  await m.connect("forms");
+  const stop = new AbortController();
+  let shown!: () => void;
+  const ready = new Promise<void>((resolve) => {
+    shown = resolve;
+  });
+  const tool = m.tools()[0]!;
+  const first = tool.execute(
+    {},
+    {
+      ...context,
+      signal: stop.signal,
+      requestMcpElicitation: async () => {
+        shown();
+        return new Promise(() => undefined);
+      },
+    }
+  );
+  await ready;
+  let queuedShown = false;
+  const second = tool.execute(
+    {},
+    {
+      ...context,
+      signal: stop.signal,
+      toolCallId: "queued",
+      requestMcpElicitation: async () => {
+        queuedShown = true;
+        return { action: "decline" };
+      },
+    }
+  );
+  stop.abort(new Error("executor stopped"));
+  expect((await first).isError).toBe(true);
+  expect((await second).isError).toBe(true);
+  expect(queuedShown).toBe(false);
+  expect(
+    readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line && JSON.parse(line).method === "tools/call")
+  ).toHaveLength(1);
 });

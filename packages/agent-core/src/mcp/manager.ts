@@ -554,6 +554,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         new McpOperationBudget(requestOptions.timeout, requestOptions.signal);
       const operation = {
         ...requestOptions,
+        executorSignal: requestOptions.executorSignal ?? requestOptions.signal,
         budget,
         signal: budget.signal,
         redact: options.redact,
@@ -620,6 +621,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             timeout: callTimeoutMs,
             budget,
             signal: budget.signal,
+            executorSignal:
+              context.mcpSessionSignal ?? context.signal ?? undefined,
             elicit: context.requestMcpElicitation,
             redact: options.redact,
             openUrl: options.openUrl,

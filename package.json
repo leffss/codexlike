@@ -103,7 +103,8 @@
     "test:e2e:mcp-binary-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-binary-resources:modern",
     "test:e2e:mcp-url-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-url-elicitation",
     "test:e2e:mcp-mixed-elicitation": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-mixed-elicitation",
-    "test:e2e:mcp-startup-queues": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-startup-queues"
+    "test:e2e:mcp-startup-queues": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-startup-queues",
+    "test:e2e:mcp-stateful": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-stateful"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

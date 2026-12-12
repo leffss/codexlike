@@ -47,6 +47,8 @@ export interface McpOperationOptions {
   openUrl?: (url: string) => Promise<void>;
   inspectUrl?: (url: string) => Promise<void>;
   signal?: AbortSignal;
+  /** Host executor lifetime, retained across successful calls to fence idle legacy sessions. */
+  executorSignal?: AbortSignal;
   /** Shared across logical continuations; future authentication waits reuse pause(). */
   budget?: McpOperationBudget;
   /** Host credential redactor, including historical values for this scope. */
@@ -894,7 +896,101 @@ export async function openMcpConnection(
     client.setRequestHandler(ElicitRequestSchema, async () => ({
       action: "decline",
     }));
-    const operationClients = new Set<Client>();
+    // Legacy reverse requests have no parent ID: isolate host executors and serialize
+    // their operations on persistent channels to retain server-side session state.
+    type LegacySession = {
+      client: Client;
+      connected: boolean;
+      closed: boolean;
+      tail: Promise<void>;
+      pending: number;
+      operation?: McpOperationOptions;
+      stop?: () => void;
+    };
+    const sessions = new Map<string, LegacySession>();
+    const closeSession = async (key: string, session: LegacySession) => {
+      session.closed = true;
+      session.stop?.();
+      if (sessions.get(key) === session) sessions.delete(key);
+      await session.client.close().catch(() => undefined);
+    };
+    const acquireSession = async (operation: McpOperationOptions) => {
+      const key = JSON.stringify([
+        operation.owner!.taskId,
+        operation.owner!.subagentId ?? null,
+      ]);
+      operation.signal?.throwIfAborted();
+      let session = sessions.get(key);
+      if (!session) {
+        // Never silently evict server state. Manager/config/account retirement closes
+        // this bounded set; capacity refusal leaves existing executors usable.
+        if (sessions.size >= 64)
+          throw new McpRequestNotSentError(
+            "MCP legacy 执行者会话已达上限（64），请重连服务器后重试"
+          );
+        session = {
+          client: new Client(CLIENT_INFO, {
+            capabilities: { elicitation: { form: {}, url: {} } },
+          }),
+          connected: false,
+          closed: false,
+          tail: Promise.resolve(),
+          pending: 0,
+        };
+        sessions.set(key, session);
+        session.client.onclose = () => {
+          session!.closed = true;
+          if (sessions.get(key) === session) sessions.delete(key);
+        };
+      }
+      const selected = session;
+      if (selected.pending >= 64)
+        throw new McpRequestNotSentError(
+          "MCP legacy 执行者等待操作已达上限（64）"
+        );
+      const previous = selected.tail;
+      let release!: () => void;
+      selected.tail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      selected.pending++;
+      let abort!: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => reject(operation.signal!.reason);
+        operation.signal?.addEventListener("abort", abort, { once: true });
+        if (operation.signal?.aborted) abort();
+      });
+      const resume = operation.budget?.pause();
+      try {
+        await Promise.race([previous, cancelled]);
+        operation.signal?.throwIfAborted();
+        if (selected.closed)
+          throw new McpError(
+            ErrorCode.ConnectionClosed,
+            "MCP legacy executor session closed"
+          );
+      } catch (error) {
+        // A cancelled waiter neither sends nor closes the active operation's channel.
+        void previous.then(release);
+        selected.pending--;
+        if (operation.signal?.aborted)
+          throw new McpRequestNotSentError("MCP 等待操作已取消", {
+            cause: error,
+          });
+        throw error;
+      } finally {
+        resume?.();
+        operation.signal?.removeEventListener("abort", abort);
+      }
+      return {
+        key,
+        session: selected,
+        release: () => {
+          selected.pending--;
+          release();
+        },
+      };
+    };
     let legacyVersion = "";
     const setVersion =
       legacyTransport.setProtocolVersion?.bind(legacyTransport);
@@ -1044,18 +1140,30 @@ export async function openMcpConnection(
                   method
                 )))
           ) {
-            // A separate initialized channel contains exactly one originating operation.
-            // Inbound request IDs identify only the reverse request, not the host tool call.
-            const owned = new Client(CLIENT_INFO, {
-              capabilities: { elicitation: { form: {}, url: {} } },
-            });
-            operationClients.add(owned);
+            const held = await acquireSession(requestOptions);
+            const session = held.session;
+            const owned = session.client;
+            session.stop?.();
+            session.operation = requestOptions;
+            const stop = () => {
+              void closeSession(held.key, session);
+            };
+            const executorSignal =
+              requestOptions.executorSignal ?? requestOptions.signal;
+            executorSignal?.addEventListener("abort", stop, { once: true });
+            session.stop = () =>
+              executorSignal?.removeEventListener("abort", stop);
             const budget =
               requestOptions.budget ??
               new McpOperationBudget(
                 requestOptions.timeout,
                 requestOptions.signal
               );
+            session.operation = {
+              ...requestOptions,
+              budget,
+              signal: budget.signal,
+            };
             activeBudgets.add(budget);
             let sent = false;
             const urlFlows = new Map<string, UrlFlow>();
@@ -1149,13 +1257,12 @@ export async function openMcpConnection(
               }
             );
             const channel = httpEndpoint
-              ? createLegacyHttpTransport(
-                  config,
-                  callbacks.httpFetch?.({
-                    ...requestOptions,
-                    budget,
-                    signal: budget.signal,
-                  })
+              ? createLegacyHttpTransport(config, (input, init) =>
+                  (
+                    callbacks.httpFetch?.(
+                      session.operation ?? { timeout: options.timeout }
+                    ) ?? fetch
+                  )(input, init)
                 )
               : new StdioClientTransport({
                   command: config.command,
@@ -1165,10 +1272,13 @@ export async function openMcpConnection(
                   stderr: "pipe",
                 });
             try {
-              await owned.connect(channel, {
-                timeout: 2147483647,
-                signal: budget.signal,
-              });
+              if (!session.connected) {
+                await owned.connect(channel, {
+                  timeout: 2147483647,
+                  signal: budget.signal,
+                });
+                session.connected = true;
+              }
               budget.signal.throwIfAborted();
               sent = true;
               for (let round = 0; ; round++) {
@@ -1254,6 +1364,8 @@ export async function openMcpConnection(
                 }
               }
             } catch (error) {
+              // A failed/interrupted channel must not attribute late requests to a new operation.
+              await closeSession(held.key, session);
               throw scrubUrlError(error, urlFlows);
             } finally {
               sent = false;
@@ -1264,10 +1376,17 @@ export async function openMcpConnection(
               // Peer completion/closure may race a reverse request; no waiter outlives its operation.
               for (const wait of humanWaits)
                 wait.abort(new Error("MCP operation ended"));
-              operationClients.delete(owned);
+              owned.setRequestHandler(ElicitRequestSchema, async () => ({
+                action: "decline",
+              }));
+              owned.setNotificationHandler(
+                ElicitationCompleteNotificationSchema,
+                () => undefined
+              );
+              session.operation = undefined;
               activeBudgets.delete(budget);
               if (!requestOptions.budget) budget.dispose();
-              await owned.close().catch(() => undefined);
+              held.release();
             }
           }
           const result = await (
@@ -1303,7 +1422,9 @@ export async function openMcpConnection(
             budget.controller.abort(
               new McpError(ErrorCode.ConnectionClosed, "Connection closed")
             );
-          await Promise.all([...operationClients].map((c) => c.close()));
+          await Promise.all(
+            [...sessions].map(([key, session]) => closeSession(key, session))
+          );
           await client.close();
         },
       };

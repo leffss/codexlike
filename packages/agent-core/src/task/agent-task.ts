@@ -392,6 +392,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     checkpointId: string | null;
   } | null = null;
   let activeController: AbortController | undefined;
+  let mcpSessionController = new AbortController();
   let terminated = false;
   let activeUser: StoredMessage | undefined;
   let activeUserContext: ModelMessage | undefined;
@@ -645,6 +646,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
     },
     respondInteraction: (id, response) => interactions.respond(id, response),
     cancelInteractions(reason) {
+      mcpSessionController.abort();
       try {
         interactions.cancel(reason);
       } finally {
@@ -713,9 +715,14 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
       terminated = false;
       activeController = new AbortController();
       const upstreamSignal = signal;
-      const onAbort = () => activeController?.abort();
+      if (mcpSessionController.signal.aborted)
+        mcpSessionController = new AbortController();
+      const onAbort = () => {
+        mcpSessionController.abort();
+        activeController?.abort();
+      };
       upstreamSignal?.addEventListener("abort", onAbort, { once: true });
-      if (upstreamSignal?.aborted) activeController.abort();
+      if (upstreamSignal?.aborted) onAbort();
       signal = activeController.signal;
       activeSignal = signal;
       try {
@@ -1306,6 +1313,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                         thinkingEffort: effort,
                         collaborationMode,
                         model,
+                        mcpSessionSignal: mcpSessionController.signal,
                         requestMcpElicitation: async (
                           input,
                           interactionSignal
@@ -1347,6 +1355,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
                       thinkingEffort: effort,
                       collaborationMode,
                       model,
+                      mcpSessionSignal: mcpSessionController.signal,
                       requestMcpElicitation: async (
                         input,
                         interactionSignal
@@ -1604,6 +1613,7 @@ export function createAgentTask(options: CreateAgentTaskOptions): AgentTask {
         } catch (error) {
           if (terminated) return;
           const interrupted = isAbortLike(error, signal);
+          mcpSessionController.abort();
           // error 终态前必须广播取消：finally 不 yield，避免 iterator.return 被悬挂。
           interactions.cancel(interrupted ? "本轮已中断" : "本轮执行失败");
           activeController?.abort();
