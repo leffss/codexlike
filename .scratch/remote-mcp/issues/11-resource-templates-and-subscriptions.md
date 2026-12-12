@@ -57,3 +57,5 @@
 第二轮正常钩子 core1107 passed／1 skipped、desktop900 passed／1 skipped；UI暴露空资源初始输入区仍无条件调用overview的生命周期错误（3文件54例同一原因）。修正为picker未打开且无附加／历史资源时不启动发现或监听，不改测试mock或断言；先复验受影响UI文件，再跑正常钩子。
 
 修正后受影响UI三文件57例全部通过；按新watch gate代码重新全仓 `pnpm build` 后，modern／legacy templates两条实际Electron场景均退出0，覆盖初始空输入区、主动打开、附加与订阅及历史更新。
+
+最终正常提交钩子完整退出0（feature commit `c12105e`）：ADR、E2E定位器／脚本、全仓lint／format／typecheck通过；agent-core78文件1107 passed／1 skipped，desktop99文件900 passed／1 skipped，UI85文件1010 passed；随后desktop与UI build通过。既有Fast Refresh及bundle体积warning未变，未跳过钩子、未改断言或timeout。工作区以最终提交后git status核验。
