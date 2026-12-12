@@ -55,6 +55,7 @@ export interface McpService extends McpResourceService {
 
   login(id: string, workspacePath?: string): Promise<void>;
   cancelLogin(id: string, workspacePath?: string): Promise<void>;
+  logout(id: string, workspacePath?: string): Promise<void>;
   configureOAuth(
     id: string,
     input: McpOAuthClient,
@@ -287,6 +288,16 @@ export function createMcpService(options: {
         scope === "global" ? manager : workspaces.get(scope)?.manager;
       if (selected) void selected.retire(config.id);
       notify();
+    }
+  );
+
+  const unsubscribeOAuthReady = options.oauth?.onAuthorizationReady(
+    (scope, config) => {
+      const selected =
+        scope === "global" ? manager : workspaces.get(scope)?.manager;
+      // New account inventory belongs to a fresh manager epoch. This bounded connection
+      // performs no human login and never revives the retired operation or listener.
+      if (selected) void selected.connect(config.id).then(notify, notify);
     }
   );
 
@@ -562,6 +573,12 @@ export function createMcpService(options: {
       const { config, scope, selected } = await selectedOAuth(id, path);
       await options.oauth.login(scope, config);
       await selected.connect(id);
+    },
+    async logout(id, path) {
+      if (!options.oauth) throw new Error("OAuth 凭据存储不可用");
+      const { config, scope } = await selectedOAuth(id, path);
+      await options.oauth.logout(scope, config);
+      notify();
     },
     async cancelLogin(id, path) {
       const { config, scope } = await selectedOAuth(id, path);
@@ -968,6 +985,7 @@ export function createMcpService(options: {
 
     async shutdown() {
       unsubscribeOAuthIdentity?.();
+      unsubscribeOAuthReady?.();
       stopping = true;
       for (const watcher of watchers.values()) watcher.close();
       watchers.clear();

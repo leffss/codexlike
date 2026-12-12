@@ -1,5 +1,6 @@
 import { createServer, request as httpRequest } from "node:http";
 import { afterEach, expect, it } from "vitest";
+import type { McpElicitationResult } from "../../src/interaction/mcp-elicitation";
 import { createMcpOAuth } from "../../src/mcp/oauth";
 import { createMcpManager } from "../../src/mcp/manager";
 import { McpOperationBudget } from "../../src/mcp/operation-budget";
@@ -800,4 +801,803 @@ it("settings identity replacement notifies its host synchronously while task 401
   unsubscribe();
   oauth.replaceIdentity("global", config);
   expect(replaced).toEqual(["global:remote"]);
+});
+
+it("restores credentials after restart and rotates a challenged authorization once for concurrent callers", async () => {
+  const peer = await startOAuthFixture({ refresh: true });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const options = {
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key: string) => values.get(key),
+      write: async (key: string, value: unknown) => {
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url: string) => {
+      await fetch(url);
+    },
+  };
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await createMcpOAuth(options).login("workspace", config);
+  const restored = createMcpOAuth({
+    ...options,
+    openBrowser: async () => {
+      throw new Error("startup must stay silent");
+    },
+  });
+  expect(await restored.authorization("workspace", config)).toBe(
+    "Bearer oauth-1"
+  );
+  peer.expire();
+  const requests = Array.from({ length: 4 }, () =>
+    restored.httpFetch("workspace", config, { timeout: 2000 })(peer.url, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "account" },
+      }),
+    })
+  );
+  const replies = await Promise.all(requests);
+  expect(replies.every((reply) => reply.status === 200)).toBe(true);
+  expect(
+    peer.requests.filter(
+      (entry: { body: string }) =>
+        new URLSearchParams(entry.body).get("grant_type") === "refresh_token"
+    )
+  ).toHaveLength(1);
+  expect(await restored.authorization("workspace", config)).toBe(
+    "Bearer oauth-2"
+  );
+  expect(restored.redact("oauth-2 refresh-2")).toBe("[已隐藏] [已隐藏]");
+});
+
+it("logout fences a pending refresh, clears persisted secrets and prevents restart resurrection", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const peer = await startOAuthFixture({
+    refresh: true,
+    beforeRefresh: async () => {
+      started();
+      await gate;
+    },
+  });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const options = {
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key: string) => values.get(key),
+      write: async (key: string, value: unknown, guard?: () => void) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url: string) => {
+      await fetch(url);
+    },
+  };
+  const oauth = createMcpOAuth(options);
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  peer.expire();
+  const refresh = oauth.httpFetch("workspace", config, { timeout: 2000 })(
+    peer.url,
+    { method: "POST", body: JSON.stringify({ method: "tools/list" }) }
+  );
+  const outcome = expect(refresh).rejects.toThrow(/需要登录|账号已变化/);
+  await waiting;
+  await oauth.logout("workspace", config);
+  release();
+  await outcome;
+  expect(JSON.stringify([...values.values()])).not.toMatch(/oauth-1|refresh-1/);
+  expect(
+    await createMcpOAuth(options).authorization("workspace", config)
+  ).toBeUndefined();
+});
+
+it("stopping one refresh waiter leaves the same authorization usable by another task", async () => {
+  let release!: () => void;
+  let started!: () => void;
+  const waiting = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const peer = await startOAuthFixture({
+    refresh: true,
+    beforeRefresh: async () => {
+      started();
+      await gate;
+    },
+  });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  peer.expire();
+  const stop = new AbortController();
+  const request = (signal?: AbortSignal) =>
+    oauth.httpFetch("workspace", config, { timeout: 2000, signal })(peer.url, {
+      method: "POST",
+      body: JSON.stringify({ method: "tools/list" }),
+    });
+  const first = request(stop.signal);
+  const stopped = expect(first).rejects.toThrow();
+  await waiting;
+  const second = request();
+  // The peer's shared refresh remains in progress when the initiating task stops.
+  stop.abort(new Error("task stopped"));
+  release();
+  await stopped;
+  expect((await second).status).toBe(200);
+  expect(
+    peer.requests.filter(
+      (entry: { body: string }) =>
+        new URLSearchParams(entry.body).get("grant_type") === "refresh_token"
+    )
+  ).toHaveLength(1);
+});
+
+it("a not-yet-executed authentication continuation can complete its new account input round trip", async () => {
+  const peer = await startOAuthFixture({ inputAfterAuth: "form" });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  let browsers = 0;
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      browsers++;
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  const manager = createMcpManager({
+    servers: () => [config],
+    httpFetch: (server, operation) =>
+      oauth.httpFetch("workspace", server, operation),
+  });
+  cleanup.push(() => manager.close());
+  oauth.onIdentityReplaced((_scope, server) => {
+    void manager.retire(server.id);
+  });
+  await manager.connect(config.id);
+  const generation = manager.generation(config.id);
+  let forms = 0;
+  peer.expire();
+  const result = await manager.request(
+    config.id,
+    "tools/call",
+    { name: "account", arguments: {} },
+    {
+      timeout: 2000,
+      owner: { taskId: "task", operationId: "reauth", generation },
+      elicit: async (source): Promise<McpElicitationResult> => {
+        if (source.message === "Choose an ordinary account value") {
+          forms++;
+          return { action: "accept", content: { value: "green" } };
+        }
+        return { action: "accept", content: { allow: true } };
+      },
+    }
+  );
+  expect(JSON.stringify(result)).toContain("account-2");
+  expect(manager.generation(config.id)).toBeGreaterThan(generation);
+  expect(peer.calls()).toBe(2);
+  expect(browsers).toBe(2);
+  expect(forms).toBe(1);
+  expect(
+    peer.requests.some(
+      (entry: {
+        rpc?: {
+          params?: {
+            inputResponses?: { choice?: { content?: { value?: string } } };
+          };
+        };
+      }) =>
+        entry.rpc?.params?.inputResponses?.choice?.content?.value === "green"
+    )
+  ).toBe(true);
+  expect(
+    peer.requests.filter(
+      (entry: { rpc?: { params?: { requestState?: string } } }) =>
+        entry.rpc?.params?.requestState
+    )
+  ).toHaveLength(1);
+});
+
+it("a repeated 401 after refresh stays bounded and does not execute or open interactive login", async () => {
+  const peer = await startOAuthFixture({ refresh: true, rejectAll: true });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  let browsers = 0;
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      browsers++;
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  await expect(
+    oauth.httpFetch("workspace", config, {
+      timeout: 2000,
+      owner: { taskId: "task", operationId: "call", generation: 0 },
+    })(peer.url, {
+      method: "POST",
+      body: JSON.stringify({ method: "tools/call" }),
+    })
+  ).rejects.toThrow("需要登录");
+  expect(browsers).toBe(1);
+  expect(peer.calls()).toBe(0);
+  expect(
+    peer.requests.filter(
+      (entry: { body: string }) =>
+        new URLSearchParams(entry.body).get("grant_type") === "refresh_token"
+    )
+  ).toHaveLength(1);
+});
+
+it("refreshes expiring credentials before use and scopes concurrent authorizations independently", async () => {
+  const peer = await startOAuthFixture({ refresh: true, expiresIn: 10 });
+  const other = await startOAuthFixture({ refresh: true });
+  cleanup.push(peer.close, other.close);
+  const values = new Map<string, unknown>();
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  const otherConfig = { ...config, url: other.url };
+  await oauth.login("a", config);
+  await oauth.login("b", config);
+  await oauth.login("a", otherConfig);
+  const tokens = await Promise.all([
+    oauth.authorization("a", config),
+    oauth.authorization("b", config),
+    oauth.authorization("a", otherConfig),
+  ]);
+  expect(new Set(tokens.slice(0, 2))).toEqual(
+    new Set(["Bearer oauth-3", "Bearer oauth-4"])
+  );
+  expect(tokens[2]).toBe("Bearer oauth-1");
+  expect(
+    peer.requests.filter(
+      (entry: { body: string }) =>
+        new URLSearchParams(entry.body).get("grant_type") === "refresh_token"
+    )
+  ).toHaveLength(2);
+  peer.setMode("revoked");
+  expect(await oauth.authorization("a", config)).toBeUndefined();
+  expect(await oauth.authorization("a", otherConfig)).toBe("Bearer oauth-1");
+  await oauth.logout("a", config);
+  peer.setMode("success");
+  expect(await oauth.authorization("b", config)).toBe("Bearer oauth-5");
+  expect(await oauth.authorization("a", otherConfig)).toBe("Bearer oauth-1");
+});
+
+it("restarting after client replacement cannot recover the previous account's token", async () => {
+  const peer = await startOAuthFixture();
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const options = {
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key: string) => values.get(key),
+      write: async (key: string, value: unknown, guard?: () => void) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url: string) => {
+      await fetch(url);
+    },
+  };
+  const oauth = createMcpOAuth(options);
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  await oauth.configure("workspace", config, {
+    issuer: peer.issuer,
+    clientId: "different-client",
+  });
+  expect(
+    await createMcpOAuth(options).authorization("workspace", config)
+  ).toBeUndefined();
+});
+
+it("logout clears tokens and client secrets for every remembered issuer of the same server", async () => {
+  const peer = await startOAuthFixture({ refresh: true });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  let failLogout = false;
+  const options = {
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key: string) => values.get(key),
+      write: async (key: string, value: unknown, guard?: () => void) => {
+        guard?.();
+        values.set(key, value);
+        if (failLogout && JSON.stringify(value).includes("loggedOut"))
+          throw new Error("simulated process exit during logout");
+      },
+    },
+    openBrowser: async (url: string) => {
+      await fetch(url);
+    },
+  };
+  const oauth = createMcpOAuth(options);
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.configure("workspace", config, {
+    issuer: peer.issuer,
+    clientId: "client-a",
+    clientSecret: "client-secret-a",
+  });
+  await oauth.login("workspace", config);
+  peer.setIssuer("/issuer-b");
+  await oauth.configure("workspace", config, {
+    issuer: peer.issuer,
+    clientId: "client-b",
+    clientSecret: "client-secret-b",
+  });
+  await oauth.login("workspace", config);
+  expect(await oauth.authorization("workspace", config)).toBe("Bearer oauth-2");
+  failLogout = true;
+  await expect(oauth.logout("workspace", config)).rejects.toThrow("保存失败");
+  expect(
+    await createMcpOAuth(options).authorization("workspace", config)
+  ).toBeUndefined();
+  failLogout = false;
+  await oauth.logout("workspace", config);
+  expect(JSON.stringify([...values.values()])).not.toMatch(
+    /oauth-[12]|refresh-[12]|client-secret-[ab]|access_token|client_secret/
+  );
+  expect(
+    await createMcpOAuth(options).authorization("workspace", config)
+  ).toBeUndefined();
+});
+
+it("logout also clears an issuer whose login stopped between token persistence and account selection", async () => {
+  const peer = await startOAuthFixture({ refresh: true });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+        if (JSON.stringify(value).includes('"access_token":"oauth-2"'))
+          oauth.cancel("workspace", config);
+      },
+    },
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  await oauth.login("workspace", config);
+  peer.setIssuer("/issuer-b");
+  await expect(oauth.login("workspace", config)).rejects.toThrow("取消");
+  await oauth.logout("workspace", config);
+  expect(JSON.stringify([...values.values()])).not.toMatch(
+    /oauth-[12]|refresh-[12]|access_token/
+  );
+});
+
+it("an old discovery response cannot invalidate a newly authorized account", async () => {
+  let hold = false;
+  let started!: () => void;
+  let release!: () => void;
+  const begun = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const peer = await startOAuthFixture({
+    beforeResourceMetadata: async () => {
+      if (hold) {
+        started();
+        await gate;
+      }
+    },
+  });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  hold = true;
+  peer.setMode("changed-issuer");
+  const old = oauth.authorization("workspace", config);
+  await begun;
+  hold = false;
+  peer.setMode("success");
+  await oauth.login("workspace", config);
+  release();
+  expect(await old).toBeUndefined();
+  expect(await oauth.authorization("workspace", config)).toBe("Bearer oauth-2");
+});
+
+it("an already issued requestState cannot follow a concurrently replaced OAuth account", async () => {
+  const peer = await startOAuthFixture({ inputAfterAuth: true });
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  const manager = createMcpManager({
+    servers: () => [config],
+    httpFetch: (server, operation) =>
+      oauth.httpFetch("workspace", server, operation),
+  });
+  cleanup.push(() => manager.close());
+  oauth.onIdentityReplaced((_scope, server) => {
+    void manager.retire(server.id);
+  });
+  await manager.connect(config.id);
+  const release = peer.holdCalls();
+  cleanup.push(() => {
+    release();
+    return Promise.resolve();
+  });
+  const pending = manager.request(
+    config.id,
+    "tools/call",
+    { name: "account", arguments: {} },
+    {
+      timeout: 2000,
+      owner: { taskId: "task", operationId: "old-state", generation: 0 },
+    }
+  );
+  const outcome = expect(pending).rejects.toThrow("配置已变化");
+  await expect.poll(() => peer.calls()).toBe(1);
+  await oauth.login("workspace", config);
+  release();
+  await outcome;
+  expect(peer.calls()).toBe(1);
+  expect(
+    peer.requests.filter(
+      (entry: { rpc?: { params?: { requestState?: string } } }) =>
+        entry.rpc?.params?.requestState
+    )
+  ).toHaveLength(0);
+});
+
+it.each([false, true])(
+  "an existing requestState permits same-authorization refresh=%s but never interactive account replacement",
+  async (refresh) => {
+    const peer = await startOAuthFixture({ refresh });
+    cleanup.push(peer.close);
+    const values = new Map<string, unknown>();
+    let browsers = 0;
+    let replacements = 0;
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: {
+        read: async (key) => values.get(key),
+        write: async (key, value, guard) => {
+          guard?.();
+          values.set(key, value);
+        },
+      },
+      openBrowser: async (url) => {
+        browsers++;
+        await fetch(url);
+      },
+    });
+    const config = {
+      id: "remote",
+      name: "remote",
+      type: "http" as const,
+      authMode: "oauth" as const,
+      url: peer.url,
+      command: "",
+      args: [],
+      env: {},
+    };
+    await oauth.login("workspace", config);
+    oauth.onIdentityReplaced(() => {
+      replacements++;
+    });
+    peer.expire();
+    const result = oauth.httpFetch("workspace", config, {
+      timeout: 2000,
+      owner: { taskId: "task", operationId: "state", generation: 0 },
+    })(peer.url, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name: "account",
+          requestState: "old-account-state",
+          inputResponses: {},
+        },
+      }),
+    });
+    if (refresh) expect((await result).status).toBe(200);
+    else await expect(result).rejects.toThrow("未完成远端操作不会跨账号续跑");
+    expect(peer.calls()).toBe(refresh ? 1 : 0);
+    expect(browsers).toBe(1);
+    expect(replacements).toBe(0);
+  }
+);
+
+it("a legacy reverse-response challenge cannot open a new account", async () => {
+  const peer = await startOAuthFixture();
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  let browsers = 0;
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key) => values.get(key),
+      write: async (key, value, guard) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url) => {
+      browsers++;
+      await fetch(url);
+    },
+  });
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    command: "",
+    args: [],
+    env: {},
+  };
+  await oauth.login("workspace", config);
+  peer.expire();
+  await expect(
+    oauth.httpFetch("workspace", config, {
+      timeout: 2000,
+      owner: { taskId: "task", operationId: "legacy-response", generation: 0 },
+    })(peer.url, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        result: { action: "accept", content: {} },
+      }),
+    })
+  ).rejects.toThrow("请求无法安全续接");
+  expect(browsers).toBe(1);
+  expect(peer.calls()).toBe(0);
+});
+
+it("restart recovery binds material runtime headers while tolerating key order and display name changes", async () => {
+  const peer = await startOAuthFixture();
+  cleanup.push(peer.close);
+  const values = new Map<string, unknown>();
+  const options = {
+    allowLoopbackHttp: true,
+    storage: {
+      read: async (key: string) => values.get(key),
+      write: async (key: string, value: unknown, guard?: () => void) => {
+        guard?.();
+        values.set(key, value);
+      },
+    },
+    openBrowser: async (url: string) => {
+      await fetch(url);
+    },
+  };
+  const config = {
+    id: "remote",
+    name: "remote",
+    type: "http" as const,
+    authMode: "oauth" as const,
+    url: peer.url,
+    headers: { "X-Tenant": "private-tenant-a", "X-Region": "one" },
+    command: "",
+    args: [],
+    env: {},
+  };
+  await createMcpOAuth(options).login("workspace", config);
+  expect(await createMcpOAuth(options).authorization("workspace", config)).toBe(
+    "Bearer oauth-1"
+  );
+  expect(
+    await createMcpOAuth(options).authorization("workspace", {
+      ...config,
+      name: "renamed",
+      headers: { "X-Region": "one", "X-Tenant": "private-tenant-a" },
+    })
+  ).toBe("Bearer oauth-1");
+  expect(
+    await createMcpOAuth(options).authorization("workspace", {
+      ...config,
+      headers: { ...config.headers, "X-Tenant": "private-tenant-b" },
+    })
+  ).toBeUndefined();
+  expect(
+    await createMcpOAuth(options).authorization("workspace", {
+      ...config,
+      headers: { "X-Tenant": "private-tenant-a" },
+    })
+  ).toBeUndefined();
+  expect(JSON.stringify([...values.values()])).not.toContain(
+    "private-tenant-a"
+  );
 });

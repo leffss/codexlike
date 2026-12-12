@@ -177,6 +177,22 @@ it("service OAuth pre-registration stays encrypted and separate from named secre
     }
   );
   expect(reauthenticated.isError).toBe(false);
+  await expect
+    .poll(async () => (await service.overview()).servers[0]?.status)
+    .toBe("connected");
+  expect(
+    (
+      await service.taskTools([], dir)[0]!.execute(
+        {},
+        {
+          taskId: "parent",
+          workspacePath: dir,
+          approvalMode: "assist",
+          toolCallId: "new-account",
+        }
+      )
+    ).isError
+  ).toBe(false);
   expect(
     (
       await tool.execute(
@@ -189,7 +205,10 @@ it("service OAuth pre-registration stays encrypted and separate from named secre
         }
       )
     ).isError
-  ).toBe(false);
+  ).toBe(true);
+  await service.logout(view.config.id);
+  expect((await service.overview()).servers[0]?.status).toBe("disconnected");
+  expect(await oauth.authorization("global", view.config)).toBeUndefined();
   expect(JSON.stringify(await service.overview())).not.toContain(
     "never-show-secret"
   );
@@ -347,4 +366,385 @@ it("settings login retires the manager generation before opening a replacement a
     }
   );
   expect(current.output).toBe("account-2");
+});
+
+it("encrypted refreshed credentials restore a fresh service while logout during encryption cannot resurrect them", async () => {
+  const peer = await startOAuthFixture({ refresh: true, echoToken: true });
+  cleanup.push(peer.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-rotation-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  let begin!: () => void;
+  let release!: () => void;
+  let hold = false;
+  const begun = new Promise<void>((resolve) => {
+    begin = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const safeStorage = {
+    ...crypto,
+    encryptString: async (value: string) => {
+      if (hold && value.includes('"access_token":"oauth-3"')) {
+        begin();
+        await gate;
+      }
+      return crypto.encryptString(value);
+    },
+  };
+  let browsers = 0;
+  function fresh() {
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: createMcpOAuthVault({ dir, safeStorage }),
+      openBrowser: async (url) => {
+        browsers++;
+        await fetch(url);
+      },
+    });
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage }),
+      oauth,
+    });
+    cleanup.push(() => service.shutdown());
+    return { oauth, service };
+  }
+  const first = fresh();
+  const view = await first.service.addServer({
+    name: "remote",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+  });
+  await first.service.login(view.config.id);
+  peer.expire();
+  const execute = (service: ReturnType<typeof createMcpService>) =>
+    service.taskTools([], dir)[0]!.execute(
+      {},
+      {
+        taskId: "task",
+        workspacePath: dir,
+        approvalMode: "assist",
+        toolCallId: "call",
+      }
+    );
+  const result = await execute(first.service);
+  expect(result.isError).toBe(false);
+  expect(result.output).not.toContain("oauth-2");
+  await first.service.shutdown();
+  const restarted = fresh();
+  await restarted.service.startup();
+  expect((await restarted.service.overview()).servers[0]?.status).toBe(
+    "connected"
+  );
+  expect((await execute(restarted.service)).isError).toBe(false);
+  expect(browsers).toBe(1);
+  peer.expire();
+  hold = true;
+  const pending = execute(restarted.service);
+  await begun;
+  const logout = restarted.service.logout(view.config.id);
+  release();
+  await logout;
+  expect((await pending).isError).toBe(true);
+  await restarted.service.shutdown();
+  const afterLogout = fresh();
+  await afterLogout.service.startup();
+  expect((await afterLogout.service.overview()).servers[0]?.status).toBe(
+    "failed"
+  );
+  expect(browsers).toBe(1);
+  const disk = readdirSync(join(dir, "mcp-oauth"))
+    .map((file) => readFileSync(join(dir, "mcp-oauth", file), "utf8"))
+    .join("");
+  expect(disk).not.toMatch(/oauth-[123]|refresh-[123]/);
+});
+
+it("logout during token exchange cannot publish late ready inventory or disturb another server", async () => {
+  let started!: () => void;
+  let release!: () => void;
+  const begun = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const peer = await startOAuthFixture({
+    beforeExchange: async () => {
+      started();
+      await gate;
+    },
+  });
+  const other = await startOAuthFixture();
+  cleanup.push(peer.close, other.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-late-ready-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  const oauth = createMcpOAuth({
+    allowLoopbackHttp: true,
+    storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+    openBrowser: async (url) => {
+      await fetch(url);
+    },
+  });
+  const service = createMcpService({
+    store: createMcpStore({ dir, safeStorage: crypto }),
+    oauth,
+  });
+  cleanup.push(() => service.shutdown());
+  const stable = await service.addServer({
+    name: "stable",
+    type: "http",
+    authMode: "oauth",
+    url: other.url,
+  });
+  await service.login(stable.config.id);
+  const changing = await service.addServer({
+    name: "changing",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+  });
+  const login = service.login(changing.config.id);
+  const outcome = expect(login).rejects.toThrow(/取消|变化/);
+  await begun;
+  await service.logout(changing.config.id);
+  release();
+  await outcome;
+  const overview = await service.overview();
+  expect(
+    overview.servers.find((server) => server.config.id === changing.config.id)
+      ?.status
+  ).toBe("disconnected");
+  expect(
+    overview.servers.find((server) => server.config.id === stable.config.id)
+      ?.status
+  ).toBe("connected");
+  expect(service.taskTools([], dir).map((tool) => tool.name)).toEqual([
+    "mcp_stable_account",
+  ]);
+  expect(
+    peer.requests.filter(
+      (entry: { rpc?: { method?: string }; headers: Record<string, string> }) =>
+        entry.rpc?.method === "tools/list" && entry.headers.authorization
+    )
+  ).toHaveLength(0);
+});
+
+it.each(["modern", "legacy"])(
+  "%s resource retry cannot follow an explicit OAuth account replacement",
+  async (era) => {
+    let started!: () => void;
+    let release!: () => void;
+    const begun = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const peer = await startOAuthFixture({
+      era,
+      resources: true,
+      failFirstRead: true,
+      onResourceRead: async (attempt: number) => {
+        if (attempt === 1) {
+          started();
+          await gate;
+        }
+      },
+    });
+    cleanup.push(peer.close);
+    const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-read-generation-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+      openBrowser: async (url) => {
+        await fetch(url);
+      },
+    });
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage: crypto }),
+      oauth,
+    });
+    cleanup.push(() => service.shutdown());
+    const view = await service.addServer({
+      name: "remote",
+      type: "http",
+      authMode: "oauth",
+      url: peer.url,
+    });
+    await service.login(view.config.id);
+    const read = service.readResource(view.config.id, "fixture://account");
+    const outcome = expect(read).rejects.toThrow("配置已变化");
+    await begun;
+    await service.login(view.config.id);
+    release();
+    await outcome;
+    expect(peer.resourceReads()).toBe(1);
+    expect(
+      (await service.readResource(view.config.id, "fixture://account")).content
+    ).toBe("resource-account-2");
+    expect(peer.resourceReads()).toBe(2);
+  }
+);
+
+it.each(["modern", "legacy"])(
+  "%s OAuth account replacement ends old subscriptions and rejects late completion without replay",
+  async (era) => {
+    let started!: () => void;
+    let release!: () => void;
+    let completions = 0;
+    const begun = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const peer = await startOAuthFixture({
+      era,
+      resources: true,
+      subscribe: true,
+      completion: async (authorization: string) => {
+        if (++completions === 1) {
+          started();
+          await gate;
+        }
+        return { values: ["account-" + authorization.split("-")[1]] };
+      },
+    });
+    cleanup.push(peer.close);
+    const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-watch-completion-"));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+      openBrowser: async (url) => {
+        await fetch(url);
+      },
+    });
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage: crypto }),
+      oauth,
+    });
+    cleanup.push(() => service.shutdown());
+    const controller = new AbortController();
+    cleanup.push(() => {
+      controller.abort();
+      release();
+    });
+    const view = await service.addServer({
+      name: "remote",
+      type: "http",
+      authMode: "oauth",
+      url: peer.url,
+    });
+    await service.login(view.config.id);
+    let ready = false;
+    const events: string[] = [];
+    const lifetime = service.listenResources(
+      view.config.id,
+      ["fixture://account"],
+      dir,
+      {
+        timeout: 2000,
+        signal: controller.signal,
+        onReady: () => {
+          ready = true;
+        },
+        onNotification: (event) => {
+          events.push(String(event.params.uri));
+        },
+      }
+    );
+    const ended = lifetime.catch((error: unknown) => error);
+    await expect.poll(() => ready).toBe(true);
+    peer.updated("fixture://account");
+    await expect.poll(() => events.length).toBe(1);
+    const pending = service.completeArgument(
+      view.config.id,
+      { type: "ref/resource", uri: "fixture://{name}" },
+      { name: "name", value: "a" },
+      {},
+      dir
+    );
+    const stale = expect(pending).rejects.toThrow();
+    await begun;
+    await service.login(view.config.id);
+    release();
+    await stale;
+    expect(await ended).toBeInstanceOf(Error);
+    peer.updated("fixture://account");
+    expect(events).toEqual(["fixture://account"]);
+    expect(
+      peer.requests.filter(
+        (entry: { rpc?: { method?: string } }) =>
+          entry.rpc?.method ===
+          (era === "modern" ? "subscriptions/listen" : "resources/subscribe")
+      )
+    ).toHaveLength(1);
+    expect(
+      (
+        await service.completeArgument(
+          view.config.id,
+          { type: "ref/resource", uri: "fixture://{name}" },
+          { name: "name", value: "a" },
+          {},
+          dir
+        )
+      ).values
+    ).toEqual(["account-2"]);
+  }
+);
+
+it("changed resolved secret headers cannot restore an old OAuth account after a fresh service restart", async () => {
+  const peer = await startOAuthFixture();
+  cleanup.push(peer.close);
+  const dir = mkdtempSync(join(tmpdir(), "mcp-oauth-material-header-"));
+  cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+  let browsers = 0;
+  function fresh() {
+    const service = createMcpService({
+      store: createMcpStore({ dir, safeStorage: crypto }),
+      workspaceStore: createWorkspaceMcpStore({ dir, safeStorage: crypto }),
+      oauth: createMcpOAuth({
+        allowLoopbackHttp: true,
+        storage: createMcpOAuthVault({ dir, safeStorage: crypto }),
+        openBrowser: async (url) => {
+          browsers++;
+          await fetch(url);
+        },
+      }),
+    });
+    cleanup.push(() => service.shutdown());
+    return service;
+  }
+  const first = fresh();
+  await first.setSecret("TENANT", "private-tenant-a");
+  const view = await first.addServer({
+    name: "remote",
+    type: "http",
+    authMode: "oauth",
+    url: peer.url,
+    headers: { "X-Tenant": "${secret:TENANT}" },
+  });
+  await first.login(view.config.id);
+  await first.shutdown();
+  const unchanged = fresh();
+  await unchanged.startup();
+  expect((await unchanged.overview()).servers[0]?.status).toBe("connected");
+  await unchanged.setSecret("TENANT", "private-tenant-b");
+  await unchanged.shutdown();
+  const before = peer.requests.length;
+  const changed = fresh();
+  await changed.startup();
+  expect((await changed.overview()).servers[0]?.status).toBe("failed");
+  expect(
+    peer.requests
+      .slice(before)
+      .every(
+        (entry: { path: string; headers: Record<string, string> }) =>
+          entry.path !== "/mcp" || !entry.headers.authorization
+      )
+  ).toBe(true);
+  expect(browsers).toBe(1);
 });

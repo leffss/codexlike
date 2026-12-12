@@ -14,7 +14,7 @@ export function registerMcpHandlers(
       if (!window.isDestroyed()) window.webContents.send(IPC.mcp.changed);
   });
 
-  for (const action of ["login", "cancelLogin"] as const)
+  for (const action of ["login", "cancelLogin", "logout"] as const)
     ipcMain.handle(
       IPC.mcp[action],
       (_e, id: unknown, workspacePath: unknown) => {
