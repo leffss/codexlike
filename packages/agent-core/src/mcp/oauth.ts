@@ -7,6 +7,7 @@ import {
   startAuthorization,
   exchangeAuthorization,
   registerClient,
+  refreshAuthorization,
 } from "@modelcontextprotocol/sdk/client/auth.js";
 import type {
   OAuthClientInformationMixed,
@@ -47,6 +48,10 @@ interface Identity {
   resourceMetadataUrl?: string;
   grantedScope?: string;
   obtainedAt?: number;
+  loggedOut?: boolean;
+  authorized?: boolean;
+  configurationHash?: string;
+  issuers?: string[];
 }
 export interface McpOAuthStorage {
   read(key: string): Promise<unknown>;
@@ -63,8 +68,15 @@ export function createMcpOAuth(options: {
   const generations = new Map<string, number>();
   const operationGenerations = new WeakMap<object, Map<string, number>>();
   const pending = new Map<string, Set<AbortController>>();
-  const remembered = new Set<string>();
+  const blocked = new Set<string>();
+  const refreshing = new Map<
+    string,
+    { token: string; result: Promise<string | undefined> }
+  >();
   const secrets = new Set<string>();
+  const authorizationListeners = new Set<
+    (scope: string, config: McpServerConfig) => void
+  >();
   const identityListeners = new Set<
     (scope: string, config: McpServerConfig) => void
   >();
@@ -95,6 +107,15 @@ export function createMcpOAuth(options: {
     createHash("sha256")
       .update(JSON.stringify([scope, config.id, config.url, issuer ?? null]))
       .digest("hex");
+  // Bind restore to authentication material, never presentation or capability preferences.
+  function configurationHash(config: McpServerConfig) {
+    const headers = Object.entries(config.headers ?? {})
+      .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return createHash("sha256")
+      .update(JSON.stringify([config.url, config.authMode, headers]))
+      .digest("hex");
+  }
   function endpoint(value: string | URL): URL {
     const url = new URL(value);
     if (
@@ -129,6 +150,12 @@ export function createMcpOAuth(options: {
       throw new OAuthLoginError("OAuth 凭据存储损坏");
     const identity = value as Identity;
     if (
+      identity.issuers !== undefined &&
+      (!Array.isArray(identity.issuers) ||
+        identity.issuers.some((issuer) => typeof issuer !== "string"))
+    )
+      throw new OAuthLoginError("OAuth 凭据存储损坏");
+    if (
       (identity.tokens &&
         (!OAuthTokensSchema.safeParse(identity.tokens).success ||
           identity.tokens.issuer !== identity.issuer)) ||
@@ -160,26 +187,51 @@ export function createMcpOAuth(options: {
     generations.set(key, (generations.get(key) ?? 0) + 1);
     for (const controller of pending.get(key) ?? [])
       controller.abort(new OAuthLoginError("OAuth 登录已取消或配置已变化"));
-    remembered.delete(key);
+    refreshing.delete(key);
+    blocked.add(key);
   }
   /** Explicit account replacement propagates to manager leases/listeners; config invalidation stays one-way. */
   function replaceIdentity(scope: string, config: McpServerConfig) {
     invalidate(scope, config);
     for (const listener of identityListeners) listener(scope, config);
   }
+  async function waitFor<T>(
+    result: Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    signal?.throwIfAborted();
+    if (!signal) return result;
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      void result
+        .then(resolve, reject)
+        .finally(() => signal.removeEventListener("abort", abort));
+    });
+  }
   async function authorization(
     scope: string,
     config: McpServerConfig,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    challengedToken?: string
   ) {
     const key = keyFor(scope, config);
-    if (!remembered.has(key)) return undefined;
+    if (blocked.has(key)) return undefined;
     const generation = generations.get(key) ?? 0;
     const selection = await read(key);
-    const identity = selection
-      ? await read(keyFor(scope, config, selection.issuer))
-      : undefined;
+    if (
+      selection?.authorized !== true ||
+      selection.loggedOut ||
+      selection.configurationHash !== configurationHash(config)
+    )
+      return undefined;
+    const identity = await read(keyFor(scope, config, selection.issuer));
     if (!identity?.tokens?.access_token) return undefined;
+    const guard = () => {
+      signal?.throwIfAborted();
+      if ((generations.get(key) ?? 0) !== generation || blocked.has(key))
+        throw new OAuthLoginError("OAuth 账号已变化，请重新发起操作");
+    };
     const discoveryFetch: typeof fetch = async (input, init) => {
       const url = endpoint(
         input instanceof Request ? input.url : String(input)
@@ -204,6 +256,7 @@ export function createMcpOAuth(options: {
         { resourceMetadataUrl: identity.resourceMetadataUrl },
         discoveryFetch
       );
+      guard();
       if (
         !checkResourceAllowed({
           requestedResource: config.url!,
@@ -218,16 +271,100 @@ export function createMcpOAuth(options: {
         identity.issuer,
         { fetchFn: discoveryFetch }
       );
+      guard();
       if (!metadata || metadata.issuer !== identity.issuer) {
         invalidate(scope, config);
         return undefined;
       }
-      if ((generations.get(key) ?? 0) !== generation || !remembered.has(key))
-        return undefined;
-      return `Bearer ${identity.tokens.access_token}`;
+      guard();
+      const token = `Bearer ${identity.tokens.access_token}`;
+      const expired =
+        identity.tokens.expires_in !== undefined &&
+        (!identity.obtainedAt ||
+          Date.now() >=
+            identity.obtainedAt + identity.tokens.expires_in * 1000 - 30000);
+      if (!expired && (!challengedToken || challengedToken !== token))
+        return token;
+      if (!identity.tokens.refresh_token || !identity.client) return undefined;
+      const existing = refreshing.get(key);
+      if (existing?.token === token)
+        return await waitFor(existing.result, signal);
+      const refreshController = new AbortController();
+      const active = pending.get(key) ?? new Set<AbortController>();
+      active.add(refreshController);
+      pending.set(key, active);
+      const refreshGuard = () => {
+        refreshController.signal.throwIfAborted();
+        if ((generations.get(key) ?? 0) !== generation || blocked.has(key))
+          throw new OAuthLoginError("OAuth 账号已变化，请重新发起操作");
+      };
+      const refresh = (async () => {
+        try {
+          const tokens = await refreshAuthorization(identity.issuer, {
+            metadata,
+            clientInformation: identity.client!,
+            refreshToken: identity.tokens!.refresh_token!,
+            resource: resource.resource,
+            fetchFn: async (input, init) => {
+              refreshGuard();
+              const response = await fetch(
+                endpoint(input instanceof Request ? input.url : String(input)),
+                {
+                  ...init,
+                  redirect: "manual",
+                  signal: AbortSignal.any([
+                    refreshController.signal,
+                    AbortSignal.timeout(15000),
+                  ]),
+                }
+              );
+              if (response.status >= 300 && response.status < 400) {
+                await response.body?.cancel();
+                throw new OAuthLoginError("OAuth 端点重定向已拒绝");
+              }
+              return response;
+            },
+          });
+          if (tokens.token_type.toLowerCase() !== "bearer")
+            throw new Error("token type");
+          const next = {
+            ...identity,
+            tokens: {
+              ...tokens,
+              issuer: identity.issuer,
+              refresh_token:
+                tokens.refresh_token ?? identity.tokens!.refresh_token,
+            },
+            obtainedAt: Date.now(),
+            grantedScope: tokens.scope ?? identity.grantedScope,
+          };
+          remember(next);
+          refreshGuard();
+          await persist(
+            keyFor(scope, config, identity.issuer),
+            next,
+            refreshGuard
+          );
+          refreshGuard();
+          return `Bearer ${tokens.access_token}`;
+        } catch {
+          refreshGuard();
+          // A failed refresh is never an invitation to open a browser during startup.
+          blocked.add(key);
+          throw new OAuthLoginError(
+            "OAuth 需要登录；刷新失败或授权已撤销，请重新授权"
+          );
+        } finally {
+          active.delete(refreshController);
+          if (!active.size) pending.delete(key);
+        }
+      })();
+      refreshing.set(key, { token, result: refresh });
+      return await waitFor(refresh, signal);
     } catch {
-      remembered.delete(key);
       signal?.throwIfAborted();
+      if (challengedToken)
+        throw new OAuthLoginError("OAuth 需要登录；请重新授权");
       return undefined;
     }
   }
@@ -667,6 +804,22 @@ export function createMcpOAuth(options: {
         throw new OAuthLoginError("OAuth 授权方返回了不支持的令牌类型");
       remember({ issuer, client, tokens });
       guard();
+      const accountSelection: Identity = {
+        issuer,
+        configurationHash: configurationHash(config),
+        issuers: [
+          ...new Set([
+            ...(selection?.issuers ?? []),
+            ...(selection ? [selection.issuer] : []),
+            issuer,
+          ]),
+        ],
+        ...(configured ? { clientConfig: configured } : {}),
+      };
+      // Record the issuer before its secrets: an interrupted multi-record commit must
+      // remain discoverable by logout, but cannot restore a partially saved account.
+      await persist(key, accountSelection, guard);
+      guard();
       await persist(
         keyFor(scope, config, issuer),
         {
@@ -686,13 +839,14 @@ export function createMcpOAuth(options: {
       await persist(
         key,
         {
-          issuer,
-          ...(configured ? { clientConfig: configured } : {}),
+          ...accountSelection,
+          authorized: true,
         },
         guard
       );
       guard();
-      remembered.add(key);
+      blocked.delete(key);
+      for (const listener of authorizationListeners) listener(scope, config);
     } catch (error) {
       // Never forward SDK error bodies: authorization servers can echo secrets/codes.
       const message =
@@ -710,8 +864,53 @@ export function createMcpOAuth(options: {
   }
   return {
     login,
+    async logout(scope: string, config: McpServerConfig) {
+      replaceIdentity(scope, config);
+      const key = keyFor(scope, config);
+      const generation = generations.get(key) ?? 0;
+      const guard = () => {
+        if ((generations.get(key) ?? 0) !== generation)
+          throw new OAuthLoginError("OAuth 账号已变化");
+      };
+      const selection = await read(key);
+      guard();
+      if (selection) {
+        await persist(
+          key,
+          {
+            issuer: selection.issuer,
+            issuers: selection.issuers ?? [selection.issuer],
+            loggedOut: true,
+          },
+          guard
+        );
+        for (const issuer of new Set([
+          ...(selection.issuers ?? []),
+          selection.issuer,
+        ])) {
+          await persist(
+            keyFor(scope, config, issuer),
+            { issuer, loggedOut: true },
+            guard
+          );
+        }
+        await persist(
+          key,
+          { issuer: selection.issuer, loggedOut: true },
+          guard
+        );
+      }
+    },
     invalidate,
     replaceIdentity,
+    onAuthorizationReady(
+      listener: (scope: string, config: McpServerConfig) => void
+    ) {
+      authorizationListeners.add(listener);
+      return () => {
+        authorizationListeners.delete(listener);
+      };
+    },
     onIdentityReplaced(
       listener: (scope: string, config: McpServerConfig) => void
     ) {
@@ -771,10 +970,19 @@ export function createMcpOAuth(options: {
         if ((generations.get(key) ?? 0) !== generation)
           throw new OAuthLoginError("OAuth 客户端配置已变化，请重试");
       };
+      const priorSelection = await read(key);
+      assertCurrent();
       await persist(
         keyFor(scope, config),
         {
           issuer: client.issuer,
+          issuers: [
+            ...new Set([
+              ...(priorSelection?.issuers ?? []),
+              ...(priorSelection ? [priorSelection.issuer] : []),
+              client.issuer,
+            ]),
+          ],
           clientConfig: client,
         },
         assertCurrent
@@ -796,7 +1004,15 @@ export function createMcpOAuth(options: {
         generation = owned.get(identityKey)!;
         operationGenerations.set(operation.owner, owned);
       }
+      let ownerGeneration = generation;
       return async (input, init) => {
+        let sendingGeneration = ownerGeneration;
+        const assertOperation = () => {
+          (operation.budget?.signal ?? operation.signal)?.throwIfAborted();
+          if ((generations.get(identityKey) ?? 0) !== sendingGeneration)
+            throw new OAuthLoginError("OAuth 配置已变化，请重新发起操作");
+        };
+        assertOperation();
         if (
           new URL(input instanceof Request ? input.url : String(input)).href !==
           new URL(config.url!).href
@@ -810,9 +1026,7 @@ export function createMcpOAuth(options: {
         );
         if (token) headers.set("Authorization", token);
         const send = () => {
-          (operation.budget?.signal ?? operation.signal)?.throwIfAborted();
-          if ((generations.get(identityKey) ?? 0) !== generation)
-            throw new OAuthLoginError("OAuth 配置已变化，请重新发起操作");
+          assertOperation();
           return fetch(input, { ...init, headers, redirect: "manual" });
         };
         const response = await send();
@@ -826,12 +1040,69 @@ export function createMcpOAuth(options: {
           )
         )
           return response;
-        if (!operation.owner) {
-          await response.body?.cancel();
-          throw new OAuthLoginError("OAuth 需要登录；请在 MCP 设置中点击登录");
-        }
         await response.body?.cancel();
+        assertOperation();
         const budget = operation.budget;
+        if (response.status === 401 && token) {
+          const refreshed = await authorization(
+            scope,
+            config,
+            budget?.signal ?? operation.signal,
+            token
+          );
+          if (refreshed) {
+            headers.set("Authorization", refreshed);
+            const completed = await send();
+            if (completed.status === 401 || completed.status === 403) {
+              await completed.body?.cancel();
+              blocked.add(identityKey);
+              throw new OAuthLoginError(
+                "OAuth 需要登录；刷新后仍无权访问，请重新授权"
+              );
+            }
+            return completed;
+          }
+        }
+        if (!operation.owner)
+          throw new OAuthLoginError("OAuth 需要登录；请在 MCP 设置中点击登录");
+        // Reauthorization may choose another account. Retire every old lease/watch/retry.
+        // Only an explicitly rejected request with no executed state can adopt this
+        // new account; pre-existing state and reverse responses cannot follow it.
+        let rpc: {
+          method?: string;
+          params?: { requestState?: unknown; inputResponses?: unknown };
+        };
+        try {
+          rpc = JSON.parse(typeof init?.body === "string" ? init.body : "{}");
+        } catch {
+          throw new OAuthLoginError("OAuth 需要登录；请求无法安全续接");
+        }
+        if (!rpc || typeof rpc.method !== "string")
+          throw new OAuthLoginError("OAuth 需要登录；请求无法安全续接");
+        if (
+          rpc.params?.requestState !== undefined ||
+          rpc.params?.inputResponses !== undefined
+        )
+          throw new OAuthLoginError(
+            "OAuth 需要重新授权；未完成远端操作不会跨账号续跑"
+          );
+        const priorSelection = await read(identityKey);
+        const priorIdentity = priorSelection
+          ? await read(keyFor(scope, config, priorSelection.issuer))
+          : undefined;
+        assertOperation();
+        if (pending.get(identityKey)?.size)
+          throw new OAuthLoginError("OAuth 登录已在等待中，请完成原登录");
+        if (priorIdentity?.tokens) {
+          replaceIdentity(scope, config);
+          sendingGeneration = generations.get(identityKey) ?? 0;
+          // This owner has no executed state. It may accept state created only by
+          // this authenticated retry; every other owner remains pinned to its epoch.
+          ownerGeneration = sendingGeneration;
+          operationGenerations
+            .get(operation.owner)
+            ?.set(identityKey, sendingGeneration);
+        }
         await login(
           scope,
           config,
@@ -846,7 +1117,7 @@ export function createMcpOAuth(options: {
         if (!current?.tokens?.access_token)
           throw new OAuthLoginError("OAuth 登录未完成");
         headers.set("Authorization", `Bearer ${current.tokens.access_token}`);
-        // Only explicit 401 authentication continuation is replayed; transport failures propagate.
+        // Only explicit authentication challenges are continued; transport failures propagate.
         const completed = await send();
         if (completed.status === 401) {
           await completed.body?.cancel();

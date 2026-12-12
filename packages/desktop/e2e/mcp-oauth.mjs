@@ -7,6 +7,7 @@ import {
   readdirSync,
   rmSync,
 } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startOAuthFixture } from "../../agent-core/tests/mcp/fixtures/oauth-server.mjs";
@@ -63,7 +64,7 @@ for (const era of ["modern", "legacy"]) {
       },
     });
     app = launched.app;
-    const window = launched.window;
+    let window = launched.window;
     await window.getByTestId("settings-open").click();
     await createProfileInSettings(window, {
       name: "Mock",
@@ -241,6 +242,19 @@ for (const era of ["modern", "legacy"]) {
         rejected && peer.calls() === completedCalls,
         "Stopped task/child cannot resume through a late OAuth callback"
       );
+      // Account replacement retires the old tools even if the new login is stopped.
+      // Explicit settings login starts the next independent scenario, never the stopped call.
+      await window.getByTestId("settings-open").click();
+      await window.getByTestId("settings-category-integrations").click();
+      index = browsers().length;
+      await card.getByTestId("mcp-oauth-login").click();
+      await fetch(await nextBrowser(index));
+      await card.getByTestId("mcp-oauth-cancel").waitFor({ state: "hidden" });
+      await card
+        .getByTestId("mcp-status-remote")
+        .getByText("已连接", { exact: true })
+        .waitFor();
+      await window.getByTestId("settings-back").click();
     }
 
     // Two trusted workspace declarations of the same SaaS receive separate accounts.
@@ -303,6 +317,100 @@ for (const era of ["modern", "legacy"]) {
     assert(
       !JSON.stringify(views).includes("never-show-secret"),
       "No client secret leaks into renderer views"
+    );
+    // Rotation is silent, persisted, and isolated from browser reauthorization.
+    peer.enableRefresh();
+    await window.getByTestId("settings-open").click();
+    await window.getByTestId("settings-category-integrations").click();
+    index = browsers().length;
+    await card.getByTestId("mcp-oauth-login").click();
+    await fetch(await nextBrowser(index));
+    await card.getByTestId("mcp-oauth-cancel").waitFor({ state: "hidden" });
+    await card
+      .getByTestId("mcp-status-remote")
+      .getByText("已连接", { exact: true })
+      .waitFor();
+    await window.getByTestId("settings-back").click();
+    peer.expire();
+    const browserCount = browsers().length;
+    const refreshCount = () =>
+      peer.requests.filter(
+        (entry) =>
+          new URLSearchParams(entry.body).get("grant_type") === "refresh_token"
+      ).length;
+    const beforeRefresh = refreshCount();
+    await start("Silently refresh the protected account");
+    await window
+      .getByTestId("message-assistant")
+      .last()
+      .getByText("OAuth task complete", { exact: true })
+      .waitFor({ timeout: 30000 });
+    assert(
+      browsers().length === browserCount &&
+        refreshCount() === beforeRefresh + 1,
+      "Expired token rotates once without interactive login"
+    );
+
+    // A forced process exit retains the encrypted grant, never the pending call.
+    const releaseCall = peer.holdCalls();
+    const beforePending = peer.calls();
+    await start("Force exit during a remote call");
+    const deadline = Date.now() + 20000;
+    while (peer.calls() === beforePending && Date.now() < deadline)
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    assert(
+      peer.calls() === beforePending + 1,
+      "Remote operation was sent once before forced exit"
+    );
+    if (process.platform === "win32")
+      execFileSync("taskkill", ["/PID", String(app.process().pid), "/T", "/F"]);
+    else app.process().kill("SIGKILL");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    releaseCall();
+    app = undefined;
+    const restored = await launchApp({
+      homeDir,
+      env: {
+        CODEXLIKE_TEST_OAUTH_HTTP: "1",
+        CODEXLIKE_TEST_OAUTH_BROWSER: "capture",
+      },
+    });
+    app = restored.app;
+    window = restored.window;
+    await window.getByTestId("settings-open").click();
+    await window.getByTestId("settings-category-integrations").click();
+    const restoredCard = window
+      .getByTestId("mcp-server-item")
+      .filter({ has: window.getByTestId("mcp-status-remote") });
+    await restoredCard
+      .getByTestId("mcp-status-remote")
+      .getByText("已连接", { exact: true })
+      .waitFor({ timeout: 30000 });
+    assert(
+      browsers().length === browserCount && peer.calls() === beforePending + 1,
+      "Restart restores credentials without opening a browser or replaying the interrupted call"
+    );
+    await restoredCard.getByTestId("mcp-oauth-logout").click();
+    await window.getByText("已退出「remote」", { exact: true }).waitFor();
+    await restoredCard
+      .getByTestId("mcp-status-remote")
+      .getByText("未连接", { exact: true })
+      .waitFor();
+    await restoredCard.getByTestId("mcp-reconnect").click();
+    await restoredCard
+      .getByTestId("mcp-status-remote")
+      .getByText("连接失败", { exact: true })
+      .waitFor();
+    const loggedOut = await window.evaluate(() =>
+      window.codexlike.mcp.overview()
+    );
+    assert(
+      loggedOut.servers.find((server) => server.config.name === "remote")
+        .status === "failed" && browsers().length === browserCount,
+      "Logout clears the grant and reconnect never launches login"
+    );
+    console.log(
+      `[e2e] ${era} OAuth refresh/rotation, force-exit restore, no call replay and logout passed`
     );
     console.log(
       `[e2e] ${era} OAuth login, DCR/pre-registration, denial/cancel, main/child stop and concurrent workspace accounts passed`

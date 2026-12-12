@@ -338,6 +338,7 @@ function installBrowserStub(): void {
         throw new Error("预览环境不支持 OAuth 登录，请使用桌面应用");
       },
       cancelLogin: async () => {},
+      logout: async () => {},
       configureOAuth: async () => {
         throw new Error("预览环境不保存 OAuth 客户端凭据，请使用桌面应用");
       },

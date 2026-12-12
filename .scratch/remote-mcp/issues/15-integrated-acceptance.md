@@ -67,3 +67,14 @@
 - 组合验收需保留 11 的资源模板/更新提示/显式替换与本票 `McpResourceContent` 共存；已发送图片历史不自动更新，替换仅影响后续用户输入。picker 视口定位修复用于覆盖附件/历史提示展开后仍能操作关闭和选择的实际流程。
 
 - 10 最终证据：合入 `3f6da0d` 后，功能提交 `f843ced` 正常全钩子退出码 0，core 1109/desktop 903/UI 1010 通过，另 2 既有 skipped；binary、templates、text resources 各 legacy/modern 六条实际 Electron 场景均退出码 0。细节和既有并发断言的严格 ID/归属修正见 10 票面最终记录；不修改产品调度或放宽测试。应用支持仍为安全 PNG，其他格式仅元信息。
+
+### 08 → 15 衔接（2026-12-12；已完成）
+
+- OAuth 生命周期仍由 core `createMcpOAuth` 与 desktop 独立加密 vault 负责。`authorization/httpFetch` 静默验证/刷新，按 scope/server/精确 URL/issuer 保存；同一旧 access token 的刷新单飞、refresh token 轮换（未返回新值则保留旧值）。共享刷新独立有界，每个任务等待者仍可按自己的 signal/budget 停止，不能因为首个任务停止而取消其他合法等待者。
+- 选择记录的 `authorized` 完成标记及 SHA-256 `configurationHash` 共同控制重启恢复。hash 只含实际认证材料（URL、authMode、排序后的 runtime Headers），忽略显示名/能力偏好；同 URL 租户 Header 或命名秘密解析值改变后不能重启发送旧 token。秘密不写入 hash 明文或普通视图。登录先记未授权 issuer 索引、后写身份秘密、最后完成选择，中断不会产生 logout 不知道的孤立 issuer 记录。
+- `logout` 先同步 `replaceIdentity` 退役 OAuth/manager 代次，再持久化无秘密 loggedOut intent 和清理索引，逐个原子覆写当前 scope/server/URL 全部已记 issuer 的 token/client/clientConfig 秘密，最后收口 tombstone。清理中断后重启不恢复，重试可继续清除；保存失败必须报错，不显示退出成功。异步加解密完成后的原子写前仍检查同一代次，旧 refresh/回调不能复活账号。退出同时清除预注册客户端秘密，之后需重新配置时由登录缺项提示引导。
+- 同授权 refresh 不换代次；交互登录可能切账号，经 `onIdentityReplaced` 退役旧 manager。明确认证拒绝且没有旧 requestState/inputResponses 的未执行请求可以仅让其合法 owner 采用新 OAuth 代次，新账号此次生成的 state 可正常续接。已有旧 state 只能同授权 refresh，不能交互换账号；legacy reverse response 也不能因 401 换账号。其他 owner、09 外层普通只读重试、11 旧订阅与迟到补全不能跟随新账号。
+- `onAuthorizationReady` 在完整持久化并通过 owner/generation guard 后，仅让对应范围宿主做有限非交互发现以恢复新工具库存，不重放旧调用/订阅。core/desktop OAuth 测试现分别 36/12 条通过，含双协议实际 OAuth 账号替换 × resource retry/watch/completion；旧 metadata 迟到不失效新账号、token exchange/logout 和 vault 异步加密/logout 均有公开边界覆盖。仅该 owner 的私有 OAuth 代次更新，逻辑操作应保持同一个 owner 对象；不要把其他旧 owner 或 manager 监听迁移过来。最终验证详见 08 票面。
+- `mcp-oauth.mjs` 保留新旧 HTTP 设置/任务/子代理/双工作区流程，新增静默轮换、真实进程强杀后凭据恢复且不重放在途调用、UI 退出和重连只报需要登录。设置 testid 新增 `mcp-oauth-logout`，`mcp-oauth-login` 文案为“登录 / 重新授权”；取消一场换账号登录已退役旧库存，下一独立场景需显式设置登录，不能把取消过的原操作恢复。最新 material 指纹和 integration `3645242` 上的双协议 Electron 最终重跑已完整退出 0。自动场景只用本地假账号，不代表真实 SaaS OAuth/订阅覆盖。
+
+- 08 最终证据：功能提交 `54be86c` 正常全钩子退出 0，core 1124/desktop 910/UI 1010 通过，另 2 既有 skipped；targeted core 111/desktop 41、全仓 build 及现代/旧版 OAuth Electron 均退出 0。原 legacy live-resource 5s 波动的失败、原断言复验与低端口分配 setup 计时事实保留在 08 票面；本票没有放宽超时/断言或修改原安全端口策略，公共夹具优化由 14 统一收口。

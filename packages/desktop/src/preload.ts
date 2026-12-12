@@ -290,6 +290,7 @@ const api: CodexLikeApi = {
       };
     },
     login: (id, path) => ipcRenderer.invoke(IPC.mcp.login, id, path),
+    logout: (id, path) => ipcRenderer.invoke(IPC.mcp.logout, id, path),
     cancelLogin: (id, path) =>
       ipcRenderer.invoke(IPC.mcp.cancelLogin, id, path),
     configureOAuth: (id, input, path) =>

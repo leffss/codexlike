@@ -693,7 +693,35 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                       }
                       onClick={() => void login(view)}
                     >
-                      登录
+                      登录 / 重新授权
+                    </button>
+                    <button
+                      data-testid="mcp-oauth-logout"
+                      disabled={view.overridden}
+                      onClick={() => {
+                        void window.codexlike.mcp
+                          .logout(
+                            view.config.id,
+                            view.source === "workspace"
+                              ? props.workspacePath
+                              : undefined
+                          )
+                          .then(() => {
+                            setMessage(`已退出「${view.config.name}」`);
+                            setMessageError(false);
+                            return refresh();
+                          })
+                          .catch((error: unknown) => {
+                            setMessage(
+                              error instanceof Error
+                                ? error.message
+                                : "退出登录失败"
+                            );
+                            setMessageError(true);
+                          });
+                      }}
+                    >
+                      退出登录
                     </button>
                     {(logins.includes(view.config.id) ||
                       view.oauth?.pending === true) && (
