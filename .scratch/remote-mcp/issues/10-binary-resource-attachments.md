@@ -55,3 +55,9 @@
 
 - 第一次正常提交钩子完整退出码 1：ADR、定位器、脚本对齐、lint、格式与 typecheck 已过，core 1108 通过、1 失败、1 skipped；唯一失败是 `subagents.test.ts:3622`。同两个 host UUID 在数据库开始时间顺序与并发完成事件中正好相反，原断言错误地要求两种顺序相等。此文件此前未被本票修改，11 的检查也已观察同一反例；原 case 单独复跑为 1/1 通过，证实不能靠偶发相同顺序验收。
 - 经明确授权只修此测试的顺序假设：比较同批精确 host call IDs，并逐项配对 call-start、result、SQLite 三个公开输出，核对主任务/子代理归属、read_file 参数、成功状态、真实文件正文及时间；保留全部骨架/轮次、两 owner、工具完整性和最终报告断言。不改产品调度、超时或放宽归属条件。修正后的完整原文件 50 项通过，随后重新运行正常钩子。
+
+### 最终正常提交验证（2026-12-12）
+
+- 功能提交 `f843ced` 经第二次完整正常钩子退出码 0；`VITEST_MAX_WORKERS=1` 仅控制本命令并发，不改断言或超时，也未绕过 hook。ADR、E2E 定位器/脚本对齐、全仓 lint、格式、typecheck 全部通过；core 1109 通过/1 skipped、desktop 903 通过/1 skipped、UI 1010 通过；末尾 desktop 与 UI 新鲜构建通过。lint 仅原有 10 条 refresh warning，构建仅既有依赖注释/chunk 体积提示。
+- 合并后的六条真实 Electron 场景均已有明确退出码 0（binary、templates、text resources 各 legacy/modern）。随后仅增加明确授权的并发测试语义修正与验收文档，未修改产品行为；第二正常钩子成功后工作区干净、无本 worktree 的 node/Electron 残留进程。
+- 本票状态 done、六项 AC 已全勾；15 下游边界及 README 自票索引已更新。普通二进制仍只把安全 PNG 提供静态预览/显式支持模型输入；其他格式明确未读。图像预留为保守预算，不能宣称跨 provider 精确 token 计数。未推送、未清理实现 worktree。

@@ -65,3 +65,5 @@
 - 每资源至多 1 MiB，二进制超量不截断伪造；最多 8 个 contents/单消息 8 个快照。文本和二进制元信息继续共用 8 KiB 投影；图片编码载荷另共享 2 MiB 上限；模型输入共享当前实际模型上下文窗口四分之一、至多 256K token 的保守图像预留，依据验证后 PNG 尺寸估计并进入原有图片上下文用量估计。这不是跨 provider 的精确 token 计数，也不把 base64 当作文本 token。PNG 解码被限制在 400 万像素，检查签名、块边界、CRC、IHDR 与解压扫描行长度/过滤类型。
 - 复用 09 的实际工作区来源、私有凭据遮蔽、固定 snapshot refs、Worktree 草稿转移及 06 generation。二进制快照重启仅回看本地固定 bytes；`read_tool_result` 的文本页仅回元信息，不把 base64 伪装文本或宣称已读取二进制。agent `read_mcp_resource` 同样明确仅返回二进制附件元信息，引导用户显式附加后使用受支持图片。
 - 组合验收需保留 11 的资源模板/更新提示/显式替换与本票 `McpResourceContent` 共存；已发送图片历史不自动更新，替换仅影响后续用户输入。picker 视口定位修复用于覆盖附件/历史提示展开后仍能操作关闭和选择的实际流程。
+
+- 10 最终证据：合入 `3f6da0d` 后，功能提交 `f843ced` 正常全钩子退出码 0，core 1109/desktop 903/UI 1010 通过，另 2 既有 skipped；binary、templates、text resources 各 legacy/modern 六条实际 Electron 场景均退出码 0。细节和既有并发断言的严格 ID/归属修正见 10 票面最终记录；不修改产品调度或放宽测试。应用支持仍为安全 PNG，其他格式仅元信息。
