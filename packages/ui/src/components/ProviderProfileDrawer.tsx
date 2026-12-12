@@ -30,6 +30,7 @@ export type ProviderDrawerMode =
   | { kind: "edit"; profile: ProviderProfile; initialStep: 1 | 2 };
 
 interface DraftModelItem {
+  imageInput?: boolean;
   id: string;
   displayName: string;
   /** 以原始字符串保存输入，以便非法值（0/负数/小数/非数字）能被明确拦截提示 */
@@ -89,6 +90,7 @@ function buildInitialDraft(target: ProviderDrawerMode): DrawerDraft {
     legacyContextWindowTokens: profile.contextWindowTokens,
     models: profile.models.map((entry) => ({
       id: entry.id,
+      imageInput: entry.imageInput,
       displayName: entry.displayName ?? "",
       windowText:
         entry.contextWindowTokens !== undefined
@@ -323,7 +325,9 @@ export function ProviderProfileDrawer(props: ProviderProfileDrawerProps) {
 
   function updateModelField(
     id: string,
-    patch: Partial<Pick<DraftModelItem, "displayName" | "windowText">>
+    patch: Partial<
+      Pick<DraftModelItem, "displayName" | "windowText" | "imageInput">
+    >
   ) {
     setDraft((prev) => ({
       ...prev,
@@ -344,6 +348,7 @@ export function ProviderProfileDrawer(props: ProviderProfileDrawerProps) {
       const displayName = item.displayName.trim();
       return {
         id: item.id.trim(),
+        ...(item.imageInput ? { imageInput: true } : {}),
         ...(displayName !== "" ? { displayName } : {}),
         ...(parsedWin.value !== undefined
           ? { contextWindowTokens: parsedWin.value }
@@ -1049,6 +1054,20 @@ export function ProviderProfileDrawer(props: ProviderProfileDrawerProps) {
                           {thinking.capability.description}
                         </p>
 
+                        <label className="flex items-center gap-2 text-xs">
+                          <input
+                            type="checkbox"
+                            aria-label={`${item.id} MCP 图片输入支持`}
+                            data-testid={`provider-model-image-input-${item.id}`}
+                            checked={item.imageInput === true}
+                            onChange={(event) =>
+                              updateModelField(item.id, {
+                                imageInput: event.target.checked,
+                              })
+                            }
+                          />
+                          支持 MCP 图片输入（仅 PNG，需确认模型能力）
+                        </label>
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                           <input
                             type="text"

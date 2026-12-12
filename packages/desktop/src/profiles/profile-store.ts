@@ -75,6 +75,7 @@ function readStoredModels(stored: StoredProfile): ModelEntry[] {
       const obj = item as {
         id: string;
         displayName?: unknown;
+        imageInput?: unknown;
         contextWindowTokens?: unknown;
       };
       const displayName =
@@ -89,6 +90,7 @@ function readStoredModels(stored: StoredProfile): ModelEntry[] {
           : undefined;
       valid.push({
         id: obj.id,
+        ...(obj.imageInput === true ? { imageInput: true } : {}),
         ...(displayName !== undefined ? { displayName } : {}),
         ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
       });

@@ -194,6 +194,13 @@ export interface McpResourceAttachment {
   workspacePath: string;
   uri: string;
   content: string;
+  modelInput?: { model: string; status: string[] };
+  binaries?: {
+    mimeType: string;
+    base64: string;
+    bytes: number;
+    imageTokens?: number;
+  }[];
   originalBytes: number;
   completeness: "complete" | "source-limited";
   createdAt: string;

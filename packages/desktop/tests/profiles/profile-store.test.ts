@@ -581,3 +581,17 @@ describe("profile store（safeStorage 加密落盘）", () => {
     expect(await reopened.list()).toEqual([created]);
   });
 });
+
+it("model image input support survives restart only when explicitly confirmed", async () => {
+  const dir = makeTempDir();
+  const store = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+  await store.create({
+    ...validInput,
+    models: [{ id: "vision", imageInput: true }, { id: "text" }],
+  });
+  const reopened = createProfileStore({ dir, safeStorage: fakeSafeStorage });
+  expect((await reopened.list())[0]?.models).toEqual([
+    { id: "vision", imageInput: true },
+    { id: "text" },
+  ]);
+});

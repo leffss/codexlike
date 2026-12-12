@@ -325,11 +325,14 @@ it("a cancelled in-flight read never produces an attachment and oversized text h
 });
 
 it("credential echoes are removed before resource IPC and snapshots while unsafe remote URI identities are quarantined", async () => {
-  const secret = "fake-resource-secret-3927";
+  const secret = "FakeResourceSecret3927";
+  let binaryContents:
+    { uri: string; mimeType: string; blob: string }[] | undefined;
   const peer = await startHttpMcpFixture({
     era: "modern",
     capabilities: { resources: {} },
     resourceText: "Safe reference " + secret,
+    resourceContents: () => binaryContents,
     resources: [
       { uri: "fixture://safe", name: "Name " + secret },
       { uri: "fixture://" + secret, name: "unsafe URI" },
@@ -373,6 +376,27 @@ it("credential echoes are removed before resource IPC and snapshots while unsafe
     await expect(
       service.readResource(server.config.id, "fixture://" + secret, dir)
     ).rejects.toThrow(/标识/);
+    binaryContents = [
+      {
+        uri: "fixture://safe",
+        mimeType: "application/" + secret,
+        blob: "AA==",
+      },
+    ];
+    await expect(
+      service.attachResource(server.config.id, "fixture://safe", dir)
+    ).rejects.toThrow(/类型/);
+    binaryContents = [
+      {
+        uri: "fixture://safe",
+        mimeType: "application/octet-stream",
+        blob: Buffer.from(secret).toString("base64"),
+      },
+    ];
+    await expect(
+      service.attachResource(server.config.id, "fixture://safe", dir)
+    ).rejects.toThrow(/私有凭据/);
+    expect(service.resourceSnapshot(snapshot.ref, dir)).toEqual(snapshot);
   } finally {
     await service.shutdown();
     await peer.close();
@@ -980,3 +1004,113 @@ it("completion references require their owning server capability before any wire
     await peer.close();
   }
 });
+
+it.each(["legacy", "modern"])(
+  "%s binary attachments preserve bytes and refuse invalid payloads without changing accepted snapshots",
+  async (era) => {
+    let payload = {
+      uri: "fixture://binary",
+      mimeType: "application/pdf",
+      blob: Buffer.from("%PDF-1.7 example").toString("base64"),
+    };
+    const peer = await startHttpMcpFixture({
+      era,
+      capabilities: { resources: {} },
+      resourceContents: () => [payload],
+    });
+    const dir = mkdtempSync(join(tmpdir(), "binary-resource-"));
+    roots.push(dir);
+    const safeStorage = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (v: string) => Buffer.from(v),
+      decryptString: async (v: Buffer) => v.toString(),
+    };
+    const create = () =>
+      createMcpService({
+        store: createMcpStore({ dir, safeStorage }),
+        snapshotDir: join(dir, "missing", "snapshots"),
+      });
+    let service = create();
+    try {
+      const server = await service.addServer({
+        name: "binary",
+        type: "http",
+        url: peer.url,
+      });
+      const frozen = await service.attachResource(
+        server.config.id,
+        payload.uri,
+        dir
+      );
+      expect(frozen).toMatchObject({
+        content: "",
+        originalBytes: 16,
+        binaries: [
+          { mimeType: "application/pdf", base64: payload.blob, bytes: 16 },
+        ],
+      });
+      payload = {
+        ...payload,
+        mimeType: "image/png",
+        blob: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      };
+      expect(
+        (await service.attachResource(server.config.id, payload.uri, dir))
+          .binaries?.[0]
+      ).toMatchObject({ mimeType: "image/png", bytes: 69 });
+      // Indexed PNG with correct CRC/scanlines but missing the mandatory palette.
+      payload = {
+        ...payload,
+        mimeType: "image/png",
+        blob: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAMAAAAoyzS7AAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
+      };
+      await expect(
+        service.attachResource(server.config.id, payload.uri, dir)
+      ).rejects.toThrow(/PNG.*损坏/);
+      payload = {
+        ...payload,
+        mimeType: "image/png",
+        blob: Buffer.from("bad image").toString("base64"),
+      };
+      await expect(
+        service.attachResource(server.config.id, payload.uri, dir)
+      ).rejects.toThrow(/PNG.*损坏/);
+      payload = {
+        ...payload,
+        mimeType: "application/pdf",
+        blob: "%%%corrupt%%%",
+      };
+      await expect(
+        service.attachResource(server.config.id, payload.uri, dir)
+      ).rejects.toThrow(/二进制.*无效/);
+      payload = {
+        ...payload,
+        mimeType: "application/" + "x".repeat(300),
+        blob: "AA==",
+      };
+      await expect(
+        service.attachResource(server.config.id, payload.uri, dir)
+      ).rejects.toThrow(/类型/);
+      payload = {
+        ...payload,
+        mimeType: "image/png",
+        blob: Buffer.alloc(1024 * 1024 + 1).toString("base64"),
+      };
+      await expect(
+        service.attachResource(server.config.id, payload.uri, dir)
+      ).rejects.toThrow(/超过/);
+      expect(service.resourceSnapshot(frozen.ref, dir)).toEqual(frozen);
+      await service.shutdown();
+      service = create();
+      const reads = peer.requests.length;
+      expect(service.resourceSnapshot(frozen.ref, dir)).toEqual(frozen);
+      expect(peer.requests).toHaveLength(reads);
+      expect(() =>
+        service.resourceSnapshot(frozen.ref, join(dir, "other"))
+      ).toThrow(/工作区/);
+    } finally {
+      await service.shutdown();
+      await peer.close();
+    }
+  }
+);

@@ -121,6 +121,11 @@ function estimateContentPartTokens(part: unknown): number {
     return estimateTokens(record["text"]);
   }
   if (type === "image" || type === "file") {
+    const reservation =
+      typeof record["filename"] === "string"
+        ? /^mcp-resource-snapshot\.(\d+)\.png$/.exec(record["filename"])
+        : null;
+    if (reservation) return Number(reservation[1]);
     return IMAGE_PART_ESTIMATED_TOKENS;
   }
   if (type === "tool-call") {

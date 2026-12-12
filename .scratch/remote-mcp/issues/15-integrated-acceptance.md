@@ -57,3 +57,13 @@
 - 新增实际 Electron 入口 `pnpm test:e2e:mcp-resource-templates` 与 `pnpm test:e2e:mcp-resource-templates:modern`；两者都先全仓 build，亦纳入 desktop `test:e2e:all`。场景包括首次发送前模板分页／补全竞争、取消读取、不支持订阅来源、内容／列表更新、显式新快照替换、已发送历史只向下次输入附加新版本、重启固定内容与关闭订阅；fixture不会使用个人账号。
 - 核心监听接缝验证现代POST SSE／stdio ID分流与旧SDK通知。订阅初始握手有界，之后由 owner scope 信号取消；取消／离开输入区目标／禁用资源或订阅／配置或账号代次失效后回收。断线恢复有界，不能复用工具30秒预算当监听存活时间。
 - URI模板和补全值可能回显凭据：模板／URI／分页标识不安全时排除或拒绝，completion候选不重写后拿去读，subscription metadata不透传IPC。新版本提示不读内容、不请求模型，用户点击才使用09 attachResource生成新ref，原快照及历史消息仍固定。
+
+### 10 → 15 接入边界（2026-12-12，最终验收结果见 10 票面）
+
+- `McpResourceAttachment.binaries` 独立保存 MIME、原始 base64、实际字节数及已验证 PNG 的图片上下文配额；`content` 继续只表示文本。普通附件仅安全 PNG 进入静态 `img data:` 预览及明确支持图片的模型，其余 MIME 包括 HTML/SVG/PDF 只展示元信息与不支持/未读取限制，绝不执行服务器代码或自动打开外部内容。
+- 模型能力由 provider/model 的显式 `ModelEntry.imageInput` 保存；设置模型项的 `provider-model-image-input-<id>` 勾选确认，未声明默认不支持。能力和预算在实际 `sendMessage` 及已存历史重建时重新计算，不能将 picker 时的选择或历史 `modelInput` 作为当前模型已读证明。历史消息的 `modelInput` 记录的是该条最初发送采用的模型与投影状态，当前请求另行重算。
+- 每资源至多 1 MiB，二进制超量不截断伪造；最多 8 个 contents/单消息 8 个快照。文本和二进制元信息继续共用 8 KiB 投影；图片编码载荷另共享 2 MiB 上限；模型输入共享当前实际模型上下文窗口四分之一、至多 256K token 的保守图像预留，依据验证后 PNG 尺寸估计并进入原有图片上下文用量估计。这不是跨 provider 的精确 token 计数，也不把 base64 当作文本 token。PNG 解码被限制在 400 万像素，检查签名、块边界、CRC、IHDR 与解压扫描行长度/过滤类型。
+- 复用 09 的实际工作区来源、私有凭据遮蔽、固定 snapshot refs、Worktree 草稿转移及 06 generation。二进制快照重启仅回看本地固定 bytes；`read_tool_result` 的文本页仅回元信息，不把 base64 伪装文本或宣称已读取二进制。agent `read_mcp_resource` 同样明确仅返回二进制附件元信息，引导用户显式附加后使用受支持图片。
+- 组合验收需保留 11 的资源模板/更新提示/显式替换与本票 `McpResourceContent` 共存；已发送图片历史不自动更新，替换仅影响后续用户输入。picker 视口定位修复用于覆盖附件/历史提示展开后仍能操作关闭和选择的实际流程。
+
+- 10 最终证据：合入 `3f6da0d` 后，功能提交 `f843ced` 正常全钩子退出码 0，core 1109/desktop 903/UI 1010 通过，另 2 既有 skipped；binary、templates、text resources 各 legacy/modern 六条实际 Electron 场景均退出码 0。细节和既有并发断言的严格 ID/归属修正见 10 票面最终记录；不修改产品调度或放宽测试。应用支持仍为安全 PNG，其他格式仅元信息。

@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import type { LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import { APICallError } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
@@ -448,4 +449,172 @@ describe("AgentTask.sendMessage（任务流式循环）", () => {
     }
     expect(last?.type).toBe("assistant-done");
   });
+});
+
+function pngFixture(width: number, height: number, compressed = false) {
+  const chunk = (name: string, data: Buffer) => {
+    const type = Buffer.from(name),
+      length = Buffer.alloc(4),
+      checksum = Buffer.alloc(4);
+    length.writeUInt32BE(data.length);
+    checksum.writeUInt32BE(crc32(Buffer.concat([type, data])));
+    return Buffer.concat([length, type, data, checksum]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  header[9] = 2;
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk(
+      "IDAT",
+      deflateSync(Buffer.alloc((width * 3 + 1) * height), {
+        level: compressed ? 9 : 0,
+      })
+    ),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+it("MCP binary input follows the selected model capability and budget, including restored history", async () => {
+  const store = createSqliteTaskStore(":memory:");
+  const record = taskRecord();
+  store.insertTask(record);
+  const model = scriptedModel([{ deltas: ["ok"] }]);
+  let task = createAgentTask({
+    record,
+    persistence: store,
+    languageModelFor: () => model,
+  });
+  const resource = {
+    ref: "binary",
+    serverId: "s",
+    serverName: "images",
+    source: "global" as const,
+    workspacePath: record.workspacePath,
+    uri: "fixture://image",
+    content: "",
+    originalBytes: 69,
+    completeness: "complete" as const,
+    createdAt: record.createdAt,
+    binaries: [
+      {
+        mimeType: "image/png",
+        base64:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+        bytes: 69,
+        imageTokens: 5120,
+      },
+    ],
+  };
+  const capable = {
+    ...profile,
+    models: [{ id: "vision", imageInput: true }, { id: "text" }],
+  };
+  try {
+    await collect(
+      task.sendMessage({
+        text: "look",
+        profile: capable,
+        model: "vision",
+        mcpResources: [resource],
+      })
+    );
+    expect(JSON.stringify(model.doStreamCalls[0]!.prompt)).toContain(
+      '"mediaType":"image/png"'
+    );
+    task = createAgentTask({
+      record,
+      persistence: store,
+      languageModelFor: () => model,
+    });
+    await collect(
+      task.sendMessage({ text: "continue", profile: capable, model: "text" })
+    );
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).not.toContain(
+      '"mediaType":"image/png"'
+    );
+    expect(JSON.stringify(model.doStreamCalls[1]!.prompt)).toContain(
+      "模型未声明图片输入支持"
+    );
+    const normalPng = pngFixture(320, 320);
+    const large = {
+      ...resource,
+      ref: "large",
+      originalBytes: normalPng.length,
+      binaries: [
+        {
+          mimeType: "image/png",
+          base64: normalPng.toString("base64"),
+          bytes: normalPng.length,
+          imageTokens: 8192,
+        },
+      ],
+    };
+    await collect(
+      task.sendMessage({
+        text: "large",
+        profile: capable,
+        model: "vision",
+        mcpResources: [large],
+      })
+    );
+    const supportedImage = model.doStreamCalls[2]!.prompt.filter(
+      (message) => message.role === "user"
+    ).at(-1);
+    expect(JSON.stringify(supportedImage)).toContain('"mediaType":"image/png"');
+    expect(JSON.stringify(supportedImage)).not.toContain("图片输入预算不足");
+    await collect(
+      task.sendMessage({
+        text: "many images",
+        profile: {
+          ...capable,
+          models: [
+            { id: "vision", imageInput: true, contextWindowTokens: 1_000_000 },
+            { id: "text" },
+          ],
+        },
+        model: "vision",
+        mcpResources: Array.from({ length: 8 }, (_, index) => ({
+          ...large,
+          ref: `large-${index}`,
+        })),
+      })
+    );
+    const boundedImages = model.doStreamCalls[3]!.prompt.filter(
+      (message) => message.role === "user"
+    ).at(-1);
+    expect(JSON.stringify(boundedImages)).toContain("图片输入预算不足");
+    const highPng = pngFixture(2000, 2000, true);
+    const highResolution = {
+      ...resource,
+      ref: "high-resolution",
+      originalBytes: highPng.length,
+      binaries: [
+        {
+          mimeType: "image/png",
+          base64: highPng.toString("base64"),
+          bytes: highPng.length,
+          imageTokens: 69632,
+        },
+      ],
+    };
+    await collect(
+      task.sendMessage({
+        text: "high resolution",
+        profile: capable,
+        model: "vision",
+        mcpResources: [highResolution],
+      })
+    );
+    const lastUser = model.doStreamCalls[4]!.prompt.filter(
+      (message) => message.role === "user"
+    ).at(-1);
+    expect(JSON.stringify(lastUser)).toContain("图片输入预算不足");
+    expect(JSON.stringify(lastUser)).not.toContain('"mediaType":"image/png"');
+  } finally {
+    store.close();
+  }
 });

@@ -41,6 +41,7 @@ function parseModelEntryInput(raw: unknown): ModelEntry {
         : Number(rawWindow);
     return {
       id,
+      ...(obj.imageInput === true ? { imageInput: true } : {}),
       ...(displayName !== undefined ? { displayName } : {}),
       ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
     };
