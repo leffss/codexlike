@@ -1035,10 +1035,21 @@ export function registerTaskHandlers(options: {
       throw new Error("任务不存在或已损坏");
     }
     const mcpResources = resourceRefs?.length
-      ? options.mcpService?.resolveResourceAttachments(
-          resourceRefs as string[],
-          task.record.workspacePath
-        )
+      ? source === "queue"
+        ? // Already accepted queue inputs are immutable local content. Reconnecting
+          // their old source would both block recovery and confuse content with authority.
+          // This path is host-only; fresh user sends still check current capabilities.
+          (resourceRefs as string[]).map((ref) => {
+            if (!options.mcpService) throw new Error("资源快照服务不可用");
+            return options.mcpService.resourceSnapshot(
+              ref,
+              task.record.workspacePath
+            );
+          })
+        : options.mcpService?.resolveResourceAttachments(
+            resourceRefs as string[],
+            task.record.workspacePath
+          )
       : undefined;
     if (resourceRefs?.length && !mcpResources)
       throw new Error("资源快照服务不可用");
