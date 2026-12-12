@@ -43,3 +43,11 @@
 - 资源选择已在 `MessageComposer.resourcePicker` / `NewTaskStart.resourcePicker` 接入；两种初始态都要保留。选择组件只捕获不可变宿主快照，用户 send 才注入，勿把选择回调接到模型发送。
 - workbench 与两个持久队列已有可选 mcpResourceRefs；`TaskApi.send` 的末尾新增 refs 参数，`StartTaskInput.mcpResourceRefs` 对应首次发送。需要并存提示模板输入时请扩展明确的宿主快照元数据，不把远端 URI 当 mentionPaths。`StoredMessage.mcpResources` 的原次内容通过既有结果快照分页补读。
 - Worktree 源草稿快照转移仅限 start 内宿主实际来源+draftRequestId，保留 originWorkspacePath；通用跨工作区 ref 使用拒绝，不随快照转移信任、账号或可调用能力。
+
+### 11 → 12 衔接（2026-12-11）
+
+- `McpService.completeArgument(serverId, ref, {name,value}, contextArguments, actualWorkspacePath?, McpOperationOptions?)` 复用 era-aware manager.request；结果 `{values,total?,hasMore?}` 经过100项／长度检查与已知凭据候选排除，远端 ref 不重写。`ref/prompt` wire 形状已保留，但12需要将 prompt 能力偏好接入该来源门禁，不能让禁用 prompts 后仍通过 resources 偏好发补全。
+- `McpResourcePicker` 的补全按目标／服务器／模板／参数及输入代次隔离，debounce150ms，effect清理调用 `cancelResource(requestId)` 并丢弃迟到结果；可复用公共 completion IPC，不复用资源表单的输入状态。
+- `listenResources` 是资源产品接缝；通用协议监听归 `McpManager.listen` / `McpConnection.listen`，现代必须有 acknowledged 和 subscriptionId，不以旧版 GET 或 resources/subscribe 冒充。若12要增加 promptsListChanged，应扩展此 normalized filter/notification seam，并为 prompt 偏好及生命周期补测试。
+
+- Prompt 预览必须保存独立不可变内容／ref，并由明确发送动作消费当次预览；重新补全、通知或后续预览不得改写之前的预览或已排队内容。completion 的 prompt preference 门禁应独立于 resources preference，不能以资源开关替代提示能力授权。

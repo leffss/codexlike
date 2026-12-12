@@ -95,7 +95,9 @@
     "test:e2e:mcp-resources": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resources",
     "test:e2e:mcp-resources:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resources:modern",
     "test:e2e:mcp-live-switch": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-live-switch",
-    "test:e2e:mcp-oauth": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-oauth"
+    "test:e2e:mcp-oauth": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-oauth",
+    "test:e2e:mcp-resource-templates": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates",
+    "test:e2e:mcp-resource-templates:modern": "pnpm build && pnpm --filter @codexlike/desktop run test:e2e:mcp-resource-templates:modern"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

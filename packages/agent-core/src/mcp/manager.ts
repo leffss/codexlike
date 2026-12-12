@@ -8,6 +8,8 @@ import {
   McpRemoteError,
   type McpConnection,
   type McpOperationOptions,
+  type McpNotificationFilter,
+  type McpListenOptions,
 } from "./connection";
 
 import {
@@ -59,6 +61,11 @@ export interface McpManagerOptions {
 }
 
 export interface McpManager {
+  listen(
+    serverId: string,
+    filter: McpNotificationFilter,
+    options: McpListenOptions
+  ): Promise<void>;
   /**
    * 连接指定 server（spawn stdio 子进程 → initialize 握手 → tools/list 工具发现）。
    * 连接失败不抛：返回 status=failed + 中文 error（任务与其它 server 不受影响）。
@@ -526,6 +533,16 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       return result;
     },
 
+    async listen(serverId, filter, listenOptions) {
+      const config = options.servers().find((server) => server.id === serverId);
+      if (!config) throw new Error("MCP server 不存在");
+      const held = await lease(config, entryOf(serverId));
+      try {
+        return await held.connection.client.listen(filter, listenOptions);
+      } finally {
+        held.release();
+      }
+    },
     async request(serverId, method, params, requestOptions) {
       const config = options.servers().find((server) => server.id === serverId);
       if (!config) throw new Error(`MCP server ${serverId} 不存在`);

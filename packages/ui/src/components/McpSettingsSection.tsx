@@ -641,6 +641,26 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                   启用 MCP 资源发现及读取
                 </label>
               )}
+              {!!view.protocol?.capabilities.resources && (
+                <label className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    data-testid="mcp-subscriptions-toggle"
+                    checked={view.subscriptionsEnabled !== false}
+                    onChange={(e) =>
+                      void window.codexlike.mcp
+                        .setSubscriptionsEnabled(
+                          view.config.id,
+                          e.target.checked,
+                          props.workspacePath ?? undefined
+                        )
+                        .then(refresh)
+                        .catch((error) => setLoadError(String(error)))
+                    }
+                  />
+                  接收资源及列表变化提示
+                </label>
+              )}
               {view.protocol && (
                 <p data-testid="mcp-protocol" className="text-xs text-fg-muted">
                   协议 {view.protocol.protocolVersion}（

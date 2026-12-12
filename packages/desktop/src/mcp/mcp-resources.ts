@@ -1,3 +1,4 @@
+import { McpUriTemplate } from "@codexlike/agent-core/node";
 import { randomUUID } from "node:crypto";
 import type {
   McpResourceAttachment,
@@ -9,6 +10,7 @@ import {
   isMcpReadTransportError,
   McpOperationBudget,
   type McpManager,
+  type McpListenOptions,
   type McpOperationOptions,
   type McpServerConfig,
 } from "@codexlike/agent-core/node";
@@ -18,14 +20,64 @@ import {
   RESOURCE_SNAPSHOT_BYTES,
   type McpResourcePage,
 } from "./resource-snapshots";
-import { workspaceMcpKey } from "./workspace-mcp-store";
+import { workspaceMcpKey, mcpConfigIdentity } from "./workspace-mcp-store";
 
 export interface ResourceSource {
   config: McpServerConfig;
   manager: McpManager;
   source: "global" | "workspace";
 }
+export interface McpResourceTemplateInfo {
+  uriTemplate: string;
+  name: string;
+  description?: string;
+}
+export type McpCompletionReference =
+  { type: "ref/resource"; uri: string } | { type: "ref/prompt"; name: string };
+export interface McpArgumentCompletion {
+  values: string[];
+  total?: number;
+  hasMore?: boolean;
+}
 export interface McpResourceService {
+  listenResources(
+    id: string,
+    uris: string[],
+    path: string,
+    options: McpListenOptions
+  ): Promise<void>;
+  setSubscriptionsEnabled(
+    id: string,
+    enabled: boolean,
+    path?: string
+  ): Promise<void>;
+  attachResourceTemplate(
+    id: string,
+    uriTemplate: string,
+    args: Record<string, string>,
+    path: string,
+    op?: McpOperationOptions,
+    draftRequestId?: string
+  ): Promise<McpResourceAttachment>;
+
+  listResourceTemplates(
+    id: string,
+    path?: string,
+    cursor?: string,
+    op?: McpOperationOptions
+  ): Promise<{
+    resourceTemplates: McpResourceTemplateInfo[];
+    nextCursor?: string;
+  }>;
+  completeArgument(
+    id: string,
+    ref: McpCompletionReference,
+    argument: { name: string; value: string },
+    args: Record<string, string>,
+    path?: string,
+    op?: McpOperationOptions
+  ): Promise<McpArgumentCompletion>;
+
   listResources(
     id: string,
     path?: string,
@@ -75,7 +127,26 @@ export function createMcpResourceService(options: {
   source(id: string, path?: string): ResourceSource;
   enabled(id: string, path?: string): boolean;
   setEnabled(id: string, enabled: boolean, path?: string): Promise<void>;
+  subscriptionsEnabled(id: string, path?: string): boolean;
+  setSubscriptionsEnabled(
+    id: string,
+    enabled: boolean,
+    path?: string
+  ): Promise<void>;
 }) {
+  const listeners = new Set<{
+    id: string;
+    path: string;
+    controller: AbortController;
+  }>();
+  function stop(id?: string, path?: string) {
+    for (const listener of listeners)
+      if (
+        (!id || listener.id === id) &&
+        (!path || workspaceMcpKey(listener.path) === workspaceMcpKey(path))
+      )
+        listener.controller.abort(new Error("资源订阅已停止"));
+  }
   const snapshots = options.snapshotDir
     ? createResourceSnapshotStore(options.snapshotDir)
     : undefined;
@@ -86,6 +157,27 @@ export function createMcpResourceService(options: {
       )
     ) as T;
     return options.redact?.(local, path) ?? local;
+  }
+  function safeIdentity(value: string, source: ResourceSource, path?: string) {
+    if (clean(value, source, path) !== value) return false;
+    try {
+      const decoded = decodeURIComponent(value);
+      return clean(decoded, source, path) === decoded;
+    } catch {
+      return true;
+    }
+  }
+  function stringArguments(value: unknown): value is Record<string, string> {
+    return (
+      !!value &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      Object.keys(value).length <= 100 &&
+      Object.entries(value).every(
+        ([key, item]) =>
+          key.length <= 256 && typeof item === "string" && item.length <= 8192
+      )
+    );
   }
   // Peer error causes can include credentials; only a sanitized diagnostic crosses this boundary.
   function failure(error: unknown, source: ResourceSource, path?: string) {
@@ -116,12 +208,29 @@ export function createMcpResourceService(options: {
     const source = available(id, path);
     if (
       !source.manager.states().find((state) => state.serverId === id)?.protocol
-        ?.capabilities.resources
+        ?.capabilities[
+        method === "completion/complete" ? "completions" : "resources"
+      ]
     )
       throw new Error("服务器未声明资源能力");
+    if (method === "completion/complete") {
+      const ref = params.ref as McpCompletionReference;
+      const capabilities = source.manager
+        .states()
+        .find((state) => state.serverId === id)?.protocol?.capabilities;
+      if (!capabilities?.[ref.type === "ref/prompt" ? "prompts" : "resources"])
+        throw new Error("服务器未声明补全引用所属能力");
+    }
     op.signal?.throwIfAborted();
-    for (const value of [params.uri, params.cursor])
-      if (typeof value === "string" && clean(value, source, path) !== value)
+    for (const value of [
+      params.uri,
+      params.cursor,
+      params.ref && typeof params.ref === "object"
+        ? ((params.ref as Record<string, unknown>).uri ??
+          (params.ref as Record<string, unknown>).name)
+        : undefined,
+    ])
+      if (typeof value === "string" && !safeIdentity(value, source, path))
         throw new Error("资源标识含有私有凭据，已拒绝访问");
     const generation = source.manager.generation(id);
     const ownedBudget = !op.budget;
@@ -161,12 +270,249 @@ export function createMcpResourceService(options: {
       if (result.resultType !== "complete")
         throw new Error("资源操作尚未完成，需要用户交互");
       if (result.isError) throw new Error("服务器拒绝资源操作");
-      return { result, source };
+      return { result, source, generation };
     } finally {
       if (ownedBudget) budget.dispose();
     }
   }
   const service: McpResourceService = {
+    async listenResources(id, uris, path, listenOptions) {
+      if (
+        !Array.isArray(uris) ||
+        uris.length > 1000 ||
+        uris.some((uri) => typeof uri !== "string" || !uri || uri.length > 8192)
+      )
+        throw new Error("订阅资源无效");
+      await options.prepare?.(path);
+      await options.reload();
+      const source = available(id, path);
+      const fingerprint = mcpConfigIdentity(source.config);
+      const generation = source.manager.generation(id);
+      const check = () => {
+        const current = available(id, path);
+        if (
+          current.manager !== source.manager ||
+          source.manager.generation(id) !== generation ||
+          mcpConfigIdentity(current.config) !== fingerprint ||
+          !options.subscriptionsEnabled(id, path)
+        )
+          throw new Error("资源订阅范围已失效或能力已禁用");
+      };
+      check();
+      for (const uri of uris)
+        if (!safeIdentity(uri, source, path))
+          throw new Error("订阅标识含有私有凭据");
+      const controller = new AbortController(),
+        listener = { id, path, controller };
+      listeners.add(listener);
+      const signal = AbortSignal.any([listenOptions.signal, controller.signal]);
+      const timer = setInterval(() => {
+        try {
+          check();
+        } catch (error) {
+          controller.abort(error);
+        }
+      }, 100);
+      try {
+        for (let attempt = 0; ; attempt++) {
+          signal.throwIfAborted();
+          check();
+          try {
+            await source.manager.listen(
+              id,
+              { resourceSubscriptions: uris, resourcesListChanged: true },
+              {
+                ...listenOptions,
+                signal,
+                onNotification: (event) => {
+                  try {
+                    check();
+                    signal.throwIfAborted();
+                  } catch (error) {
+                    controller.abort(error);
+                    return;
+                  }
+                  // Never rewrite an identity echoed by a peer. Quarantine unsafe notifications.
+                  if (
+                    typeof event.params.uri === "string" &&
+                    !safeIdentity(event.params.uri, source, path)
+                  )
+                    return;
+                  listenOptions.onNotification({
+                    method: event.method,
+                    params:
+                      event.method === "notifications/resources/updated"
+                        ? { uri: event.params.uri }
+                        : {},
+                  });
+                },
+              }
+            );
+            return;
+          } catch (error) {
+            if (
+              signal.aborted ||
+              attempt >= 1 ||
+              !isMcpReadTransportError(error)
+            )
+              throw failure(error, source, path);
+          }
+        }
+      } finally {
+        clearInterval(timer);
+        listeners.delete(listener);
+      }
+    },
+    async setSubscriptionsEnabled(id, enabled, path) {
+      await options.setSubscriptionsEnabled(id, enabled, path);
+      if (!enabled) stop(id, path);
+    },
+    async attachResourceTemplate(
+      id,
+      uriTemplate,
+      args,
+      path,
+      op,
+      draftRequestId
+    ) {
+      if (
+        typeof uriTemplate !== "string" ||
+        uriTemplate.length > 8192 ||
+        !stringArguments(args)
+      )
+        throw new Error("资源模板参数无效");
+      await options.prepare?.(path);
+      await options.reload();
+      const source = available(id, path);
+      if (!safeIdentity(uriTemplate, source, path))
+        throw new Error("资源模板标识含有私有凭据");
+      return service.attachResource(
+        id,
+        new McpUriTemplate(uriTemplate).expand(args),
+        path,
+        op,
+        draftRequestId
+      );
+    },
+    async listResourceTemplates(id, path, cursor, op) {
+      if (
+        cursor !== undefined &&
+        (typeof cursor !== "string" || cursor.length > 8192)
+      )
+        throw new Error("资源模板游标无效");
+      const { result, source } = await request(
+        id,
+        path,
+        "resources/templates/list",
+        cursor ? { cursor } : {},
+        op
+      );
+      if (
+        !Array.isArray(result.resourceTemplates) ||
+        result.resourceTemplates.length > 1000
+      )
+        throw new Error("资源模板列表无效");
+      const resourceTemplates = result.resourceTemplates.flatMap(
+        (raw: unknown) => {
+          if (
+            !raw ||
+            typeof raw !== "object" ||
+            !("uriTemplate" in raw) ||
+            typeof raw.uriTemplate !== "string" ||
+            !("name" in raw) ||
+            typeof raw.name !== "string" ||
+            raw.uriTemplate.length > 8192
+          )
+            throw new Error("资源模板无效");
+          if (!safeIdentity(raw.uriTemplate, source, path)) return [];
+          return [
+            {
+              uriTemplate: raw.uriTemplate,
+              name: clean(raw.name, source, path),
+              ...("description" in raw && typeof raw.description === "string"
+                ? { description: clean(raw.description, source, path) }
+                : {}),
+            },
+          ];
+        }
+      );
+      if (
+        result.nextCursor !== undefined &&
+        (typeof result.nextCursor !== "string" ||
+          result.nextCursor.length > 8192 ||
+          !safeIdentity(result.nextCursor, source, path))
+      )
+        throw new Error("资源模板游标不安全");
+      return {
+        resourceTemplates,
+        ...(typeof result.nextCursor === "string"
+          ? { nextCursor: result.nextCursor }
+          : {}),
+      };
+    },
+    async completeArgument(id, ref, argument, args, path, op) {
+      if (
+        !ref ||
+        !["ref/resource", "ref/prompt"].includes(ref.type) ||
+        !(ref.type === "ref/resource"
+          ? typeof ref.uri === "string" && !!ref.uri && ref.uri.length <= 8192
+          : typeof ref.name === "string" &&
+            !!ref.name &&
+            ref.name.length <= 8192) ||
+        typeof argument?.name !== "string" ||
+        !argument.name ||
+        argument.name.length > 256 ||
+        typeof argument.value !== "string" ||
+        argument.value.length > 8192 ||
+        !stringArguments(args)
+      )
+        throw new Error("补全参数无效");
+      const { result, source, generation } = await request(
+        id,
+        path,
+        "completion/complete",
+        {
+          ref:
+            ref.type === "ref/resource"
+              ? { type: ref.type, uri: ref.uri }
+              : { type: ref.type, name: ref.name },
+          argument: { name: argument.name, value: argument.value },
+          context: { arguments: args },
+        },
+        op
+      );
+      // Completion suggestions are ephemeral UI state, never migrate an old account's
+      // candidates into a replacement declaration even when its ordinary read may drain.
+      const current = available(id, path);
+      if (
+        current.manager !== source.manager ||
+        source.manager.generation(id) !== generation
+      )
+        throw new Error("补全来源已变化，已丢弃迟到结果");
+      const completion = result.completion as McpArgumentCompletion | undefined;
+      if (
+        !completion ||
+        !Array.isArray(completion.values) ||
+        completion.values.length > 100 ||
+        completion.values.some(
+          (value) => typeof value !== "string" || value.length > 8192
+        ) ||
+        (completion.total !== undefined &&
+          (!Number.isSafeInteger(completion.total) || completion.total < 0)) ||
+        (completion.hasMore !== undefined &&
+          typeof completion.hasMore !== "boolean")
+      )
+        throw new Error("补全结果无效");
+      return {
+        values: completion.values.filter((value) =>
+          safeIdentity(value, source, path)
+        ),
+        ...(completion.total === undefined ? {} : { total: completion.total }),
+        ...(completion.hasMore === undefined
+          ? {}
+          : { hasMore: completion.hasMore }),
+      };
+    },
     async listResources(id, path, cursor, op) {
       if (
         cursor !== undefined &&
@@ -208,7 +554,7 @@ export function createMcpResourceService(options: {
       });
       if (
         typeof result.nextCursor === "string" &&
-        clean(result.nextCursor, source, path) !== result.nextCursor
+        !safeIdentity(result.nextCursor, source, path)
       )
         throw new Error("资源分页标识含有私有凭据，已拒绝返回");
       if (
@@ -330,7 +676,10 @@ export function createMcpResourceService(options: {
         return snapshot;
       });
     },
-    setResourcesEnabled: options.setEnabled,
+    async setResourcesEnabled(id, enabled, path) {
+      await options.setEnabled(id, enabled, path);
+      if (!enabled) stop(id, path);
+    },
   };
   function tools(
     path: string | undefined,
@@ -464,5 +813,5 @@ export function createMcpResourceService(options: {
       },
     ];
   }
-  return { service, tools };
+  return { service, tools, close: () => stop() };
 }

@@ -11,6 +11,9 @@ export async function startHttpMcpFixture({
   capabilities,
   structuredContent,
   resources,
+  resourceTemplates,
+  completion,
+  subscriptionMode = "normal",
   resourceText = "resource fixture",
   resourceMode = "normal",
   resourceDelayMs = 200,
@@ -18,17 +21,40 @@ export async function startHttpMcpFixture({
   onResourceRead,
 } = {}) {
   const requests = [];
+  const listeners = new Set();
+  const subscriptions = new Set();
+  const notify = (method, params = {}) => {
+    for (const listener of listeners) {
+      if (
+        listener.filter &&
+        !(method.endsWith("/list_changed")
+          ? listener.filter.resourcesListChanged
+          : listener.filter.resourceSubscriptions?.includes(params.uri))
+      )
+        continue;
+      const meta =
+        listener.id === undefined
+          ? {}
+          : {
+              _meta: { "io.modelcontextprotocol/subscriptionId": listener.id },
+            };
+      listener.res.write(
+        `data: ${JSON.stringify({ jsonrpc: "2.0", method, params: { ...params, ...meta } })}\n\n`
+      );
+    }
+  };
   let calls = 0;
   let resourceReads = 0;
   let resourceStarted;
   const readStarted = new Promise((resolve) => (resourceStarted = resolve));
   let listAttempts = 0;
   const server = createServer(async (req, res) => {
-    requests.push({
+    const record = {
       method: req.method,
       url: req.url,
       headers: { ...req.headers },
-    });
+    };
+    requests.push(record);
     if (mode === "redirect") {
       res.writeHead(307, { location: redirectUrl }).end();
       return;
@@ -51,6 +77,14 @@ export async function startHttpMcpFixture({
       res.writeHead(401).end();
       return;
     }
+    if (req.method === "GET" && era === "legacy") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+      const listener = { res };
+      listeners.add(listener);
+      res.on("close", () => listeners.delete(listener));
+      return;
+    }
     if (req.method !== "POST") {
       res.writeHead(405).end();
       return;
@@ -58,7 +92,7 @@ export async function startHttpMcpFixture({
     let body = "";
     for await (const chunk of req) body += chunk;
     const message = JSON.parse(body);
-    requests.at(-1).rpc = message;
+    record.rpc = message;
     if (message.id === undefined) {
       res.writeHead(202).end();
       return;
@@ -110,6 +144,28 @@ export async function startHttpMcpFixture({
             message: "Modern server does not initialize",
           },
         })
+      );
+      return;
+    }
+    if (message.method === "subscriptions/listen") {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.flushHeaders();
+      const listener = {
+        res,
+        id: message.id,
+        filter: message.params.notifications,
+      };
+      listeners.add(listener);
+      res.on("close", () => listeners.delete(listener));
+      if (subscriptionMode === "silent") return;
+      if (subscriptionMode === "before-ack") {
+        res.write(
+          `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/resources/updated", params: { _meta: { "io.modelcontextprotocol/subscriptionId": message.id }, uri: "fixture://one" } })}\n\n`
+        );
+        return;
+      }
+      res.write(
+        `data: ${JSON.stringify({ jsonrpc: "2.0", method: "notifications/subscriptions/acknowledged", params: { _meta: { "io.modelcontextprotocol/subscriptionId": message.id }, notifications: message.params.notifications } })}\n\n`
       );
       return;
     }
@@ -199,6 +255,30 @@ export async function startHttpMcpFixture({
             },
           ],
         };
+    } else if (
+      message.method === "resources/subscribe" ||
+      message.method === "resources/unsubscribe"
+    ) {
+      if (message.method.endsWith("/subscribe"))
+        subscriptions.add(message.params.uri);
+      else subscriptions.delete(message.params.uri);
+      result = {};
+    } else if (message.method === "resources/templates/list") {
+      result = message.params?.cursor
+        ? { resourceTemplates: [] }
+        : {
+            resourceTemplates: resourceTemplates ?? [
+              { uriTemplate: "fixture://docs/{name}", name: "Documents" },
+            ],
+            nextCursor: "templates-next",
+          };
+    } else if (message.method === "completion/complete") {
+      result = {
+        completion:
+          typeof completion === "function"
+            ? await completion(message.params)
+            : (completion ?? { values: ["readme"], hasMore: false }),
+      };
     } else if (message.method === "resources/list") {
       result = message.params?.cursor
         ? { resources: [{ uri: "fixture://two", name: "Second" }] }
@@ -305,6 +385,14 @@ export async function startHttpMcpFixture({
     url: `http://127.0.0.1:${server.address().port}/mcp`,
     requests,
     readStarted,
+    listeners: () => listeners.size,
+    subscriptions: () => [...subscriptions],
+    resourceUpdated: (uri) =>
+      notify("notifications/resources/updated", { uri }),
+    resourcesChanged: () => notify("notifications/resources/list_changed"),
+    disconnectListeners: () => {
+      for (const { res } of listeners) res.destroy();
+    },
     calls: () => calls,
     listAttempts: () => listAttempts,
     close: () =>

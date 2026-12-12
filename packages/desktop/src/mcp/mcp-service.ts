@@ -38,6 +38,7 @@ export interface McpToolView extends McpDiscoveredTool {
 export interface McpServerView {
   resourcesEnabled?: boolean;
   oauth?: { pending: boolean };
+  subscriptionsEnabled?: boolean;
   protocol?: McpServerState["protocol"];
   source?: "global" | "workspace";
   overridden?: boolean;
@@ -426,6 +427,7 @@ export function createMcpService(options: {
     );
   }
 
+  const subscriptionKey = (id: string) => "mcp-subscriptions:" + id;
   const resourceKey = (id: string) => "mcp-resources:" + id;
   function resourceSource(id: string, path?: string): ResourceSource {
     const entry = path ? workspace(path) : undefined;
@@ -496,6 +498,33 @@ export function createMcpService(options: {
     },
     source: resourceSource,
     enabled: resourcesEnabled,
+    subscriptionsEnabled(id, path) {
+      const source = resourceSource(id, path);
+      return (
+        !(
+          path &&
+          (options.workspaceStore?.disabledTools() ?? []).includes(
+            workspaceMcpKey(path) + "\0" + subscriptionKey(id)
+          )
+        ) &&
+        (source.source === "workspace" ||
+          !disabledTools.has(subscriptionKey(id)))
+      );
+    },
+    async setSubscriptionsEnabled(id, enabled, path) {
+      await reload();
+      resourceSource(id, path);
+      if (path) {
+        if (!options.workspaceStore) throw new Error("工作区偏好不可用");
+        options.workspaceStore.setToolEnabled(
+          workspaceMcpKey(path) + "\0" + subscriptionKey(id),
+          enabled
+        );
+      } else {
+        await store.setToolEnabled(subscriptionKey(id), enabled);
+        await reload();
+      }
+    },
     async setEnabled(id, enabled, path) {
       await reload();
       resourceSource(id, path);
@@ -584,6 +613,15 @@ export function createMcpService(options: {
         declarations.map(async (config) => ({
           ...(await viewOf(config)),
           source: "global" as const,
+          subscriptionsEnabled:
+            !(
+              workspacePath &&
+              (options.workspaceStore?.disabledTools() ?? []).includes(
+                workspaceMcpKey(workspacePath) +
+                  "\0" +
+                  subscriptionKey(config.id)
+              )
+            ) && !disabledTools.has(subscriptionKey(config.id)),
           resourcesEnabled:
             !disabledTools.has(resourceKey(config.id)) &&
             !(
@@ -621,6 +659,11 @@ export function createMcpService(options: {
           servers.push({
             ...view,
             source: "workspace",
+            subscriptionsEnabled: !(
+              options.workspaceStore?.disabledTools() ?? []
+            ).includes(
+              entry.snapshot.workspacePath + "\0" + subscriptionKey(config.id)
+            ),
             resourcesEnabled: !(
               options.workspaceStore?.disabledTools() ?? []
             ).includes(
@@ -933,6 +976,7 @@ export function createMcpService(options: {
       for (const [scope, entry] of workspaces)
         for (const server of entry.snapshot.servers)
           if (server.config) options.oauth?.cancel(scope, server.config);
+      resource.close();
       await manager.close();
       await Promise.all(
         [...workspaces.values()].map((entry) => entry.manager.close())

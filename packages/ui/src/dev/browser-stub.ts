@@ -342,6 +342,14 @@ function installBrowserStub(): void {
         throw new Error("预览环境不保存 OAuth 客户端凭据，请使用桌面应用");
       },
       onChanged: () => () => {},
+      resourceTemplates: async () => ({ resourceTemplates: [] }),
+      completeArgument: async () => ({ values: [] }),
+      attachResourceTemplate: async () => {
+        throw new Error("预览环境不支持远端资源读取");
+      },
+      listenResources: async () => {},
+      onResourceChanged: () => () => {},
+      setSubscriptionsEnabled: async () => {},
       resources: async () => ({ resources: [] }),
       attachResource: async () => {
         throw new Error("预览环境不支持远端资源读取");

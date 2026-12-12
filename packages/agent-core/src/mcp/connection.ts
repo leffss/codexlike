@@ -9,6 +9,8 @@ import {
   ResultSchema,
   ContentBlockSchema,
   ElicitRequestSchema,
+  ResourceUpdatedNotificationSchema,
+  ResourceListChangedNotificationSchema,
   type JSONRPCMessage,
 } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -62,7 +64,26 @@ export interface McpOperationOptions {
  * Era decisions, metadata and wire validation never leak into task/settings code.
  * Network failures never replay operations. Authentication is a separate continuation seam.
  */
+export interface McpNotificationFilter {
+  resourceSubscriptions?: string[];
+  resourcesListChanged?: boolean;
+}
+export interface McpNotification {
+  method: string;
+  params: Record<string, unknown>;
+}
+export interface McpListenOptions {
+  /** Bounds only acknowledgment/setup; the subscription lifetime is caller-cancelled. */
+  timeout: number;
+  signal: AbortSignal;
+  onReady?(accepted: McpNotificationFilter): void;
+  onNotification(event: McpNotification): void;
+}
 export interface McpConnection {
+  listen(
+    filter: McpNotificationFilter,
+    options: McpListenOptions
+  ): Promise<void>;
   discovery: McpProtocolInfo;
   request(
     method: string,
@@ -135,7 +156,8 @@ export function encodeMcpHeader(value: string): string {
 
 async function readHttpMessage(
   response: Response,
-  id: number
+  id: number,
+  onMessage?: (message: Record<string, unknown>) => void
 ): Promise<unknown> {
   const type = response.headers.get("content-type")?.split(";")[0]?.trim();
   if (type !== "application/json" && type !== "text/event-stream") {
@@ -167,8 +189,12 @@ async function readHttpMessage(
             .filter((line) => line.startsWith("data:"))
             .map((line) => line.slice(5).replace(/^ /, ""))
             .join("\n");
+          if (onMessage) bytes = Buffer.byteLength(body);
           if (!data) continue;
           const message = object(JSON.parse(data));
+          if (onMessage && !message.error) {
+            onMessage(message);
+          }
           if (message.id === id) return message;
           if (message.method === "endpoint")
             throw new Error(
@@ -191,7 +217,11 @@ async function readHttpMessage(
 type WireRequest = (
   method: string,
   params: Record<string, unknown>,
-  options: McpOperationOptions
+  options: McpOperationOptions,
+  listener?: {
+    onMessage(message: Record<string, unknown>, id: number): void;
+    ready(): boolean;
+  }
 ) => Promise<Record<string, unknown>>;
 
 async function elicitForm(
@@ -332,6 +362,10 @@ export async function openMcpConnection(
   const activeHttp = new Set<AbortController>();
   const activeBudgets = new Set<McpOperationBudget>();
   const toolSchemas = new Map<string, McpToolSchema>();
+  const subscriptionMessages = new Map<
+    number,
+    (message: Record<string, unknown>) => void
+  >();
   const pending = new Map<
     number,
     { resolve(value: unknown): void; reject(error: unknown): void }
@@ -373,13 +407,27 @@ export async function openMcpConnection(
       callbacks.onclose();
     };
     stdio.onmessage = (message) => {
+      if ("method" in message) {
+        const params = message.params as Record<string, unknown> | undefined;
+        const meta = params?._meta as Record<string, unknown> | undefined;
+        const id = meta?.["io.modelcontextprotocol/subscriptionId"];
+        if (typeof id === "number")
+          subscriptionMessages.get(id)?.(
+            message as unknown as Record<string, unknown>
+          );
+      }
       if ("id" in message && !("method" in message))
         pending.get(Number(message.id))?.resolve(message);
       // Modern servers cannot send reverse requests. Never guess task ownership.
     };
     await stdio.start();
   }
-  const wire: WireRequest = async (method, params, requestOptions) => {
+  const wire: WireRequest = async (
+    method,
+    params,
+    requestOptions,
+    listener
+  ) => {
     if (closed)
       throw new McpError(ErrorCode.ConnectionClosed, "Connection closed");
     const id = nextId--;
@@ -391,6 +439,7 @@ export async function openMcpConnection(
       ? undefined
       : setTimeout(
           () =>
+            !listener?.ready() &&
             controller.abort(
               new McpError(ErrorCode.RequestTimeout, "Request timed out")
             ),
@@ -449,7 +498,11 @@ export async function openMcpConnection(
           throw new Error("MCP HTTP 重定向已拒绝，请使用服务器的最终 MCP URL");
         }
         httpStatus = response.status;
-        message = await readHttpMessage(response, id).catch((error) => {
+        message = await readHttpMessage(
+          response,
+          id,
+          listener ? (message) => listener.onMessage(message, id) : undefined
+        ).catch((error) => {
           if (error instanceof SyntaxError && response.status === 400)
             throw new HttpFailure(400);
           throw error;
@@ -470,8 +523,22 @@ export async function openMcpConnection(
             reject(controller.signal.reason);
           };
           controller.signal.addEventListener("abort", cancel, { once: true });
+          if (listener)
+            subscriptionMessages.set(id, (message) => {
+              try {
+                listener.onMessage(message, id);
+              } catch (error) {
+                controller.abort(error);
+              }
+            });
           pending.set(id, {
             resolve: (value) => {
+              try {
+                listener?.onMessage(object(value), id);
+              } catch (error) {
+                controller.abort(error);
+                return;
+              }
               controller.signal.removeEventListener("abort", cancel);
               resolve(value);
             },
@@ -486,6 +553,7 @@ export async function openMcpConnection(
       return responseResult(message, id, httpStatus);
     } finally {
       pending.delete(id);
+      subscriptionMessages.delete(id);
       clearTimeout(timeout);
       activeHttp.delete(controller);
       requestOptions.signal?.removeEventListener("abort", abort);
@@ -569,7 +637,55 @@ export async function openMcpConnection(
       legacyVersion = version;
       setVersion?.(version);
     };
-    client.onclose = callbacks.onclose;
+    const listeners = new Set<{
+      filter: McpNotificationFilter;
+      notify(event: McpNotification): void;
+      reject(error: unknown): void;
+    }>();
+    const resourceWatches = new Map<
+      string,
+      { count: number; ready: Promise<unknown>; abort: AbortController }
+    >();
+    const deliver = (event: McpNotification) => {
+      for (const listener of listeners) {
+        if (
+          event.method === "notifications/resources/list_changed"
+            ? listener.filter.resourcesListChanged
+            : listener.filter.resourceSubscriptions?.includes(
+                String(event.params.uri)
+              )
+        )
+          try {
+            listener.notify(event);
+          } catch (error) {
+            listener.reject(error);
+          }
+      }
+    };
+    client.setNotificationHandler(ResourceUpdatedNotificationSchema, (event) =>
+      deliver({ method: event.method, params: event.params })
+    );
+    client.setNotificationHandler(
+      ResourceListChangedNotificationSchema,
+      (event) => deliver({ method: event.method, params: event.params ?? {} })
+    );
+    client.onerror = (error) => {
+      if (/Maximum reconnection attempts/.test(error.message)) {
+        // SDK's exhausted legacy GET stream reports onerror rather than onclose.
+        // End its logical listeners so the host can make one bounded fresh connection.
+        void client.close().catch(() => undefined);
+      }
+    };
+    client.onclose = () => {
+      for (const listener of listeners)
+        listener.reject(
+          new McpError(
+            ErrorCode.ConnectionClosed,
+            "Subscription connection closed"
+          )
+        );
+      callbacks.onclose();
+    };
     try {
       await client.connect(legacyTransport, {
         ...options,
@@ -582,6 +698,77 @@ export async function openMcpConnection(
           protocolVersion: legacyVersion,
           capabilities: client.getServerCapabilities() ?? {},
           serverInfo,
+        },
+        listen: async (filter, listenOptions) => {
+          listenOptions.signal.throwIfAborted();
+          const supported = client.getServerCapabilities()?.resources;
+          const accepted = {
+            resourcesListChanged: !!(
+              filter.resourcesListChanged && supported?.listChanged
+            ),
+            resourceSubscriptions: supported?.subscribe
+              ? (filter.resourceSubscriptions ?? [])
+              : [],
+          };
+          if (
+            !accepted.resourcesListChanged &&
+            !accepted.resourceSubscriptions.length
+          )
+            throw new McpRequestNotSentError("服务器不支持请求的订阅");
+          let reject!: (error: unknown) => void;
+          const lifetime = new Promise<void>((_resolve, fail) => {
+            reject = fail;
+          });
+          // Attach rejection immediately while subscribe setup is still pending.
+          void lifetime.catch(() => undefined);
+          const listener = {
+            filter: accepted,
+            notify: listenOptions.onNotification,
+            reject,
+          };
+          const abort = () => reject(listenOptions.signal.reason);
+          listeners.add(listener);
+          listenOptions.signal.addEventListener("abort", abort, { once: true });
+          const watching: string[] = [];
+          try {
+            for (const uri of accepted.resourceSubscriptions) {
+              let watch = resourceWatches.get(uri);
+              if (!watch) {
+                const abort = new AbortController();
+                watch = {
+                  count: 0,
+                  abort,
+                  ready: client.subscribeResource(
+                    { uri },
+                    { timeout: listenOptions.timeout, signal: abort.signal }
+                  ),
+                };
+                resourceWatches.set(uri, watch);
+              }
+              watch.count++;
+              watching.push(uri);
+              await Promise.race([watch.ready, lifetime]);
+            }
+            listenOptions.signal.throwIfAborted();
+            listenOptions.onReady?.(accepted);
+            await lifetime;
+          } finally {
+            listeners.delete(listener);
+            listenOptions.signal.removeEventListener("abort", abort);
+            for (const uri of watching) {
+              const watch = resourceWatches.get(uri);
+              if (watch && --watch.count === 0) {
+                resourceWatches.delete(uri);
+                watch.abort.abort();
+                await client
+                  .unsubscribeResource(
+                    { uri },
+                    { timeout: listenOptions.timeout }
+                  )
+                  .catch(() => undefined);
+              }
+            }
+          }
         },
         request: async (method, params, requestOptions) => {
           if (
@@ -726,6 +913,107 @@ export async function openMcpConnection(
         ],
         ttlMs: typeof discover.ttlMs === "number" ? discover.ttlMs : 0,
         cacheScope: discover.cacheScope === "public" ? "public" : "private",
+      },
+      listen: async (filter, listenOptions) => {
+        listenOptions.signal.throwIfAborted();
+        const supported = capabilities.resources as
+          { subscribe?: boolean; listChanged?: boolean } | undefined;
+        const requested: McpNotificationFilter = {
+          ...(filter.resourcesListChanged && supported?.listChanged
+            ? { resourcesListChanged: true }
+            : {}),
+          ...(supported?.subscribe && filter.resourceSubscriptions?.length
+            ? { resourceSubscriptions: filter.resourceSubscriptions }
+            : {}),
+        };
+        if (
+          !requested.resourcesListChanged &&
+          !requested.resourceSubscriptions?.length
+        )
+          throw new McpRequestNotSentError("服务器不支持请求的订阅");
+        let accepted: McpNotificationFilter | undefined;
+        const result = await wire(
+          "subscriptions/listen",
+          { notifications: requested },
+          { timeout: listenOptions.timeout, signal: listenOptions.signal },
+          {
+            ready: () => !!accepted,
+            onMessage: (message, id) => {
+              const params = object(message.params ?? message.result ?? {});
+              if (
+                object(params._meta ?? {})[
+                  "io.modelcontextprotocol/subscriptionId"
+                ] !== id
+              )
+                throw new Error("订阅响应标识无效");
+              if (message.id !== undefined) {
+                if (
+                  !accepted ||
+                  message.id !== id ||
+                  object(message.result).resultType !== "complete"
+                )
+                  throw new Error("订阅结束响应无效");
+                return;
+              }
+              if (message.jsonrpc !== "2.0") throw new Error("订阅消息无效");
+              if (!accepted) {
+                if (
+                  message.method !== "notifications/subscriptions/acknowledged"
+                )
+                  throw new Error("订阅未确认");
+                const ack = object(params.notifications);
+                if (
+                  Object.keys(ack).some(
+                    (key) =>
+                      ![
+                        "resourcesListChanged",
+                        "resourceSubscriptions",
+                      ].includes(key)
+                  ) ||
+                  (ack.resourcesListChanged !== undefined &&
+                    ack.resourcesListChanged !== true) ||
+                  (ack.resourcesListChanged &&
+                    !requested.resourcesListChanged) ||
+                  (ack.resourceSubscriptions !== undefined &&
+                    (!Array.isArray(ack.resourceSubscriptions) ||
+                      ack.resourceSubscriptions.some(
+                        (uri) =>
+                          typeof uri !== "string" ||
+                          !requested.resourceSubscriptions?.includes(uri)
+                      )))
+                )
+                  throw new Error("订阅确认范围无效");
+                accepted = {
+                  ...(ack.resourcesListChanged
+                    ? { resourcesListChanged: true }
+                    : {}),
+                  ...(Array.isArray(ack.resourceSubscriptions)
+                    ? {
+                        resourceSubscriptions:
+                          ack.resourceSubscriptions as string[],
+                      }
+                    : {}),
+                };
+                listenOptions.onReady?.(accepted);
+                return;
+              }
+              if (
+                (message.method === "notifications/resources/list_changed" &&
+                  accepted.resourcesListChanged) ||
+                (message.method === "notifications/resources/updated" &&
+                  typeof params.uri === "string" &&
+                  accepted.resourceSubscriptions?.includes(params.uri))
+              )
+                listenOptions.onNotification({
+                  method: String(message.method),
+                  params,
+                });
+              else throw new Error("订阅收到未请求的通知");
+            },
+          }
+        );
+        if (!accepted || result.resultType !== "complete")
+          throw new Error("订阅结束响应无效");
       },
       request: async (method, params, requestOptions) => {
         const schema =
