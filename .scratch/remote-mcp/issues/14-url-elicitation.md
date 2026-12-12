@@ -53,4 +53,4 @@
 - 关闭观察：该混合场景业务断言通过后，finally/closeApp期间出现 git:status 的 statement has been finalized / ERR_INVALID_STATE；没有把此日志当成已排除的问题，完整复现入口及上下文已交15继续判断退出资源回收。
 
 - 合流后的补充真实检查：HTTP外部服务在owner停止后继续存在，随后页面实际完成及迟到accept不增加tools/call；structuredContent业务JSON键中的原target/nonce也在公开request边界遮蔽。新OAuth+URL/URL窄子集3821共30例退出0。最终prompts Electron37211 legacy/modern均退出0，确认提示能力与form/url并存。
-- 所有票面AC已完成；正常完整提交钩子的最终计数/提交证据将在通过后补记。
+- 所有票面AC已完成。功能提交 `718cb5ac787b3b25acd60dadee3636d61d50439c` 经正常 pre-commit96771 完整退出0：ADR、E2E locator/scripts、lint（0 errors / 10既有warnings）、lint-staged、全仓typecheck、core1166 passed +1既有skip、desktop919 passed +1既有skip、UI1010 passed，以及最终desktop/UI构建均通过；没有hook bypass。
