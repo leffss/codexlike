@@ -78,3 +78,11 @@
 - `mcp-oauth.mjs` 保留新旧 HTTP 设置/任务/子代理/双工作区流程，新增静默轮换、真实进程强杀后凭据恢复且不重放在途调用、UI 退出和重连只报需要登录。设置 testid 新增 `mcp-oauth-logout`，`mcp-oauth-login` 文案为“登录 / 重新授权”；取消一场换账号登录已退役旧库存，下一独立场景需显式设置登录，不能把取消过的原操作恢复。最新 material 指纹和 integration `3645242` 上的双协议 Electron 最终重跑已完整退出 0。自动场景只用本地假账号，不代表真实 SaaS OAuth/订阅覆盖。
 
 - 08 最终证据：功能提交 `54be86c` 正常全钩子退出 0，core 1124/desktop 910/UI 1010 通过，另 2 既有 skipped；targeted core 111/desktop 41、全仓 build 及现代/旧版 OAuth Electron 均退出 0。原 legacy live-resource 5s 波动的失败、原断言复验与低端口分配 setup 计时事实保留在 08 票面；本票没有放宽超时/断言或修改原安全端口策略，公共夹具优化由 14 统一收口。
+
+### 12 → 15 提示模板接入（2026-12-12，最终 normal hook 待补）
+
+- 用户专有 `McpService.listPrompts/previewPrompt/setPromptsEnabled` 与 IPC `prompts/previewPrompt`；不提供 agent prompt 工具。`completeArgument(ref/prompt)` 独立校验 prompts preference 及 prompts/completions 声明，禁用资源不会禁用提示，禁用提示不能借资源开关绕过。
+- 宿主快照新增 `kind: prompt`/`promptName`，通过原 `mcpResourceRefs` 共享草稿、队列、任务持久化、Worktree 显式 draftRequestId 转移、8 KiB 模型投影和 read_tool_result 原次补页。子代理无用户快照补页权限。binary 投影共存；提示快照排除 resource read/subscribe/watch。
+- `McpPromptPicker` 首条消息前/已有任务入口相同，来源列表与分页不取正文；用户选取和参数补全后主动预览，确认只附加固定 ref，空草稿预填可见可编辑短指令，手动 Send 才启动任务/模型，既有文字不覆盖。取消不改草稿、不启动模型。
+- 文本和嵌入文本资源含 URI/MIME 呈现，角色在用户输入正文中保留，拒绝 system/未知角色，不能修改真正任务/system 指令。超过 1 MiB、图像/音频/二进制/未知块明确拒绝完整发送，不静默丢弃；原次内容重启不重新获取。
+- 目前在 integration3645242（含10+11）之上：desktop prompts/resources/live33 tests、core dual-era/snapshot37 tests、UI typecheck、changed-file eslint exit0；全仓 build99822 exit0 后 legacy59776/modern44477 Electron 提示模板场景 exit0。最终08共存merge和正常hook结果待12完成记录补齐。

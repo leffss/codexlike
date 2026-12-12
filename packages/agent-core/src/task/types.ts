@@ -185,6 +185,8 @@ export interface MentionAttachment {
 }
 
 export interface McpResourceAttachment {
+  kind?: "resource" | "prompt";
+  promptName?: string;
   draftRequestId?: string;
   originWorkspacePath?: string;
   ref: string;

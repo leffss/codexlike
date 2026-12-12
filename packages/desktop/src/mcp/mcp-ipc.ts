@@ -124,6 +124,36 @@ export function registerMcpHandlers(
       operations.delete(id);
     }
   }
+  ipcMain.handle(IPC.mcp.prompts, (_e, target, id, cursor, requestId) =>
+    operation(target, requestId, (workspace, op) =>
+      service.listPrompts(
+        string(id),
+        workspace,
+        cursor === undefined ? undefined : string(cursor),
+        op
+      )
+    )
+  );
+  ipcMain.handle(
+    IPC.mcp.previewPrompt,
+    (_e, target, id, name, args, requestId) =>
+      operation(target, requestId, (workspace, op) =>
+        service.previewPrompt(
+          string(id),
+          string(name),
+          args,
+          workspace,
+          op,
+          typeof target?.draftRequestId === "string"
+            ? string(target.draftRequestId)
+            : undefined
+        )
+      )
+  );
+  ipcMain.handle(IPC.mcp.setPromptsEnabled, (_e, id, enabled, workspace) => {
+    if (typeof enabled !== "boolean") throw new Error("提示开关无效");
+    return service.setPromptsEnabled(string(id), enabled, path(workspace));
+  });
   ipcMain.handle(
     IPC.mcp.resourceTemplates,
     (_e, target, id, cursor, requestId) =>

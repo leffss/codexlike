@@ -36,6 +36,7 @@ export interface McpToolView extends McpDiscoveredTool {
 
 /** 设置页 server 卡片的完整视图（IPC 返回形状） */
 export interface McpServerView {
+  promptsEnabled?: boolean;
   resourcesEnabled?: boolean;
   oauth?: { pending: boolean };
   subscriptionsEnabled?: boolean;
@@ -439,6 +440,7 @@ export function createMcpService(options: {
   }
 
   const subscriptionKey = (id: string) => "mcp-subscriptions:" + id;
+  const promptKey = (id: string) => "mcp-prompts:" + id;
   const resourceKey = (id: string) => "mcp-resources:" + id;
   function resourceSource(id: string, path?: string): ResourceSource {
     const entry = path ? workspace(path) : undefined;
@@ -509,6 +511,32 @@ export function createMcpService(options: {
     },
     source: resourceSource,
     enabled: resourcesEnabled,
+    promptsEnabled(id, path) {
+      const source = resourceSource(id, path);
+      return (
+        !(
+          path &&
+          (options.workspaceStore?.disabledTools() ?? []).includes(
+            workspaceMcpKey(path) + "\0" + promptKey(id)
+          )
+        ) &&
+        (source.source === "workspace" || !disabledTools.has(promptKey(id)))
+      );
+    },
+    async setPromptsEnabled(id, enabled, path) {
+      await reload();
+      resourceSource(id, path);
+      if (path) {
+        if (!options.workspaceStore) throw new Error("工作区偏好不可用");
+        options.workspaceStore.setToolEnabled(
+          workspaceMcpKey(path) + "\0" + promptKey(id),
+          enabled
+        );
+      } else {
+        await store.setToolEnabled(promptKey(id), enabled);
+        await reload();
+      }
+    },
     subscriptionsEnabled(id, path) {
       const source = resourceSource(id, path);
       return (
@@ -639,6 +667,14 @@ export function createMcpService(options: {
                   subscriptionKey(config.id)
               )
             ) && !disabledTools.has(subscriptionKey(config.id)),
+          promptsEnabled:
+            !disabledTools.has(promptKey(config.id)) &&
+            !(
+              workspacePath &&
+              (options.workspaceStore?.disabledTools() ?? []).includes(
+                workspaceMcpKey(workspacePath) + "\0" + promptKey(config.id)
+              )
+            ),
           resourcesEnabled:
             !disabledTools.has(resourceKey(config.id)) &&
             !(
@@ -680,6 +716,11 @@ export function createMcpService(options: {
               options.workspaceStore?.disabledTools() ?? []
             ).includes(
               entry.snapshot.workspacePath + "\0" + subscriptionKey(config.id)
+            ),
+            promptsEnabled: !(
+              options.workspaceStore?.disabledTools() ?? []
+            ).includes(
+              entry.snapshot.workspacePath + "\0" + promptKey(config.id)
             ),
             resourcesEnabled: !(
               options.workspaceStore?.disabledTools() ?? []

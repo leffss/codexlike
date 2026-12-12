@@ -1,4 +1,5 @@
 import { McpResourceContent } from "./McpResourceContent";
+import { McpPromptPicker } from "./McpPromptPicker";
 import { useEffect, useRef, useState } from "react";
 import type { McpResourceAttachment } from "@codexlike/agent-core";
 import type { McpServerView } from "@codexlike/desktop/ipc";
@@ -14,6 +15,7 @@ export function McpResourcePicker(props: {
   refs: string[];
   pinned?: McpResourceAttachment[];
   onChange: (refs: string[]) => void;
+  onPromptSelected?: () => void;
   disabled?: boolean;
 }) {
   const [isOpen, setOpen] = useState(false),
@@ -62,7 +64,9 @@ export function McpResourcePicker(props: {
       )
   );
   const historyKey = JSON.stringify(history.map((value) => value.ref));
-  const watched = [...attached, ...history];
+  const watched = [...attached, ...history].filter(
+    (value) => value.kind !== "prompt"
+  );
   function invalidate() {
     generation.current++;
     if (request.current)
@@ -331,6 +335,7 @@ export function McpResourcePicker(props: {
   }
   return (
     <div className="relative text-xs">
+      <McpPromptPicker {...props} />
       <button
         type="button"
         data-testid="mcp-resources-open"

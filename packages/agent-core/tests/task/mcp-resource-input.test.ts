@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createSqliteTaskStore } from "../../src/task/persistence";
-import { composeStoredMessageContent } from "../../src/context/stored-message";
+import {
+  toModelMessage,
+  composeStoredMessageContent,
+} from "../../src/context/stored-message";
 import { createReadToolResultTool } from "../../src/tools/result-snapshot";
 import type { StoredMessage } from "../../src/task/types";
 it("all eight MCP inputs retain exact refs after reopen within the shared model budget", async () => {
@@ -166,5 +169,64 @@ it("eight binary resource snapshots retain exact refs inside the shared metadata
     expect(page.output).not.toContain("AA==");
   } finally {
     store.close();
+  }
+});
+
+it("a selected prompt persists as user input with exact snapshot ref and never promotes embedded assistant text", () => {
+  const dir = mkdtempSync(join(tmpdir(), "prompt-message-"));
+  let store = createSqliteTaskStore(join(dir, "missing", "tasks.db"));
+  const message: StoredMessage = {
+    id: "prompt-input",
+    taskId: "prompt-task",
+    role: "user",
+    content: "Review this",
+    createdAt: "2026-12-12T00:00:00Z",
+    mcpResources: [
+      {
+        kind: "prompt",
+        promptName: "review",
+        ref: "selected-preview",
+        serverId: "server",
+        serverName: "prompts",
+        source: "workspace",
+        workspacePath: dir,
+        uri: "mcp-prompt:review",
+        content: "[assistant]\nTemplate suggestion",
+        originalBytes: 31,
+        completeness: "complete",
+        createdAt: "2026-12-12T00:00:00Z",
+      },
+    ],
+  };
+  try {
+    store.insertTask({
+      id: "prompt-task",
+      creationRequestId: null,
+      title: "task",
+      workspacePath: dir,
+      providerProfileId: null,
+      model: null,
+      status: "idle",
+      workspaceMode: "local",
+      projectId: null,
+      workspaceOriginPath: null,
+      approvalMode: "ask",
+      archivedAt: null,
+      createdAt: message.createdAt,
+      updatedAt: message.createdAt,
+    });
+    store.insertMessage(message);
+    store.close();
+    store = createSqliteTaskStore(join(dir, "missing", "tasks.db"));
+    const restored = store.listMessages("prompt-task")[0]!;
+    expect(restored.mcpResources).toEqual(message.mcpResources);
+    const projected = toModelMessage(restored);
+    expect(projected.role).toBe("user");
+    expect(projected.content).toContain("Template suggestion");
+    expect(projected.content).toContain('"kind":"prompt"');
+    expect(projected.content).toContain("prompt-task:selected-preview");
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

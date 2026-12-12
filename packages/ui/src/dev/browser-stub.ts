@@ -359,6 +359,11 @@ function installBrowserStub(): void {
         throw new Error("资源快照不存在");
       },
       cancelResource: async () => {},
+      prompts: async () => ({ prompts: [] }),
+      previewPrompt: async () => {
+        throw new Error("无提示服务");
+      },
+      setPromptsEnabled: async () => {},
       setResourcesEnabled: async () => {},
       overview: async () => ({ servers: [] }),
       trustWorkspace: async () => {},

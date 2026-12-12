@@ -51,3 +51,22 @@
 - `listenResources` 是资源产品接缝；通用协议监听归 `McpManager.listen` / `McpConnection.listen`，现代必须有 acknowledged 和 subscriptionId，不以旧版 GET 或 resources/subscribe 冒充。若12要增加 promptsListChanged，应扩展此 normalized filter/notification seam，并为 prompt 偏好及生命周期补测试。
 
 - Prompt 预览必须保存独立不可变内容／ref，并由明确发送动作消费当次预览；重新补全、通知或后续预览不得改写之前的预览或已排队内容。completion 的 prompt preference 门禁应独立于 resources preference，不能以资源开关替代提示能力授权。
+
+### 12 实施接缝（验证进行中，2026-12-12）
+
+- `McpService.listPrompts/previewPrompt/setPromptsEnabled` 为用户入口，沿用 era-aware manager request，独立 `mcp-prompts:<serverId>` 范围偏好。`completeArgument(ref/prompt)` 同时要求 prompts/completions 声明及 prompts preference，不依赖 resources preference。
+- 预览保存宿主持有不可变 `McpResourceAttachment`，新增 `kind: prompt`/`promptName`，共享现有 refs、队列、Worktree 显式草稿转移及原次结果分页链。该 kind 不进入 resource watch/subscribe。提示消息 role 只序列化为用户输入中的文本，不升级为真正 assistant/system 或任务指令。
+- `McpPromptPicker` 位于共享输入区插槽，首条消息前及既有任务均可用。列表不获取正文，显式预览才 prompts/get；确认只附加固定 ref，手动 composer send 才发送。取消、参数改动、快速切换及 targetKey 变化隔离迟到结果。
+- 预览支持文本及嵌入文本资源（含 URI/MIME 信息）；图像、音频、二进制或其他未知块明确拒绝，不静默丢弃。完整预览上限 1 MiB，超限拒绝，发送后共享上下文预算与原次补页链。
+- 当前开发证据：真实 legacy/modern public service 4 项测试通过；desktop/UI typecheck 与一次全仓 build exit0。新增 `e2e/mcp-prompts.mjs legacy|modern` 尚待执行；最终合并、共存回归及 normal hook 结果待补，本记录不表示完成。
+
+### 开发验收补记（2026-12-12，合并后最终检查待补）
+
+- 已吸收 integration3645242 的二进制预算/渲染/投影，保留kind prompt与独立偏好、resource watch排除；冲突按两能力并存解决。
+- 真实本地新旧协议 public service 覆盖列表分页、独立偏好、固定快照、跨工作区ref拒绝、嵌入资源、未知块/超预算拒绝、重启原次回看、预先取消零请求、来源替换拒绝迟到预览、恶意description无效形状拒绝（red后green）。
+- 纯模板发送 Electron red（空draft没有默认说明）已真实复现；用户明确确认时仅为空草稿预填可编辑短指令后，新旧协议 Electron均green（59776/44477 exit0）。两era均覆盖首条前未信任源零调用、取消保留原draft/零模型、分页/缺项/补全竞态、预览与明确发送、restart零refetch及不调用resources/read/subscribe。完整normal hook及08merge待补，不据此提前关票。
+
+### 快速切换与持久队列补验（2026-12-12）
+
+- 确定性真实服务 barrier 保持预览在途，用户改参数后新预览按钮锁住的 Electron red 已复现；`invalidate` 复位 busy 并切换来源时清除旧列表后，full build54347 exit0，扩展新旧协议 Electron（modern 最终重跑、legacy50187）exit0。新增断言包含既有任务确认不覆盖草稿、无模型调用，以及设置页禁用提示后来源不可选。测试 locator 需先展开 details 再点击移除；原生 option 不等待 visible，改为等待具体来源 option detached。
+- public service 用真实 SQLite input/task 两种队列保存选中 ref，关闭再重开后均解析为原次提示内容，远端后续变化不能改写固定版本。targeted92533 两era该 case 及其余6项过，首个legacy偏好/分页 case 出现一次5秒超时（6.074秒）；原封不动单条复验 exit0（file3.92秒）。未增 timeout、未放宽断言；共享 fixture bad-port 收敛由14处理，待合并后完整检查。

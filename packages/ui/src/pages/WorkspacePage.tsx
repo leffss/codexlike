@@ -2665,6 +2665,12 @@ export function WorkspacePage(props: {
                           mcpResourceRefs: refs,
                         })
                       }
+                      onPromptSelected={() => {
+                        if (!draft.text.trim())
+                          workspaceState.editNewDraft(draft.projectId, {
+                            text: "使用所选 MCP 提示模板",
+                          });
+                      }}
                       disabled={draft.busy}
                     />
                   }
@@ -2906,6 +2912,13 @@ export function WorkspacePage(props: {
                             onChange={(refs) =>
                               workspaceState.setResourceRefs(currentId, refs)
                             }
+                            onPromptSelected={() => {
+                              if (!workspaceState.composer(currentId).trim())
+                                workspaceState.setComposer(
+                                  currentId,
+                                  "使用所选 MCP 提示模板"
+                                );
+                            }}
                             disabled={streaming}
                           />
                         ) : undefined
