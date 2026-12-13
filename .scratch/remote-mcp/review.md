@@ -16,7 +16,7 @@
 
 原 finding：**P1，保留既有 stdio 支持的要求未满足**。任务始终提供 elicit 回调，legacy tools/call 因而每次新建 Client/stdio 进程并在 finally 关闭；create_session 返回进程内对象ID后，下一次 use_session(ID) 进入另一进程。原14票记录的额外进程成本并非用户授权丢失会话状态。legacy HTTP 初始化会话也存在同类问题。
 
-修复：每个 scoped manager/配置代次下，以可信 taskId + subagentId 为稳定执行者键，保留并复用 legacy Client/stdio 进程或 HTTP session。同一执行者串行调度，独立任务/子代理仍独立并发；每次操作重新绑定当前 owner、回调和预算，空闲及初始化期间反向请求明确 decline。队列等待暂停本操作活动预算，不重置余额。每 manager 最多64个执行者会话、每执行者最多64个未结算操作；达到上限明确拒绝，不静默逐出已有状态。
+修复：每个 scoped manager 的服务器连接代次下，以可信 taskId + subagentId 为稳定执行者键，保留并复用 legacy Client/stdio 进程或 HTTP session。同服务器连接内同一执行者串行调度，独立任务/子代理仍独立并发；每次操作重新绑定当前 owner、回调和预算，空闲及初始化期间反向请求明确 decline。队列等待暂停本操作活动预算，不重置余额。每服务器连接代次最多64个执行者会话、该服务器每执行者最多64个未结算操作；达到上限明确拒绝，不静默逐出已有状态。
 
 主任务使用独立的宿主 MCP session lifetime：正常 sendMessage 完成不关闭会话，跨消息继续可用；显式停止、取消、执行失败和来源退役结束对应寿命。资源工具转发相同宿主 lifetime。停止取消 active/queued/idle 会话，迟到回答不能恢复执行；意外连接关闭移除宿主监听。manager/config/account 退役关闭旧会话，禁止跨来源/账号复用。
 
@@ -69,3 +69,7 @@ form/url/OAuth 每个入口在同一进程内验证 legacy + modern；stateful �
 最终 `MCP_REAL_SERVICE=1 node .scratch/remote-mcp/verify-real-services.mjs`50429 exit0，2026-12-13 07:40:13 Asia/Shanghai：实际生产 Electron 应用重新发现 Cloudflare Documentation / Microsoft Learn schemas，并各执行一次匿名只读 search。两者均 modern 2026-07-28；结果5187/5651 bytes，均含文档URL。bundle SHA-256：`35a05d0443bf9446e266355da5ed68e48d66a587d6a1c04a35dd6bcad09323a2`。完整当场 schemas/请求/结果摘要保存在外部 `real-service-final.json`；追加记录见 [真实服务验收](./real-service-acceptance.md)，原15历史证据保留。
 
 最终 mixed 业务 exit0 后再次观察既有 `git:status` / `statement has been finalized` / `ERR_INVALID_STATE` 关闭期诊断，原始 stack 保留在 `mixed-modern.log`；沿用15已记录的基线祖先证据与范围限制，不宣称已修复。
+
+## 最后提交核验
+
+仅新增E2E夹具修正与6份Markdown的提交 `14ca5c77431349fcab51ae837477ae60b53b1b04` 经正常完整 hook63697 **exit0**：core1182 +1既有skip、desktop928 +1既有skip、UI1010，ADR/locator/scripts/lint/format/typecheck 与 bundles 全过。该次 rebuild 后 `main.cjs` SHA-256 仍为 `35a05d0443bf9446e266355da5ed68e48d66a587d6a1c04a35dd6bcad09323a2`，与最终9个Electron及两匿名服务实际使用的bundle完全相同；没有以未验证的新产品产物替代验收对象。随后合并最新 `codex/remote-mcp-integration` 显示 Already up to date，工作树干净；本段与容量作用域澄清为纯文档补记。

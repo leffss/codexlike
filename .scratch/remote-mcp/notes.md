@@ -53,7 +53,7 @@
 
 ## 独立审查修复后的 legacy 会话（2026-12-13）
 
-- 本节替代13/14早期 Comments 中“每操作新初始化通道”的当前实现描述；那些文字保留为当时实施记录。当前 adapter 按 scoped manager/配置代次 + taskId/subagentId 保留 legacy stdio/HTTP 会话，同一执行者串行、不同执行者独立；handler/HTTP auth fetch 每次绑定当前 operation/预算，idle/initialize 的无归属反向请求 decline。
-- 主任务 `ToolExecutionContext.mcpSessionSignal` 与单次执行 signal 分开：正常消息完成保留跨消息状态，显式停止/取消/失败关闭。资源工具同样转发；子代理使用自身执行者寿命。manager/config/account 退役后不跨来源复用状态，每 manager 64会话、每执行者64未结算操作，满额明确拒绝而不驱逐已有状态。
+- 本节替代13/14早期 Comments 中“每操作新初始化通道”的当前实现描述；那些文字保留为当时实施记录。当前 adapter 按 scoped manager 下每个服务器连接代次 + taskId/subagentId 保留 legacy stdio/HTTP 会话，同服务器内同一执行者串行、不同执行者独立；handler/HTTP auth fetch 每次绑定当前 operation/预算，idle/initialize 的无归属反向请求 decline。
+- 主任务 `ToolExecutionContext.mcpSessionSignal` 与单次执行 signal 分开：正常消息完成保留跨消息状态，显式停止/取消/失败关闭。资源工具同样转发；子代理使用自身执行者寿命。manager/config/account 退役后不跨来源复用状态，每服务器连接代次64会话、该服务器每执行者64未结算操作，满额明确拒绝而不驱逐已有状态。
 - `McpOperationOptions.dispatchSignal/canDispatch` 仅用于第一次 application dispatch 的 source fence；排队或 owned.initialize 期间退役，尚未发送的 call 明确 not-sent，已发送调用的结果与合法协议续接仍保留。OAuth 仅已验证首次401且无旧 state/response 的同一个 owner 对象引用获例外；后续普通 retire（含 entries 已空）推进 generation 撤销旧例外。不要把该信号合入整个 active budget，也不要将例外扩大为 operationId 字符串匹配或全局 ignoreAbort。
 - 两轴原 finding、红绿、真实 stateful/AgentTask/认证/队列边界与协议固有限制见 [review.md](./review.md)。原 Standards/Spec 审查者均只读复核通过，实际执行证据与只读判断分别记录。
