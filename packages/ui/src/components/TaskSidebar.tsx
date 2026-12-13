@@ -644,7 +644,7 @@ export function TaskSidebar(props: {
                   aria-pressed={project?.pinned ?? false}
                   title={project?.pinned ? "取消项目置顶" : "置顶项目"}
                   aria-label={project?.pinned ? "取消项目置顶" : "置顶项目"}
-                  className="rounded px-1 py-0.5 text-[10px] text-fg-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+                  className="flex h-6 items-center rounded px-1 text-[10px] leading-none text-fg-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
                   onClick={() =>
                     props.onPinProject(group.projectId!, !project?.pinned)
                   }
