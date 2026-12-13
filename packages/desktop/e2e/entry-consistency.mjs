@@ -81,6 +81,15 @@ try {
   // 当前管理归属的断言见下方既有场景。
   async function assertNewTaskEntry(expected, label) {
     await window.getByTestId("new-task-start").waitFor();
+    const gap = await window.getByTestId("new-task-start").evaluate((page) => {
+      const sky = page.querySelector(".nebula-sky").getBoundingClientRect();
+      const bounds = page.getBoundingClientRect();
+      return Math.max(
+        Math.abs(sky.left - bounds.left),
+        Math.abs(sky.right - bounds.right)
+      );
+    });
+    assert(gap < 1, `新任务背景应铺满两侧，实际边距 ${gap}px`);
     await window.getByTestId("composer-input").waitFor();
     // 入口切换走异步 startCreateTask（flush→恢复入口草稿），等语境落定
     await window.waitForFunction(

@@ -163,6 +163,22 @@ function RecentTasks({ tasks = [], onOpenTask, draft }: NewTaskStartProps) {
     </section>
   );
 }
+
+function StartLayout({ children }: { children: import("react").ReactNode }) {
+  return (
+    <div
+      data-testid="new-task-start"
+      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      {/* 背景铺到透明滚动槽下方，只有内容参与滚动。 */}
+      {sky}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function NewTaskStart(props: NewTaskStartProps) {
   const { draft, projects, project } = props;
   const isStandalone = draft.projectId === null;
@@ -171,11 +187,7 @@ export function NewTaskStart(props: NewTaskStartProps) {
   // 不渲染残缺表单
   if (props.profiles.length === 0) {
     return (
-      <div
-        data-testid="new-task-start"
-        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-      >
-        {sky}
+      <StartLayout>
         <div className="mx-auto flex min-h-full w-full max-w-md flex-1 items-center justify-center px-6 py-12">
           <div
             data-testid="draft-empty-start"
@@ -197,18 +209,14 @@ export function NewTaskStart(props: NewTaskStartProps) {
             </button>
           </div>
         </div>
-      </div>
+      </StartLayout>
     );
   }
 
   const workspacePath = draft.workspacePath ?? project?.workspacePath ?? null;
 
   return (
-    <div
-      data-testid="new-task-start"
-      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
-    >
-      {sky}
+    <StartLayout>
       <div className="m-auto w-full max-w-[800px] px-2 py-8">
         <div className="w-full">
           <div className="mb-6 text-center">
@@ -340,7 +348,7 @@ export function NewTaskStart(props: NewTaskStartProps) {
           <RecentTasks {...props} />
         </div>
       </div>
-    </div>
+    </StartLayout>
   );
 }
 
