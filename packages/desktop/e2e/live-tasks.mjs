@@ -157,7 +157,7 @@ async function main() {
       .waitFor();
     const tool = window
       .getByTestId("tool-call-card")
-      .filter({ hasText: "write_file" });
+      .filter({ hasText: "写入文件" });
     await tool.getByTestId("tool-call-toggle").click();
     assert(
       (await tool.getByTestId("tool-call-output").textContent()).length > 0,

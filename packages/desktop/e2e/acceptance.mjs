@@ -162,7 +162,7 @@ async function main() {
     const cards = window.getByTestId("tool-call-card");
     await cards.first().waitFor({ timeout: 20_000 });
     await cards
-      .filter({ hasText: "grep" })
+      .filter({ hasText: "搜索文件内容" })
       .first()
       .waitFor({ timeout: 20_000 });
     console.log("[e2e] 场景2：read_file → grep 调研卡片出现");
@@ -180,7 +180,7 @@ async function main() {
 
     // assist 档普通命令（node calc.js 非危险）自动放行：无审批卡，直接真实执行
     // （运行中的工具卡默认展开，卡片实时可见，ADR 0015）
-    const runCard = cards.filter({ hasText: "run_terminal_command" }).first();
+    const runCard = cards.filter({ hasText: "执行终端命令" }).first();
     await runCard.waitFor({ timeout: 20_000 });
 
     // 轮完成后命令卡自动收起为摘要行，点击展开回看命令输出

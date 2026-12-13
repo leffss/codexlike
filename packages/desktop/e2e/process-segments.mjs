@@ -761,7 +761,7 @@ async function main() {
     assert(
       (
         await legacyGroup.getByTestId("tool-call-group-name").textContent()
-      )?.includes("read_file") === true,
+      )?.includes("读取文件") === true,
       "旧组组头仍显示工具名"
     );
     assert(

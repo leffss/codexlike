@@ -210,7 +210,7 @@ async function main() {
     //    （旧路径工具记录恒空，判别性断言）；位于报告与操作行之前
     const toolCard = panel
       .getByTestId("tool-call-card")
-      .filter({ hasText: "read_file" });
+      .filter({ hasText: "读取文件" });
     await toolCard.waitFor({ timeout: 10_000 });
     const toolsText = await toolCard.textContent();
     assert(
@@ -223,8 +223,8 @@ async function main() {
       .getByTestId("subagent-tool-sequence")
       .textContent();
     assert(
-      sequenceText !== null && sequenceText.includes("read_file"),
-      `恢复后工具序列应含 read_file：${sequenceText ?? "(空)"}`
+      sequenceText !== null && sequenceText.includes("读取文件"),
+      `恢复后工具序列应含「读取文件」：${sequenceText ?? "(空)"}`
     );
     // F26：按需展开后，真实工具参数和结果必须完整可读。
     await toolCard.getByTestId("tool-call-toggle").click();

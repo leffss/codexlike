@@ -1,4 +1,5 @@
 import { detailSaveFailed } from "../lib/tool-status";
+import { toolDisplayName } from "../lib/tool-summary";
 import { COLLAPSE_TITLE_BADGE_CLASS } from "../lib/collapse-card";
 import { useCollapseState } from "../lib/collapse-memory";
 import type { ToolCallSegment } from "../lib/task-view";
@@ -27,7 +28,7 @@ function roundSpanMs(segments: ToolCallSegment[]): number | null {
 
 /**
  * 同名连续工具组（spec 用户故事 29）：组头显示类别与计数
- * （如「read_file × 3」，含失败卡时提示），展开仍由原卡片渲染；
+ * （如「读取文件 × 3」，含失败卡时提示），展开仍由原卡片渲染；
  * 组默认收起（过程区不被重复卡片淹没），开合同样按键记忆。
  * 自 MessageStream 抽出共用（子代理详情工具调用与主代理同款呈现，
  * 2026-11-19 子代理详情呈现对齐轮）：抽独立模块而非互相引用——
@@ -67,7 +68,7 @@ export function ToolGroupView(props: {
           data-testid="tool-call-group-name"
           className={COLLAPSE_TITLE_BADGE_CLASS}
         >
-          {item.toolName}
+          {toolDisplayName(item.toolName)}
         </span>
         <span className="text-fg-muted">× {item.segments.length}</span>
         {item.hasError && (

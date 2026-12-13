@@ -8,7 +8,11 @@ import {
 } from "../lib/collapse-card";
 import { useCollapseState } from "../lib/collapse-memory";
 import type { ToolCallSegment } from "../lib/task-view";
-import { isScreenshotCall, summarizeToolCall } from "../lib/tool-summary";
+import {
+  isScreenshotCall,
+  summarizeToolCall,
+  toolDisplayName,
+} from "../lib/tool-summary";
 import { formatDurationCn } from "../lib/turn-view";
 import { useTickingNow } from "../lib/use-ticking-now";
 
@@ -154,7 +158,7 @@ export function ToolCallCard(props: { call: ToolCallCardData }) {
           data-testid="tool-call-name"
           className={COLLAPSE_TITLE_BADGE_CLASS}
         >
-          {call.toolName}
+          {toolDisplayName(call.toolName)}
         </span>
         <span className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted">
           {summarizeToolCall(call.toolName, call.arguments)}

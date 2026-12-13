@@ -301,6 +301,7 @@ describe("工具轮次组头（ADR 0041 票 02）", () => {
     ]);
     expect(singleRound).not.toContain('data-testid="tool-call-group"');
     expect(singleRound).toContain('data-testid="tool-call-card"');
+    expect(singleRound).toContain(">读取文件</span>");
     expect(singleRound).not.toContain("第 1 轮工具调用");
 
     const legacy = streamOf([
@@ -309,7 +310,16 @@ describe("工具轮次组头（ADR 0041 票 02）", () => {
       toolSeg("c3", { startedAt: 6_000, endedAt: 9_000 }),
     ]);
     expect(legacy).toContain('data-testid="tool-call-group-name"');
+    expect(legacy).toContain(">读取文件</span>");
     expect(legacy).not.toContain("轮工具调用");
+  });
+
+  it("外部 MCP 工具卡保留原名", () => {
+    const html = streamOf([
+      userSeg(),
+      toolSeg("m1", { toolName: "mcp_docs_read_file" }),
+    ]);
+    expect(html).toContain(">mcp_docs_read_file</span>");
   });
 });
 

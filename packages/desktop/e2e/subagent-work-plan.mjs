@@ -222,7 +222,7 @@ async function main() {
     // update_plan 不出卡（计划由计划卡承担，主消息流同源口径）
     const readCard = panel
       .getByTestId("tool-call-card")
-      .filter({ hasText: "read_file" });
+      .filter({ hasText: "读取文件" });
     await readCard.waitFor({ timeout: 10_000 });
     assert(
       (await panel
@@ -393,7 +393,7 @@ async function main() {
     // 恢复后工具卡照常（快照 tools 通道）：read_file 可见、update_plan 仍走计划卡
     await restored
       .getByTestId("tool-call-card")
-      .filter({ hasText: "read_file" })
+      .filter({ hasText: "读取文件" })
       .waitFor({ timeout: 10_000 });
     assert(
       (await restored.getByTestId("plan-card").count()) === 1,

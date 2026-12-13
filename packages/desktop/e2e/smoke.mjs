@@ -200,7 +200,7 @@ async function main() {
     await window.getByTestId("composer-input").fill("搜一下 tavily search api");
     await window.getByTestId("composer-send").click();
     const searchCard = window.getByTestId("tool-call-card").filter({
-      hasText: "web_search",
+      hasText: "搜索网络",
     });
     // web_search 与 write_file 同属第一条消息的轮次（mock 按请求序分流），
     // 过程段平铺常驻，卡片保持可见

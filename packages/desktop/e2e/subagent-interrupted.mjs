@@ -251,7 +251,7 @@ async function main() {
     // 工具调用（主代理同款卡，2026-11-19 呈现对齐轮）：卡头直接可见工具名
     const toolCard = panel
       .getByTestId("tool-call-card")
-      .filter({ hasText: "read_file" });
+      .filter({ hasText: "读取文件" });
     await toolCard.waitFor({ timeout: 10_000 });
     console.log("[e2e] 运行中被杀（甲）：思考/正文/工具卡/起止时间完整回看");
 

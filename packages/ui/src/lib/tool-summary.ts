@@ -4,6 +4,39 @@
  */
 import { planSummaryLine } from "./plan-view";
 
+const toolLabels = new Map([
+  ["read_file", "读取文件"],
+  ["write_file", "写入文件"],
+  ["apply_patch", "应用补丁"],
+  ["glob", "查找文件"],
+  ["grep", "搜索文件内容"],
+  ["read_tool_result", "读取工具结果"],
+  ["run_terminal_command", "执行终端命令"],
+  ["spawn_terminal", "启动终端"],
+  ["terminal_write", "发送终端输入"],
+  ["terminal_read", "读取终端输出"],
+  ["terminal_kill", "终止终端会话"],
+  ["terminal_list", "列出终端会话"],
+  ["web_search", "搜索网络"],
+  ["browser_navigate", "打开网页"],
+  ["browser_click", "点击网页元素"],
+  ["browser_type", "输入网页文本"],
+  ["browser_screenshot", "网页截图"],
+  ["browser_read", "读取网页"],
+  ["computer_use", "操作桌面"],
+  ["load_skill", "加载技能"],
+  ["read_skill_resource", "读取技能资源"],
+  ["list_mcp_resources", "列出 MCP 资源"],
+  ["read_mcp_resource", "读取 MCP 资源"],
+  ["ask_user_question", "询问用户"],
+  ["spawn_subagent", "委派子代理"],
+  ["update_plan", "更新工作计划"],
+]);
+
+export function toolDisplayName(toolName: string): string {
+  return toolLabels.get(toolName) ?? toolName;
+}
+
 /** 摘要长度上限（超长截断加省略号） */
 const MAX_SUMMARY_LENGTH = 60;
 

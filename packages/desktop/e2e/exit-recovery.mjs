@@ -150,7 +150,7 @@ async function main() {
     await send(window, "项目慢任务");
     await window
       .getByTestId("tool-call-card")
-      .filter({ hasText: "run_terminal_command" })
+      .filter({ hasText: "执行终端命令" })
       .waitFor();
     await until(
       () => existsSync(join(workspaceDir, "append.txt")),

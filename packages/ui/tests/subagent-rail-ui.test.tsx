@@ -240,7 +240,7 @@ describe("SubagentDetail 详情内容（SSR；经列表页点行或标记行 foc
     const html = renderToStaticMarkup(
       createElement(SubagentDetail, { subagent: running })
     );
-    expect(html).toContain("read_file");
+    expect(html).toContain(">读取文件</span>");
     // 通用工具与主代理同款默认单行；思考段仍遵守自己的开合规则。
     expect(html).not.toMatch(/data-testid="tool-call-arguments"/);
     expect(html).toMatch(
