@@ -622,7 +622,7 @@ export function TaskSidebar(props: {
             {project?.pinned && (
               <span
                 data-testid="project-pinned"
-                className="shrink-0 text-[10px] text-accent"
+                className="relative top-px shrink-0 text-[10px] leading-5 text-accent"
               >
                 置顶
               </span>
@@ -644,7 +644,7 @@ export function TaskSidebar(props: {
                   aria-pressed={project?.pinned ?? false}
                   title={project?.pinned ? "取消项目置顶" : "置顶项目"}
                   aria-label={project?.pinned ? "取消项目置顶" : "置顶项目"}
-                  className="flex h-6 items-center rounded px-1 text-[10px] leading-none text-fg-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+                  className="relative top-px flex h-6 items-center rounded px-1 text-[10px] leading-5 text-fg-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
                   onClick={() =>
                     props.onPinProject(group.projectId!, !project?.pinned)
                   }
