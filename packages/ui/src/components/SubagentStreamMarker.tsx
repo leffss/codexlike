@@ -46,7 +46,6 @@ export function SubagentStreamMarker(props: {
           {statusText(subagent)}
         </span>
         <Elapsed subagent={subagent} />
-        <span className="shrink-0 text-fg-subtle">右栏查看 →</span>
       </button>
     </li>
   );

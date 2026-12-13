@@ -540,7 +540,7 @@ describe("子代理计划卡（ADR 0023：详情正文最下方常驻，复用 A
 });
 
 describe("SubagentStreamMarker（消息流标记行，ADR 0020）", () => {
-  it("单行标记：徽章 + 任务 + 状态 + 引导，不含报告正文", () => {
+  it("单行标记：徽章 + 任务 + 状态，不含报告正文", () => {
     const html = renderToStaticMarkup(
       createElement(SubagentStreamMarker, { subagent: subSeg("sa-1") })
     );
@@ -549,7 +549,7 @@ describe("SubagentStreamMarker（消息流标记行，ADR 0020）", () => {
       /data-testid="subagent-stream-marker-toggle"[^>]*data-subagent-state="done"/
     );
     expect(html).toContain("子代理");
-    expect(html).toContain("右栏查看 →");
+    expect(html).not.toContain("右栏查看");
     expect(html).toContain("完成");
     expect(html).not.toContain("报告正文");
   });

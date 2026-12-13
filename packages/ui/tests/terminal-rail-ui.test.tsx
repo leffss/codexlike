@@ -341,7 +341,7 @@ describe("TerminalStreamMarker（消息流标记行，ADR 0033 票 06）", () =>
     expect(html).toContain("启动了终端会话 git-bash · 1");
     expect(html).toContain("agent");
     expect(html).toContain("运行中");
-    expect(html).toContain("右栏查看 →");
+    expect(html).not.toContain("右栏查看");
     // 终端正文不进流（xterm 在 rail 详情页）
     expect(html).not.toMatch(/data-testid="terminal-xterm-host"/);
   });

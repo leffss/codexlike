@@ -101,9 +101,6 @@ function SubagentRow(props: {
           {elapsed}
         </span>
       )}
-      <span className="shrink-0 text-[10px] text-fg-subtle opacity-0 transition group-hover:opacity-100">
-        右栏查看 →
-      </span>
     </button>
   );
 }
@@ -141,9 +138,6 @@ function TerminalRow(props: {
           {elapsed}
         </span>
       )}
-      <span className="shrink-0 text-[10px] text-fg-subtle opacity-0 transition group-hover:opacity-100">
-        右栏查看 →
-      </span>
     </button>
   );
 }

@@ -63,7 +63,6 @@ export function TerminalStreamMarker(props: {
           {statusText(session)}
         </span>
         <Elapsed session={session} />
-        <span className="shrink-0 text-fg-subtle">右栏查看 →</span>
       </button>
     </li>
   );
