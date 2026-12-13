@@ -7,7 +7,6 @@ import {
   launchApp,
   closeApp,
   createProfileInSettings,
-  prepareDraft,
   startMockProvider,
 } from "./helpers.mjs";
 const era = process.argv[2] ?? "legacy";
@@ -39,6 +38,27 @@ writeFileSync(
   JSON.stringify({ mcpServers: { prompts: { type: "http", url: peer.url } } })
 );
 let app;
+async function checkPicker(window, context) {
+  const trigger = window.getByTestId("mcp-resources-open");
+  await trigger.click();
+  const panel = window.getByTestId("mcp-resource-picker");
+  await panel.waitFor();
+  const button = await trigger.boundingBox();
+  const box = await panel.boundingBox();
+  const gap = Math.min(
+    Math.abs(box.y - button.y - button.height),
+    Math.abs(button.y - box.y - box.height)
+  );
+  assert(
+    gap <= 12 &&
+      Math.abs(box.x - button.x) <= 1 &&
+      (await panel.evaluate((el) => {
+        const { x, y } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + 20, y + 20));
+      })),
+    `${context} MCP picker must be visible beside trigger: ${JSON.stringify({ button, box })}`
+  );
+}
 try {
   let launched = await launchApp({ homeDir });
   app = launched.app;
@@ -51,9 +71,20 @@ try {
     models: ["mock-model"],
   });
   await window.getByTestId("settings-back").click();
-  await prepareDraft(window);
+  await window.getByTestId("new-task").click();
+  assert(
+    await window.getByTestId("mcp-resources-open").isEnabled(),
+    "MCP opens before choosing a workspace"
+  );
+  await checkPicker(window, "default draft");
+  await window
+    .getByTestId("mcp-resource-picker")
+    .getByText("请先选择工作区", { exact: false })
+    .waitFor();
+  await window.getByTestId("mcp-resource-close").click();
+  await window.getByTestId("draft-select-workspace").click();
   await window.getByTestId("composer-input").fill("KEEP DRAFT");
-  await window.getByTestId("mcp-resources-open").click();
+  await checkPicker(window, "draft");
   await window.getByTestId("mcp-prompts-open").click();
   assert(
     (await window
@@ -186,7 +217,7 @@ try {
   );
   const modelCalls = provider.seenBodies.length;
   await window.getByTestId("composer-input").fill("KEEP EXISTING");
-  await window.getByTestId("mcp-resources-open").click();
+  await checkPicker(window, "existing");
   await window.getByTestId("mcp-prompts-open").click();
   await window
     .getByTestId("mcp-prompt-server")

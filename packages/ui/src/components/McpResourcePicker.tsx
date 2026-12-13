@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { useStablePopover } from "../lib/use-stable-popover";
 import { McpResourceContent } from "./McpResourceContent";
 import { McpPromptPicker } from "./McpPromptPicker";
 import { useEffect, useRef, useState } from "react";
@@ -50,6 +52,7 @@ export function McpResourcePicker(props: {
   const targetKey = JSON.stringify(props.target),
     refsKey = JSON.stringify(props.refs);
   const open = isOpen && pickerTarget === targetKey;
+  const { triggerRef, popoverRef, popoverStyle } = useStablePopover(open);
   const attached =
     selection.targetKey === targetKey && selection.refsKey === refsKey
       ? selection.values
@@ -105,7 +108,8 @@ export function McpResourcePicker(props: {
     return invalidate;
   }, [targetKey, refsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (props.disabled || (!open && !watched.length)) return;
+    if (!props.workspacePath || props.disabled || (!open && !watched.length))
+      return;
     let active = true;
     const cleanups: (() => void)[] = [];
     void window.codexlike.mcp
@@ -265,7 +269,7 @@ export function McpResourcePicker(props: {
       return;
     }
     setPrompts(false);
-    setLoadingSources(true);
+    setLoadingSources(Boolean(props.workspacePath));
     setPromptServers([]);
     setServers([]);
     setServer("");
@@ -277,6 +281,7 @@ export function McpResourcePicker(props: {
     setTemplates([]);
     setCursor(undefined);
     setTemplate(null);
+    if (!props.workspacePath) return;
     const current = generation.current;
     try {
       const overview = await window.codexlike.mcp.overview(
@@ -373,12 +378,281 @@ export function McpResourcePicker(props: {
       .toLowerCase()
       .includes(query)
   );
+  const pickerContent =
+    open &&
+    (!props.workspacePath ? (
+      <div className="flex items-center gap-3">
+        <p>
+          请先选择工作区。可点击「选择已有目录」，或切换到已设置目录的项目。
+        </p>
+        <button
+          type="button"
+          autoFocus
+          data-testid="mcp-resource-close"
+          className="shrink-0 rounded-md px-2 py-1 hover:bg-hover"
+          onClick={() => setOpen(false)}
+        >
+          关闭
+        </button>
+      </div>
+    ) : (
+      <>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={!prompts}
+            className="rounded-lg px-3 py-1.5 aria-pressed:bg-surface-muted"
+            onClick={() => {
+              if (prompts) showResources();
+            }}
+          >
+            资源
+          </button>
+          <button
+            type="button"
+            data-testid="mcp-prompts-open"
+            disabled={loadingSources}
+            aria-pressed={prompts}
+            className="rounded-lg px-3 py-1.5 aria-pressed:bg-surface-muted"
+            onClick={() => {
+              cancel();
+              setError("");
+              setSearch("");
+              setPrompts(true);
+            }}
+          >
+            提示模板
+          </button>
+          <button
+            type="button"
+            className="ml-auto rounded-md px-2 py-1 text-fg-muted hover:bg-hover"
+            data-testid={prompts ? "mcp-prompt-cancel" : "mcp-resource-close"}
+            onClick={() => {
+              cancel();
+              setOpen(false);
+            }}
+          >
+            关闭
+          </button>
+        </div>
+        <input
+          type="search"
+          aria-label="搜索当前页"
+          autoFocus
+          placeholder="搜索当前页的名称或描述"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="w-full rounded-lg border border-line bg-surface px-3 py-2"
+        />
+        {prompts ? (
+          <McpPromptPicker
+            {...props}
+            servers={promptServers}
+            query={query}
+            onClose={() => setOpen(false)}
+          />
+        ) : (
+          <div className="grid min-h-0 grid-cols-[32%_1fr]">
+            <select
+              size={7}
+              aria-label="资源服务器"
+              data-testid="mcp-resource-server"
+              value={server}
+              disabled={busy}
+              onChange={(e) => {
+                setServer(e.target.value);
+                void browse(e.target.value);
+              }}
+              className="mcp-sources"
+            >
+              {servers.map((view) => (
+                <option key={view.config.id} value={view.config.id}>
+                  {view.config.name} ·{" "}
+                  {view.source === "workspace" ? "工作区" : "全局"}
+                </option>
+              ))}
+            </select>
+            <div className="mcp-results">
+              <select
+                disabled={!server}
+                aria-label="资源类型"
+                className="rounded-lg bg-surface-muted px-2 py-1.5"
+                data-testid="mcp-resource-mode"
+                value={mode}
+                onChange={(e) => {
+                  const selected = e.target.value as "resources" | "templates";
+                  setMode(selected);
+                  void browse(server, undefined, selected);
+                }}
+              >
+                <option value="resources">资源</option>
+                <option value="templates">资源模板</option>
+              </select>
+              {listChanged && (
+                <button
+                  type="button"
+                  data-testid="mcp-resource-list-changed"
+                  onClick={() => void browse(server)}
+                >
+                  列表已变化，刷新
+                </button>
+              )}
+              {mode === "templates" && (
+                <div>
+                  {visibleTemplates.map((item) => (
+                    <button
+                      type="button"
+                      data-testid="mcp-template-select"
+                      key={item.uriTemplate}
+                      onClick={() => {
+                        setTemplate(item);
+                        setField("");
+                        setArgs({});
+                        setSuggestions([]);
+                      }}
+                    >
+                      {item.name} · {item.uriTemplate}
+                    </button>
+                  ))}
+                  {template && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void attach("");
+                      }}
+                    >
+                      {[
+                        ...new Set(
+                          [
+                            ...template.uriTemplate.matchAll(/\{([^}]+)\}/g),
+                          ].flatMap((match) =>
+                            match[1]!
+                              .replace(/^[+#./;?&]/, "")
+                              .split(",")
+                              .map((name) => name.replace(/[:*].*$/, ""))
+                          )
+                        ),
+                      ].map((name) => (
+                        <label key={name}>
+                          {name}
+                          <input
+                            data-testid="mcp-template-argument"
+                            value={args[name] ?? ""}
+                            onFocus={() => setField(name)}
+                            onChange={(e) => {
+                              setField(name);
+                              setArgs((previous) => ({
+                                ...previous,
+                                [name]: e.target.value,
+                              }));
+                            }}
+                            className="w-full bg-surface"
+                          />
+                        </label>
+                      ))}
+                      {suggestions.map((value) => (
+                        <button
+                          type="button"
+                          data-testid="mcp-template-completion"
+                          key={value}
+                          onClick={() =>
+                            setArgs((previous) => ({
+                              ...previous,
+                              [field]: value,
+                            }))
+                          }
+                        >
+                          {value}
+                        </button>
+                      ))}
+                      <button
+                        type="submit"
+                        data-testid="mcp-template-attach"
+                        disabled={busy || props.refs.length >= 8}
+                      >
+                        解析并附加固定快照
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+              {loadingSources && <p role="status">正在加载服务器…</p>}
+              {!busy &&
+                !error &&
+                server &&
+                (mode === "resources" ? visibleItems : visibleTemplates)
+                  .length === 0 && (
+                  <p className="text-fg-muted">
+                    {query ? "当前页没有匹配项" : "当前页暂无内容"}
+                  </p>
+                )}
+              {!loadingSources && !error && servers.length === 0 && (
+                <p>
+                  当前工作区没有已启用的资源服务器。请在设置中检查连接、信任及能力开关。
+                </p>
+              )}
+              <div className="divide-y divide-line">
+                {mode === "resources" &&
+                  visibleItems.map((item) => (
+                    <div key={item.uri} className="space-y-1 py-2">
+                      <p>{item.name}</p>
+                      <p className="break-all text-fg-muted">{item.uri}</p>
+                      <button
+                        type="button"
+                        data-testid="mcp-resource-attach"
+                        disabled={busy || props.refs.length >= 8}
+                        onClick={() => void attach(item.uri)}
+                      >
+                        附加固定快照
+                      </button>
+                    </div>
+                  ))}
+              </div>
+              {busy && (
+                <button
+                  type="button"
+                  data-testid="mcp-resource-cancel"
+                  onClick={cancel}
+                >
+                  取消读取
+                </button>
+              )}
+              {cursor && (
+                <button
+                  type="button"
+                  data-testid="mcp-resource-next"
+                  disabled={busy}
+                  onClick={() => void browse(server, cursor)}
+                >
+                  下一页
+                </button>
+              )}
+              {error && (
+                <p role="alert" className="text-danger-fg">
+                  {error}
+                </p>
+              )}
+              {error && server && (
+                <button
+                  type="button"
+                  data-testid="mcp-resource-retry"
+                  onClick={() => void browse(server)}
+                >
+                  重试列表
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </>
+    ));
   return (
     <div className="relative text-xs">
       <button
         type="button"
         data-testid="mcp-resources-open"
-        disabled={props.disabled || !props.workspacePath}
+        ref={triggerRef}
+        disabled={props.disabled}
         onClick={() => void show()}
         aria-expanded={open}
         className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-fg-muted hover:bg-hover aria-expanded:bg-surface-muted"
@@ -455,270 +729,27 @@ export function McpResourcePicker(props: {
           {error}
         </p>
       )}
-      {open && (
-        <div
-          data-testid="mcp-resource-picker"
-          role="dialog"
-          aria-label="MCP 内容"
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              e.stopPropagation();
-              cancel();
-              setOpen(false);
-            }
-          }}
-          className="fixed bottom-24 left-1/2 z-40 flex max-h-[min(70vh,30rem)] w-[min(38rem,calc(100vw-2rem))] -translate-x-1/2 flex-col gap-3 rounded-2xl border border-line bg-surface p-3 text-left text-sm text-fg shadow-popover"
-        >
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-pressed={!prompts}
-              className="rounded-lg px-3 py-1.5 aria-pressed:bg-surface-muted"
-              onClick={() => {
-                if (prompts) showResources();
-              }}
-            >
-              资源
-            </button>
-            <button
-              type="button"
-              data-testid="mcp-prompts-open"
-              disabled={loadingSources}
-              aria-pressed={prompts}
-              className="rounded-lg px-3 py-1.5 aria-pressed:bg-surface-muted"
-              onClick={() => {
-                cancel();
-                setError("");
-                setSearch("");
-                setPrompts(true);
-              }}
-            >
-              提示模板
-            </button>
-            <button
-              type="button"
-              className="ml-auto rounded-md px-2 py-1 text-fg-muted hover:bg-hover"
-              data-testid={prompts ? "mcp-prompt-cancel" : "mcp-resource-close"}
-              onClick={() => {
+      {open &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            style={popoverStyle}
+            data-testid="mcp-resource-picker"
+            role="dialog"
+            aria-label="MCP 内容"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.stopPropagation();
                 cancel();
                 setOpen(false);
-              }}
-            >
-              关闭
-            </button>
-          </div>
-          <input
-            type="search"
-            aria-label="搜索当前页"
-            autoFocus
-            placeholder="搜索当前页的名称或描述"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full rounded-lg border border-line bg-surface px-3 py-2"
-          />
-          {prompts ? (
-            <McpPromptPicker
-              {...props}
-              servers={promptServers}
-              query={query}
-              onClose={() => setOpen(false)}
-            />
-          ) : (
-            <div className="grid min-h-0 grid-cols-[32%_1fr]">
-              <select
-                size={7}
-                aria-label="资源服务器"
-                data-testid="mcp-resource-server"
-                value={server}
-                disabled={busy}
-                onChange={(e) => {
-                  setServer(e.target.value);
-                  void browse(e.target.value);
-                }}
-                className="mcp-sources"
-              >
-                {servers.map((view) => (
-                  <option key={view.config.id} value={view.config.id}>
-                    {view.config.name} ·{" "}
-                    {view.source === "workspace" ? "工作区" : "全局"}
-                  </option>
-                ))}
-              </select>
-              <div className="mcp-results">
-                <select
-                  disabled={!server}
-                  aria-label="资源类型"
-                  className="rounded-lg bg-surface-muted px-2 py-1.5"
-                  data-testid="mcp-resource-mode"
-                  value={mode}
-                  onChange={(e) => {
-                    const selected = e.target.value as
-                      "resources" | "templates";
-                    setMode(selected);
-                    void browse(server, undefined, selected);
-                  }}
-                >
-                  <option value="resources">资源</option>
-                  <option value="templates">资源模板</option>
-                </select>
-                {listChanged && (
-                  <button
-                    type="button"
-                    data-testid="mcp-resource-list-changed"
-                    onClick={() => void browse(server)}
-                  >
-                    列表已变化，刷新
-                  </button>
-                )}
-                {mode === "templates" && (
-                  <div>
-                    {visibleTemplates.map((item) => (
-                      <button
-                        type="button"
-                        data-testid="mcp-template-select"
-                        key={item.uriTemplate}
-                        onClick={() => {
-                          setTemplate(item);
-                          setField("");
-                          setArgs({});
-                          setSuggestions([]);
-                        }}
-                      >
-                        {item.name} · {item.uriTemplate}
-                      </button>
-                    ))}
-                    {template && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void attach("");
-                        }}
-                      >
-                        {[
-                          ...new Set(
-                            [
-                              ...template.uriTemplate.matchAll(/\{([^}]+)\}/g),
-                            ].flatMap((match) =>
-                              match[1]!
-                                .replace(/^[+#./;?&]/, "")
-                                .split(",")
-                                .map((name) => name.replace(/[:*].*$/, ""))
-                            )
-                          ),
-                        ].map((name) => (
-                          <label key={name}>
-                            {name}
-                            <input
-                              data-testid="mcp-template-argument"
-                              value={args[name] ?? ""}
-                              onFocus={() => setField(name)}
-                              onChange={(e) => {
-                                setField(name);
-                                setArgs((previous) => ({
-                                  ...previous,
-                                  [name]: e.target.value,
-                                }));
-                              }}
-                              className="w-full bg-surface"
-                            />
-                          </label>
-                        ))}
-                        {suggestions.map((value) => (
-                          <button
-                            type="button"
-                            data-testid="mcp-template-completion"
-                            key={value}
-                            onClick={() =>
-                              setArgs((previous) => ({
-                                ...previous,
-                                [field]: value,
-                              }))
-                            }
-                          >
-                            {value}
-                          </button>
-                        ))}
-                        <button
-                          type="submit"
-                          data-testid="mcp-template-attach"
-                          disabled={busy || props.refs.length >= 8}
-                        >
-                          解析并附加固定快照
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                )}
-                {loadingSources && <p role="status">正在加载服务器…</p>}
-                {!busy &&
-                  !error &&
-                  server &&
-                  (mode === "resources" ? visibleItems : visibleTemplates)
-                    .length === 0 && (
-                    <p className="text-fg-muted">
-                      {query ? "当前页没有匹配项" : "当前页暂无内容"}
-                    </p>
-                  )}
-                {!loadingSources && !error && servers.length === 0 && (
-                  <p>
-                    当前工作区没有已启用的资源服务器。请在设置中检查连接、信任及能力开关。
-                  </p>
-                )}
-                <div className="divide-y divide-line">
-                  {mode === "resources" &&
-                    visibleItems.map((item) => (
-                      <div key={item.uri} className="space-y-1 py-2">
-                        <p>{item.name}</p>
-                        <p className="break-all text-fg-muted">{item.uri}</p>
-                        <button
-                          type="button"
-                          data-testid="mcp-resource-attach"
-                          disabled={busy || props.refs.length >= 8}
-                          onClick={() => void attach(item.uri)}
-                        >
-                          附加固定快照
-                        </button>
-                      </div>
-                    ))}
-                </div>
-                {busy && (
-                  <button
-                    type="button"
-                    data-testid="mcp-resource-cancel"
-                    onClick={cancel}
-                  >
-                    取消读取
-                  </button>
-                )}
-                {cursor && (
-                  <button
-                    type="button"
-                    data-testid="mcp-resource-next"
-                    disabled={busy}
-                    onClick={() => void browse(server, cursor)}
-                  >
-                    下一页
-                  </button>
-                )}
-                {error && (
-                  <p role="alert" className="text-danger-fg">
-                    {error}
-                  </p>
-                )}
-                {error && server && (
-                  <button
-                    type="button"
-                    data-testid="mcp-resource-retry"
-                    onClick={() => void browse(server)}
-                  >
-                    重试列表
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
+              }
+            }}
+            className="fixed z-40 flex w-[min(38rem,calc(100vw-2rem))] flex-col gap-3 rounded-2xl border border-line bg-surface p-3 text-left text-sm text-fg shadow-popover"
+          >
+            {pickerContent}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
