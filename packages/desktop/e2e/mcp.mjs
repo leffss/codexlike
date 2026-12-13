@@ -71,6 +71,7 @@ async function setupSettings(window, port, logPath) {
   // 连接成功：状态徽标「已连接」+ 工具发现（3 个）
   const status = window.getByTestId("mcp-status-fake");
   await status.getByText("已连接").waitFor({ timeout: 30_000 });
+  await window.getByTestId("mcp-manage").click();
   await window.getByText("mcp_fake_echo").first().waitFor({ timeout: 10_000 });
   assert(
     (await window.getByText("mcp_fake_crash").count()) >= 1,
@@ -104,6 +105,7 @@ async function setupSettings(window, port, logPath) {
     .getByTestId("mcp-status-edited")
     .getByText("已连接")
     .waitFor({ timeout: 30_000 });
+  await window.getByTestId("mcp-manage").click();
   await window.getByText("mcp_edited_echo").first().waitFor();
   await window.getByTestId("mcp-edit").click();
   await window.getByTestId("mcp-form-name").fill("fake");
@@ -115,11 +117,13 @@ async function setupSettings(window, port, logPath) {
   console.log("[e2e] 编辑改名并重连，凭据保持遮蔽");
 
   // 逐工具启停：禁用 crash → 再启用（对任务生效的开关真实可切换）
+  await window.getByTestId("mcp-manage").click();
   const crashToggle = window.getByTestId("mcp-tool-toggle-mcp_fake_crash");
   await crashToggle.uncheck();
   await window.getByText("已禁用").first().waitFor({ timeout: 5_000 });
   await crashToggle.check();
   console.log("[e2e] 逐工具启停开关真实切换");
+  await window.getByTestId("mcp-manage-close").click();
 }
 
 async function main() {

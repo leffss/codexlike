@@ -8,6 +8,10 @@ import {
 } from "../lib/execution-settings-form";
 import { parseMcpServerForm, type McpServerForm } from "../lib/mcp-form";
 
+function scrollToForm(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: "nearest" });
+}
+
 /** 连接状态的中文徽标文案与配色 */
 const STATUS_LABEL: Record<
   McpServerView["status"],
@@ -84,6 +88,7 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
   }
   const [servers, setServers] = useState<McpServerView[] | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [managed, setManaged] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [envEdits, setEnvEdits] = useState<
@@ -245,6 +250,7 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
       return;
     }
     await window.codexlike.mcp.removeServer(view.config.id);
+    setManaged(null);
     await refresh();
   }
 
@@ -297,88 +303,10 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
 
   return (
     <section className="flex flex-col gap-3">
-      <div
-        data-testid="mcp-secrets"
-        className="rounded-lg bg-surface-muted p-3 text-sm"
-      >
-        <h3>私有凭据</h3>
-        <p>
-          使用 {"${secret:NAME}"}{" "}
-          引用；仅在所属范围查找，工作区不会回退全局。保存后请重新检视并信任配置。
-        </p>
-        <label>
-          所属范围{" "}
-          <select
-            data-testid="mcp-secret-scope"
-            value={secretScope}
-            disabled={secretBusy}
-            onChange={(e) =>
-              setSecretScope(e.target.value as "global" | "workspace")
-            }
-          >
-            <option value="global">全局</option>
-            {props.workspacePath && (
-              <option value="workspace">当前工作区</option>
-            )}
-          </select>
-        </label>
-        <p data-testid="mcp-secret-owner">{secretPath ?? "全局"}</p>
-        {secretNames.map((name) => (
-          <div key={name} data-testid="mcp-secret-row">
-            <span>{name}：已保存（值已遮蔽）</span>
-            <button
-              data-testid="mcp-secret-edit"
-              disabled={secretBusy}
-              onClick={() => {
-                setSecretName(name);
-                setSecretValue("");
-              }}
-            >
-              更新
-            </button>
-            <button
-              data-testid="mcp-secret-delete"
-              disabled={secretBusy}
-              onClick={() => void changeSecret(true, name)}
-            >
-              删除
-            </button>
-          </div>
-        ))}
-        <label>
-          名称{" "}
-          <input
-            data-testid="mcp-secret-name"
-            value={secretName}
-            disabled={secretBusy}
-            autoComplete="off"
-            onChange={(e) => setSecretName(e.target.value)}
-          />
-        </label>
-        <label>
-          秘密值{" "}
-          <input
-            data-testid="mcp-secret-value"
-            type="password"
-            value={secretValue}
-            disabled={secretBusy}
-            autoComplete="new-password"
-            onChange={(e) => setSecretValue(e.target.value)}
-          />
-        </label>
-        <button
-          data-testid="mcp-secret-save"
-          disabled={secretBusy || !secretName || !secretValue}
-          onClick={() => void changeSecret()}
-        >
-          加密保存
-        </button>
-        {secretError && <p role="alert">{secretError}</p>}
-      </div>
       {workspace && (
         <div
           data-testid="mcp-workspace-trust"
-          className="rounded-lg bg-surface-muted p-3 text-sm"
+          className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4 text-sm [&>p]:w-full [&>p]:text-xs [&>p]:text-fg-muted [&_input]:rounded-md [&_input]:border [&_input]:border-line [&_input]:p-1.5 [&_button]:rounded-md [&_button]:bg-surface-muted [&_button]:px-3 [&_button]:py-1.5 [&_button:disabled]:opacity-50"
         >
           <p>工作区配置：{workspace.workspacePath} / .mcp.json</p>
           <p>
@@ -445,14 +373,21 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
       )}
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-base font-medium text-fg">MCP servers</h2>
+          <h2 className="text-base font-medium text-fg">MCP 服务器</h2>
           <p className="text-xs text-fg-muted">
-            通过 stdio 或 Streamable HTTP 接入第三方工具服务器（Model Context
-            Protocol）； 发现的工具以 mcp_
-            前缀并入工具注册表，可逐工具启停（对之后的任务消息即时生效）；
-            环境变量与 Headers 经系统加密存储。MCP
-            工具按命令级权限处理——协作模式下调用会弹审批卡片。
+            {servers &&
+              `${servers.filter((s) => s.status === "connected").length} / ${servers.length} 已连接`}
           </p>
+          <details className="mt-1 text-xs text-fg-muted">
+            <summary className="cursor-pointer">连接方式与权限</summary>
+            <p>
+              通过 stdio 或 Streamable HTTP 接入第三方工具服务器（Model Context
+              Protocol）； 发现的工具以 mcp_
+              前缀并入工具注册表，可逐工具启停（对之后的任务消息即时生效）；
+              环境变量与 Headers 经系统加密存储。MCP
+              工具按命令级权限处理——协作模式下调用会弹审批卡片。
+            </p>
+          </details>
         </div>
         {!showForm && (
           <button
@@ -468,47 +403,12 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
               setFormError("");
             }}
           >
-            + 添加 server
+            ＋ 添加服务器
           </button>
         )}
       </div>
 
-      {!timeoutLoaded && (
-        <div
-          role={timeoutMessageError ? "alert" : "status"}
-          className="text-sm text-fg-muted"
-        >
-          {timeoutMessageError ? (
-            <>
-              <p className="text-danger-fg">加载失败：{timeoutMessage}</p>
-              <button
-                type="button"
-                data-testid="mcp-timeout-settings-retry"
-                onClick={() => void refreshTimeouts()}
-                className="mt-2 rounded-md px-3 py-1 text-sm text-fg-muted hover:bg-hover hover:text-fg"
-              >
-                重试
-              </button>
-            </>
-          ) : (
-            "正在加载…"
-          )}
-        </div>
-      )}
-      {timeoutLoaded && (
-        <McpTimeoutSettingsBody
-          callTimeout={callTimeout}
-          connectTimeout={connectTimeout}
-          onCallInput={setCallTimeout}
-          onConnectInput={setConnectTimeout}
-          onSave={() => void saveTimeouts()}
-          saving={timeoutSaving}
-          message={timeoutMessage}
-          messageError={timeoutMessageError}
-        />
-      )}
-
-      {message !== "" && (
+      {!managed && message && (
         <p
           data-testid="mcp-settings-message"
           className={`text-xs ${messageError ? "text-danger-fg" : "text-ok-fg"}`}
@@ -516,7 +416,6 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
           {message}
         </p>
       )}
-
       {loadError !== "" && (
         <div role="alert" className="text-sm text-danger-fg">
           <p>加载失败：{loadError}</p>
@@ -535,267 +434,335 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
           正在加载…
         </p>
       )}
-      <ul className="flex flex-col gap-2" data-testid="mcp-server-list">
+      <ul
+        className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3"
+        data-testid="mcp-server-list"
+      >
         {(servers ?? []).map((view) => {
           const status = STATUS_LABEL[view.status];
+          const cardId = `${view.source}:${view.config.id}`;
           return (
             <li
-              key={view.config.id}
+              key={cardId}
               data-testid="mcp-server-item"
               data-server-name={view.config.name}
               data-source={view.source ?? "global"}
-              className="flex flex-col gap-2 rounded-lg bg-surface-muted px-4 py-3"
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-line bg-surface p-4"
             >
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="text-xs text-fg-muted">
-                    {view.source === "workspace" ? "工作区 .mcp.json" : "全局"}
-                    {view.overridden ? "（被工作区覆盖）" : ""}
-                  </span>
+              <div className="flex items-center gap-3">
+                <span
+                  className={`grid size-10 shrink-0 place-items-center rounded-xl ${view.config.type === "http" ? "bg-info-bg text-info-fg" : "bg-surface-muted text-fg"}`}
+                >
+                  <svg
+                    width="21"
+                    height="21"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.7"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    viewBox="0 0 24 24"
+                    aria-hidden="true"
+                  >
+                    {view.config.type === "http" ? (
+                      <>
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M3 12h18M12 3q-8 9 0 18q8-9 0-18" />
+                      </>
+                    ) : (
+                      <path d="M3 5h18v14H3zM7 9l3 3-3 3m6 0h4" />
+                    )}
+                  </svg>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h3
+                    className="truncate text-sm font-semibold"
+                    title={view.config.name}
+                  >
+                    {view.config.name}
+                  </h3>
                   <span
                     data-testid={`mcp-status-${view.config.name}`}
-                    className={`text-xs font-medium ${status.className}`}
+                    className={`inline-flex items-center gap-1.5 text-xs ${status.className}`}
                   >
+                    <span className="size-1.5 rounded-full bg-current" />
                     {status.text}
                   </span>
-                  <p className="truncate text-sm font-medium text-fg">
-                    {view.config.name}
-                  </p>
-                  <p className="truncate font-mono text-xs text-fg-muted">
-                    {view.config.type === "http"
-                      ? view.config.url
-                      : `${view.config.command} ${view.config.args.join(" ")}`}
-                  </p>
                 </div>
-                <div className="flex shrink-0 gap-1">
-                  <button
-                    type="button"
-                    data-testid="mcp-edit"
-                    disabled={busy || view.source === "workspace"}
-                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover"
-                    onClick={() => {
-                      setEditingId(view.config.id);
-                      setForm({
-                        type: view.config.type ?? "stdio",
-                        authMode: view.config.authMode,
-                        url: view.config.url ?? "",
-                        headersText: "",
-                        name: view.config.name,
-                        command: view.config.command,
-                        argsText: view.config.args.join("\n"),
-                        envText: "",
-                      });
-                      setEnvEdits(
-                        Object.fromEntries(
-                          Object.keys(
-                            view.config.type === "http"
-                              ? (view.config.headers ?? {})
-                              : view.config.env
-                          ).map((key) => [key, { mode: "keep", value: "" }])
-                        )
-                      );
-                      setFormError("");
-                      setShowForm(true);
-                    }}
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mcp-reconnect"
-                    disabled={busy}
-                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
-                    onClick={() => void reconnect(view)}
-                  >
-                    重连
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="mcp-remove"
-                    disabled={view.source === "workspace"}
-                    className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
-                    onClick={() => void removeServer(view)}
-                  >
-                    删除
-                  </button>
-                </div>
+                <span className="rounded-md bg-surface-muted px-2 py-1 font-mono text-xs text-fg-muted">
+                  {view.config.type === "http" ? "HTTP" : "stdio"}
+                </span>
               </div>
-
-              {!!view.protocol?.capabilities.prompts && (
-                <label className="flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    data-testid="mcp-prompts-toggle"
-                    checked={view.promptsEnabled !== false}
-                    onChange={(e) =>
-                      void window.codexlike.mcp
-                        .setPromptsEnabled(
-                          view.config.id,
-                          e.target.checked,
-                          props.workspacePath ?? undefined
-                        )
-                        .then(refresh)
-                        .catch((error) => setLoadError(String(error)))
-                    }
-                  />
-                  启用 MCP 提示模板
-                </label>
-              )}
-              {!!view.protocol?.capabilities.resources && (
-                <label className="flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    data-testid="mcp-resources-toggle"
-                    checked={view.resourcesEnabled !== false}
-                    onChange={(e) =>
-                      void window.codexlike.mcp
-                        .setResourcesEnabled(
-                          view.config.id,
-                          e.target.checked,
-                          props.workspacePath ?? undefined
-                        )
-                        .then(refresh)
-                        .catch((error) => setLoadError(String(error)))
-                    }
-                  />
-                  启用 MCP 资源发现及读取
-                </label>
-              )}
-              {!!view.protocol?.capabilities.resources && (
-                <label className="flex items-center gap-2 text-xs">
-                  <input
-                    type="checkbox"
-                    data-testid="mcp-subscriptions-toggle"
-                    checked={view.subscriptionsEnabled !== false}
-                    onChange={(e) =>
-                      void window.codexlike.mcp
-                        .setSubscriptionsEnabled(
-                          view.config.id,
-                          e.target.checked,
-                          props.workspacePath ?? undefined
-                        )
-                        .then(refresh)
-                        .catch((error) => setLoadError(String(error)))
-                    }
-                  />
-                  接收资源及列表变化提示
-                </label>
-              )}
-              {view.protocol && (
-                <p data-testid="mcp-protocol" className="text-xs text-fg-muted">
-                  协议 {view.protocol.protocolVersion}（
-                  {view.protocol.era === "modern" ? "现代" : "旧版"}）
-                  {" · 服务端声明："}
-                  {Object.keys(view.protocol.capabilities).length > 0
-                    ? Object.keys(view.protocol.capabilities).join("、")
-                    : "无可选能力"}
+              <div className="space-y-1 text-xs text-fg-muted">
+                <p>
+                  {view.source === "workspace" ? "工作区 .mcp.json" : "全局"}
+                  {view.overridden ? "（被工作区覆盖）" : ""} ·{" "}
+                  {view.tools.filter((t) => t.enabled).length}/
+                  {view.tools.length} 个工具已启用
+                </p>
+                {view.protocol && (
+                  <p
+                    data-testid="mcp-protocol"
+                    className="truncate text-xs text-fg-muted"
+                  >
+                    协议 {view.protocol.protocolVersion}（
+                    {view.protocol.era === "modern" ? "现代" : "旧版"}）
+                    {" · 服务端声明："}
+                    {Object.keys(view.protocol.capabilities).length > 0
+                      ? Object.keys(view.protocol.capabilities).join("、")
+                      : "无可选能力"}
+                  </p>
+                )}
+              </div>
+              {view.error !== null && (
+                <p className="rounded-md bg-danger-bg px-2 py-1.5 text-xs text-danger-fg">
+                  {view.error}
                 </p>
               )}
-              {view.config.authMode === "oauth" && (
-                <div
-                  data-testid="mcp-oauth-controls"
-                  className="flex flex-col gap-2 text-sm"
-                >
-                  <p>
-                    OAuth 账号范围：
-                    {view.source === "workspace"
-                      ? props.workspacePath
-                      : "全局共享"}
-                    。在系统浏览器完成授权。
-                  </p>
-                  <div className="flex gap-2">
+              <button
+                type="button"
+                data-testid="mcp-manage"
+                className="mt-auto flex items-center justify-between border-t border-line pt-3 text-sm text-fg-muted hover:text-fg"
+                onClick={(e) => {
+                  setMessage("");
+                  setManaged(cardId);
+                  e.currentTarget
+                    .closest("li")
+                    ?.querySelector("dialog")
+                    ?.showModal();
+                }}
+              >
+                管理服务器<span aria-hidden="true">›</span>
+              </button>
+              <dialog
+                onClose={() => setManaged(null)}
+                aria-label={`管理 ${view.config.name}`}
+                className="m-auto max-h-[80vh] w-[min(36rem,92vw)] rounded-2xl border border-line bg-surface p-5 text-fg shadow-modal backdrop:bg-black/30"
+              >
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="truncate font-semibold">
+                      {view.config.name}
+                    </h3>
                     <button
-                      data-testid="mcp-oauth-login"
-                      disabled={
-                        view.overridden ||
-                        logins.includes(view.config.id) ||
-                        view.oauth?.pending === true
+                      type="button"
+                      data-testid="mcp-manage-close"
+                      className="rounded-md px-3 py-1 text-sm hover:bg-hover"
+                      onClick={(e) =>
+                        e.currentTarget.closest("dialog")?.close()
                       }
-                      onClick={() => void login(view)}
                     >
-                      登录 / 重新授权
-                    </button>
-                    <button
-                      data-testid="mcp-oauth-logout"
-                      disabled={view.overridden}
-                      onClick={() => {
-                        void window.codexlike.mcp
-                          .logout(
-                            view.config.id,
-                            view.source === "workspace"
-                              ? props.workspacePath
-                              : undefined
-                          )
-                          .then(() => {
-                            setMessage(`已退出「${view.config.name}」`);
-                            setMessageError(false);
-                            return refresh();
-                          })
-                          .catch((error: unknown) => {
-                            setMessage(
-                              error instanceof Error
-                                ? error.message
-                                : "退出登录失败"
-                            );
-                            setMessageError(true);
-                          });
-                      }}
-                    >
-                      退出登录
-                    </button>
-                    {(logins.includes(view.config.id) ||
-                      view.oauth?.pending === true) && (
-                      <button
-                        data-testid="mcp-oauth-cancel"
-                        onClick={() =>
-                          void window.codexlike.mcp.cancelLogin(
-                            view.config.id,
-                            view.source === "workspace"
-                              ? props.workspacePath
-                              : undefined
-                          )
-                        }
-                      >
-                        取消登录
-                      </button>
-                    )}
-                    <button
-                      data-testid="mcp-oauth-configure"
-                      disabled={
-                        logins.includes(view.config.id) ||
-                        view.oauth?.pending === true ||
-                        view.overridden
-                      }
-                      onClick={() => {
-                        setOAuthEditing(view.config.id);
-                        setOAuthClient({
-                          issuer: "",
-                          clientId: "",
-                          clientSecret: "",
-                          metadataUrl: "",
-                          redirectUri: "",
-                        });
-                      }}
-                    >
-                      配置客户端
+                      完成
                     </button>
                   </div>
-                  {oauthEditing === view.config.id && (
-                    <form
-                      data-testid="mcp-oauth-client-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void window.codexlike.mcp
-                          .configureOAuth(
-                            view.config.id,
-                            oauthClient,
-                            view.source === "workspace"
-                              ? props.workspacePath
-                              : undefined
-                          )
-                          .then(async () => {
-                            await refresh();
-                            setOAuthEditing(undefined);
+                  {managed === cardId && message && (
+                    <p
+                      data-testid="mcp-settings-message"
+                      className={`text-xs ${messageError ? "text-danger-fg" : "text-ok-fg"}`}
+                    >
+                      {message}
+                    </p>
+                  )}
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-surface-muted p-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-xs text-fg-muted">
+                        {view.config.type === "http"
+                          ? view.config.url
+                          : `${view.config.command} ${view.config.args.join(" ")}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <button
+                        type="button"
+                        data-testid="mcp-edit"
+                        disabled={busy || view.source === "workspace"}
+                        className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover"
+                        onClick={(e) => {
+                          e.currentTarget.closest("dialog")?.close();
+                          setEditingId(view.config.id);
+                          setForm({
+                            type: view.config.type ?? "stdio",
+                            authMode: view.config.authMode,
+                            url: view.config.url ?? "",
+                            headersText: "",
+                            name: view.config.name,
+                            command: view.config.command,
+                            argsText: view.config.args.join("\n"),
+                            envText: "",
+                          });
+                          setEnvEdits(
+                            Object.fromEntries(
+                              Object.keys(
+                                view.config.type === "http"
+                                  ? (view.config.headers ?? {})
+                                  : view.config.env
+                              ).map((key) => [key, { mode: "keep", value: "" }])
+                            )
+                          );
+                          setFormError("");
+                          setShowForm(true);
+                        }}
+                      >
+                        编辑
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="mcp-reconnect"
+                        disabled={busy}
+                        className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50"
+                        onClick={() => void reconnect(view)}
+                      >
+                        重连
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="mcp-remove"
+                        disabled={view.source === "workspace"}
+                        className="rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-danger-bg hover:text-danger-fg"
+                        onClick={() => void removeServer(view)}
+                      >
+                        删除
+                      </button>
+                    </div>
+                  </div>
+
+                  {!!view.protocol?.capabilities.prompts && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        data-testid="mcp-prompts-toggle"
+                        checked={view.promptsEnabled !== false}
+                        onChange={(e) =>
+                          void window.codexlike.mcp
+                            .setPromptsEnabled(
+                              view.config.id,
+                              e.target.checked,
+                              props.workspacePath ?? undefined
+                            )
+                            .then(refresh)
+                            .catch((error) => setLoadError(String(error)))
+                        }
+                      />
+                      启用 MCP 提示模板
+                    </label>
+                  )}
+                  {!!view.protocol?.capabilities.resources && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        data-testid="mcp-resources-toggle"
+                        checked={view.resourcesEnabled !== false}
+                        onChange={(e) =>
+                          void window.codexlike.mcp
+                            .setResourcesEnabled(
+                              view.config.id,
+                              e.target.checked,
+                              props.workspacePath ?? undefined
+                            )
+                            .then(refresh)
+                            .catch((error) => setLoadError(String(error)))
+                        }
+                      />
+                      启用 MCP 资源发现及读取
+                    </label>
+                  )}
+                  {!!view.protocol?.capabilities.resources && (
+                    <label className="flex items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        data-testid="mcp-subscriptions-toggle"
+                        checked={view.subscriptionsEnabled !== false}
+                        onChange={(e) =>
+                          void window.codexlike.mcp
+                            .setSubscriptionsEnabled(
+                              view.config.id,
+                              e.target.checked,
+                              props.workspacePath ?? undefined
+                            )
+                            .then(refresh)
+                            .catch((error) => setLoadError(String(error)))
+                        }
+                      />
+                      接收资源及列表变化提示
+                    </label>
+                  )}
+                  {view.config.authMode === "oauth" && (
+                    <div
+                      data-testid="mcp-oauth-controls"
+                      className="flex flex-col gap-2 text-sm"
+                    >
+                      <p>
+                        OAuth 账号范围：
+                        {view.source === "workspace"
+                          ? props.workspacePath
+                          : "全局共享"}
+                        。在系统浏览器完成授权。
+                      </p>
+                      <div className="flex gap-2">
+                        <button
+                          data-testid="mcp-oauth-login"
+                          disabled={
+                            view.overridden ||
+                            logins.includes(view.config.id) ||
+                            view.oauth?.pending === true
+                          }
+                          onClick={() => void login(view)}
+                        >
+                          登录 / 重新授权
+                        </button>
+                        <button
+                          data-testid="mcp-oauth-logout"
+                          disabled={view.overridden}
+                          onClick={() => {
+                            void window.codexlike.mcp
+                              .logout(
+                                view.config.id,
+                                view.source === "workspace"
+                                  ? props.workspacePath
+                                  : undefined
+                              )
+                              .then(() => {
+                                setMessage(`已退出「${view.config.name}」`);
+                                setMessageError(false);
+                                return refresh();
+                              })
+                              .catch((error: unknown) => {
+                                setMessage(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "退出登录失败"
+                                );
+                                setMessageError(true);
+                              });
+                          }}
+                        >
+                          退出登录
+                        </button>
+                        {(logins.includes(view.config.id) ||
+                          view.oauth?.pending === true) && (
+                          <button
+                            data-testid="mcp-oauth-cancel"
+                            onClick={() =>
+                              void window.codexlike.mcp.cancelLogin(
+                                view.config.id,
+                                view.source === "workspace"
+                                  ? props.workspacePath
+                                  : undefined
+                              )
+                            }
+                          >
+                            取消登录
+                          </button>
+                        )}
+                        <button
+                          data-testid="mcp-oauth-configure"
+                          disabled={
+                            logins.includes(view.config.id) ||
+                            view.oauth?.pending === true ||
+                            view.overridden
+                          }
+                          onClick={() => {
+                            setOAuthEditing(view.config.id);
                             setOAuthClient({
                               issuer: "",
                               clientId: "",
@@ -803,124 +770,148 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
                               metadataUrl: "",
                               redirectUri: "",
                             });
-                            setMessage(
-                              "客户端配置已加密保存，原值已遮蔽；请点击登录"
-                            );
-                            setMessageError(false);
-                          })
-                          .catch((error) => {
-                            setMessage(
-                              error instanceof Error
-                                ? error.message
-                                : "OAuth 配置保存失败"
-                            );
-                            setMessageError(true);
-                          });
-                      }}
-                    >
-                      <p>
-                        需要预注册时填写授权方 issuer、Client ID 和所需的 Client
-                        Secret；也可填写实际托管的 HTTPS 客户端元数据文档
-                        URL。回调默认使用 http://127.0.0.1 的动态端口和
-                        /oauth/callback，固定回调可在下方指定。
-                      </p>
-                      {(
-                        [
-                          ["issuer", "Issuer"],
-                          ["clientId", "Client ID"],
-                          ["clientSecret", "Client Secret"],
-                          ["metadataUrl", "客户端元数据 URL"],
-                          ["redirectUri", "固定本机回调 URI（可选）"],
-                        ] as const
-                      ).map(([key, label]) => (
-                        <label key={key}>
-                          {label}
-                          <input
-                            data-testid={`mcp-oauth-${key}`}
-                            type={key === "clientSecret" ? "password" : "text"}
-                            autoComplete="off"
-                            value={oauthClient[key]}
-                            onChange={(event) =>
-                              setOAuthClient((current) => ({
-                                ...current,
-                                [key]: event.target.value,
-                              }))
-                            }
-                          />
-                        </label>
+                          }}
+                        >
+                          配置客户端
+                        </button>
+                      </div>
+                      {oauthEditing === view.config.id && (
+                        <form
+                          data-testid="mcp-oauth-client-form"
+                          onSubmit={(event) => {
+                            event.preventDefault();
+                            void window.codexlike.mcp
+                              .configureOAuth(
+                                view.config.id,
+                                oauthClient,
+                                view.source === "workspace"
+                                  ? props.workspacePath
+                                  : undefined
+                              )
+                              .then(async () => {
+                                await refresh();
+                                setOAuthEditing(undefined);
+                                setOAuthClient({
+                                  issuer: "",
+                                  clientId: "",
+                                  clientSecret: "",
+                                  metadataUrl: "",
+                                  redirectUri: "",
+                                });
+                                setMessage(
+                                  "客户端配置已加密保存，原值已遮蔽；请点击登录"
+                                );
+                                setMessageError(false);
+                              })
+                              .catch((error) => {
+                                setMessage(
+                                  error instanceof Error
+                                    ? error.message
+                                    : "OAuth 配置保存失败"
+                                );
+                                setMessageError(true);
+                              });
+                          }}
+                        >
+                          <p>
+                            需要预注册时填写授权方 issuer、Client ID 和所需的
+                            Client Secret；也可填写实际托管的 HTTPS
+                            客户端元数据文档 URL。回调默认使用 http://127.0.0.1
+                            的动态端口和 /oauth/callback，固定回调可在下方指定。
+                          </p>
+                          {(
+                            [
+                              ["issuer", "Issuer"],
+                              ["clientId", "Client ID"],
+                              ["clientSecret", "Client Secret"],
+                              ["metadataUrl", "客户端元数据 URL"],
+                              ["redirectUri", "固定本机回调 URI（可选）"],
+                            ] as const
+                          ).map(([key, label]) => (
+                            <label key={key}>
+                              {label}
+                              <input
+                                data-testid={`mcp-oauth-${key}`}
+                                type={
+                                  key === "clientSecret" ? "password" : "text"
+                                }
+                                autoComplete="off"
+                                value={oauthClient[key]}
+                                onChange={(event) =>
+                                  setOAuthClient((current) => ({
+                                    ...current,
+                                    [key]: event.target.value,
+                                  }))
+                                }
+                              />
+                            </label>
+                          ))}
+                          <button data-testid="mcp-oauth-save" type="submit">
+                            加密保存客户端配置
+                          </button>
+                          <button
+                            data-testid="mcp-oauth-config-cancel"
+                            type="button"
+                            onClick={() => {
+                              setOAuthEditing(undefined);
+                              setOAuthClient({
+                                issuer: "",
+                                clientId: "",
+                                clientSecret: "",
+                                metadataUrl: "",
+                                redirectUri: "",
+                              });
+                            }}
+                          >
+                            取消
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+
+                  {view.tools.length > 0 && (
+                    <ul className="flex flex-col gap-1">
+                      {view.tools.map((tool) => (
+                        <li
+                          key={tool.name}
+                          className="flex items-center justify-between gap-2 rounded-md bg-surface px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-mono text-xs text-fg">
+                              {tool.name}
+                            </p>
+                            <p className="truncate text-xs text-fg-muted">
+                              {tool.description}
+                            </p>
+                          </div>
+                          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-fg-muted">
+                            <input
+                              type="checkbox"
+                              className="accent-accent"
+                              data-testid={`mcp-tool-toggle-${tool.name}`}
+                              checked={tool.enabled}
+                              disabled={view.overridden}
+                              onChange={(e) =>
+                                void toggleTool(
+                                  tool.name,
+                                  e.target.checked,
+                                  view.source === "workspace"
+                                )
+                              }
+                            />
+                            {tool.enabled ? "已启用" : "已禁用"}
+                          </label>
+                        </li>
                       ))}
-                      <button data-testid="mcp-oauth-save" type="submit">
-                        加密保存客户端配置
-                      </button>
-                      <button
-                        data-testid="mcp-oauth-config-cancel"
-                        type="button"
-                        onClick={() => {
-                          setOAuthEditing(undefined);
-                          setOAuthClient({
-                            issuer: "",
-                            clientId: "",
-                            clientSecret: "",
-                            metadataUrl: "",
-                            redirectUri: "",
-                          });
-                        }}
-                      >
-                        取消
-                      </button>
-                    </form>
+                    </ul>
+                  )}
+
+                  {view.status === "connected" && view.tools.length === 0 && (
+                    <p className="text-xs text-fg-muted">此服务器未提供工具</p>
                   )}
                 </div>
-              )}
-
-              {view.error !== null && (
-                <p className="rounded-md bg-danger-bg px-2 py-1.5 text-xs text-danger-fg">
-                  {view.error}
-                </p>
-              )}
-
-              {view.tools.length > 0 && (
-                <ul className="flex flex-col gap-1">
-                  {view.tools.map((tool) => (
-                    <li
-                      key={tool.name}
-                      className="flex items-center justify-between gap-2 rounded-md bg-surface px-2.5 py-1.5"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-mono text-xs text-fg">
-                          {tool.name}
-                        </p>
-                        <p className="truncate text-xs text-fg-muted">
-                          {tool.description}
-                        </p>
-                      </div>
-                      <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-xs text-fg-muted">
-                        <input
-                          type="checkbox"
-                          className="accent-accent"
-                          data-testid={`mcp-tool-toggle-${tool.name}`}
-                          checked={tool.enabled}
-                          disabled={view.overridden}
-                          onChange={(e) =>
-                            void toggleTool(
-                              tool.name,
-                              e.target.checked,
-                              view.source === "workspace"
-                            )
-                          }
-                        />
-                        {tool.enabled ? "已启用" : "已禁用"}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {view.status === "connected" && view.tools.length === 0 && (
-                <p className="text-xs text-fg-muted">
-                  已连接，但该 server 未提供任何工具
-                </p>
-              )}
+              </dialog>
             </li>
           );
         })}
@@ -928,12 +919,13 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
 
       {servers !== null && servers.length === 0 && !showForm && (
         <p className="rounded-lg bg-surface-muted px-4 py-6 text-center text-sm text-fg-muted">
-          还没有配置 MCP server，点击「添加 server」接入第三方工具生态
+          尚未配置 MCP 服务器，添加后即可使用外部工具。
         </p>
       )}
 
       {showForm && (
         <div
+          ref={scrollToForm}
           data-testid="mcp-server-form"
           className="flex flex-col gap-3 rounded-lg bg-surface-muted px-4 py-3"
         >
@@ -1110,6 +1102,118 @@ export function McpSettingsSection(props: { workspacePath?: string } = {}) {
             </button>
           </div>
         </div>
+      )}
+      <div
+        data-testid="mcp-secrets"
+        className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-4 text-sm [&>p]:w-full [&>p]:text-xs [&>p]:text-fg-muted [&_input]:rounded-md [&_input]:border [&_input]:border-line [&_input]:p-1.5 [&_button]:rounded-md [&_button]:bg-surface-muted [&_button]:px-3 [&_button]:py-1.5 [&_button:disabled]:opacity-50"
+      >
+        <h3>私有凭据</h3>
+        <p>
+          使用 {"${secret:NAME}"}{" "}
+          引用；仅在所属范围查找，工作区不会回退全局。保存后请重新检视并信任配置。
+        </p>
+        <label>
+          所属范围{" "}
+          <select
+            data-testid="mcp-secret-scope"
+            value={secretScope}
+            disabled={secretBusy}
+            onChange={(e) =>
+              setSecretScope(e.target.value as "global" | "workspace")
+            }
+          >
+            <option value="global">全局</option>
+            {props.workspacePath && (
+              <option value="workspace">当前工作区</option>
+            )}
+          </select>
+        </label>
+        <p data-testid="mcp-secret-owner">{secretPath ?? "全局"}</p>
+        {secretNames.map((name) => (
+          <div key={name} data-testid="mcp-secret-row">
+            <span>{name}：已保存（值已遮蔽）</span>
+            <button
+              data-testid="mcp-secret-edit"
+              disabled={secretBusy}
+              onClick={() => {
+                setSecretName(name);
+                setSecretValue("");
+              }}
+            >
+              更新
+            </button>
+            <button
+              data-testid="mcp-secret-delete"
+              disabled={secretBusy}
+              onClick={() => void changeSecret(true, name)}
+            >
+              删除
+            </button>
+          </div>
+        ))}
+        <label>
+          名称{" "}
+          <input
+            data-testid="mcp-secret-name"
+            value={secretName}
+            disabled={secretBusy}
+            autoComplete="off"
+            onChange={(e) => setSecretName(e.target.value)}
+          />
+        </label>
+        <label>
+          秘密值{" "}
+          <input
+            data-testid="mcp-secret-value"
+            type="password"
+            value={secretValue}
+            disabled={secretBusy}
+            autoComplete="new-password"
+            onChange={(e) => setSecretValue(e.target.value)}
+          />
+        </label>
+        <button
+          data-testid="mcp-secret-save"
+          disabled={secretBusy || !secretName || !secretValue}
+          onClick={() => void changeSecret()}
+        >
+          加密保存
+        </button>
+        {secretError && <p role="alert">{secretError}</p>}
+      </div>
+      {!timeoutLoaded && (
+        <div
+          role={timeoutMessageError ? "alert" : "status"}
+          className="text-sm text-fg-muted"
+        >
+          {timeoutMessageError ? (
+            <>
+              <p className="text-danger-fg">加载失败：{timeoutMessage}</p>
+              <button
+                type="button"
+                data-testid="mcp-timeout-settings-retry"
+                onClick={() => void refreshTimeouts()}
+                className="mt-2 rounded-md px-3 py-1 text-sm text-fg-muted hover:bg-hover hover:text-fg"
+              >
+                重试
+              </button>
+            </>
+          ) : (
+            "正在加载…"
+          )}
+        </div>
+      )}
+      {timeoutLoaded && (
+        <McpTimeoutSettingsBody
+          callTimeout={callTimeout}
+          connectTimeout={connectTimeout}
+          onCallInput={setCallTimeout}
+          onConnectInput={setConnectTimeout}
+          onSave={() => void saveTimeouts()}
+          saving={timeoutSaving}
+          message={timeoutMessage}
+          messageError={timeoutMessageError}
+        />
       )}
     </section>
   );

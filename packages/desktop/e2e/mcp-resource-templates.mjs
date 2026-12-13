@@ -313,10 +313,18 @@ try {
   await window.getByTestId("settings-open").click();
   await window.getByTestId("settings-category-integrations").click();
   await window
+    .locator('[data-testid="mcp-server-item"][data-server-name="docs"]')
+    .getByTestId("mcp-manage")
+    .click();
+  await window
     .getByTestId("mcp-server-item")
     .filter({ hasText: "docs" })
     .getByTestId("mcp-subscriptions-toggle")
     .uncheck();
+  await window
+    .locator('[data-testid="mcp-server-item"][data-server-name="docs"]')
+    .getByTestId("mcp-manage-close")
+    .click();
   await window.getByTestId("settings-back").click();
   await until(() =>
     era === "modern"

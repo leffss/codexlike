@@ -526,3 +526,26 @@ body {
 .terminal-xterm .xterm-selection {
   display: none;
 }
+
+/* MCP picker: independently scroll sources and results. */
+.mcp-sources {
+  @apply min-h-0 w-full border-r border-line bg-surface pr-2 text-xs;
+}
+.mcp-sources option {
+  @apply cursor-pointer truncate rounded-lg px-2 py-2.5 text-fg-muted hover:bg-hover;
+}
+.mcp-sources option:checked {
+  @apply bg-surface-muted font-medium text-fg;
+}
+.mcp-results {
+  @apply min-h-0 space-y-2 overflow-y-auto px-3 text-xs break-words;
+}
+.mcp-results button {
+  @apply rounded-lg bg-surface-muted px-3 py-2 hover:bg-hover disabled:opacity-50;
+}
+.mcp-results button[data-testid$="-select"] {
+  @apply block w-full bg-transparent text-left hover:bg-hover;
+}
+.mcp-results input {
+  @apply my-1 block w-full rounded-lg border border-line bg-surface px-2 py-1.5;
+}

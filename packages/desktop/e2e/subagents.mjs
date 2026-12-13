@@ -162,6 +162,7 @@ async function main() {
       .getByTestId("mcp-status-before_edit")
       .getByText("已连接")
       .waitFor({ timeout: 30_000 });
+    await window.getByTestId("mcp-manage").click();
     await window.getByTestId("mcp-edit").click();
     await window.getByTestId("mcp-form-name").fill("edited");
     await window.getByTestId("mcp-form-submit").click();

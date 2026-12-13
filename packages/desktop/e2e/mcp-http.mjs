@@ -78,6 +78,7 @@ try {
     ),
     "Headers encrypted on disk"
   );
+  await window.getByTestId("mcp-manage").click();
   await window.getByTestId("mcp-tool-toggle-mcp_remote_echo").uncheck();
   await window.getByText("已禁用").first().waitFor();
   await window.getByTestId("mcp-tool-toggle-mcp_remote_echo").check();

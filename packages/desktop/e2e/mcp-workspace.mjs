@@ -200,11 +200,15 @@ try {
     ).includes("被工作区覆盖"),
     "source override is visible"
   );
+  await localCard.getByTestId("mcp-manage").click();
   await localCard.getByTestId("mcp-tool-toggle-mcp_same_echo").uncheck();
+  await localCard.getByTestId("mcp-manage-close").click();
   await window.getByTestId("settings-back").click();
   await send(window, "disabled A", "workspace blocked");
   await openSettings(window);
+  await localCard.getByTestId("mcp-manage").click();
   await localCard.getByTestId("mcp-tool-toggle-mcp_same_echo").check();
+  await localCard.getByTestId("mcp-manage-close").click();
   await window.getByTestId("settings-back").click();
   expectedAvailable = true;
   await send(window, "trusted A", "workspace trusted complete");

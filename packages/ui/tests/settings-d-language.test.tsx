@@ -323,16 +323,19 @@ describe("D 语言：MCP 分区", () => {
     },
   ];
 
-  it("server 列表行为暖灰块，工具行为白卡、工具名不再借 accent", async () => {
+  it("服务器使用描边卡片，工具收进管理弹窗，工具名使用正文色", async () => {
     setupMcp(servers);
     render(<McpSettingsSection />);
     const items = await screen.findAllByTestId("mcp-server-item");
     for (const item of items) {
-      expect(item.className).toContain("bg-surface-muted");
-      expect(item.className).not.toContain("border-line");
-      expect(item.className).toContain("rounded-lg");
+      expect(item.className).toContain("bg-surface");
+      expect(item.className).toContain("border-line");
+      expect(item.className).toContain("rounded-xl");
+      expect(item.querySelector('[data-testid="mcp-manage"]')).toBeTruthy();
+      expect(item.querySelector("dialog")?.open).toBe(false);
     }
     const toggle = await screen.findByTestId("mcp-tool-toggle-read_file");
+    expect(toggle.closest("dialog")).not.toBeNull();
     const toolRow = toggle.closest("li");
     expect(toolRow).not.toBeNull();
     expect(toolRow!.className).toContain("bg-surface");
@@ -398,7 +401,7 @@ describe("D 语言：MCP 分区", () => {
   it("空状态去虚线框换暖灰块", async () => {
     setupMcp([]);
     render(<McpSettingsSection />);
-    const empty = await screen.findByText(/还没有配置 MCP server/);
+    const empty = await screen.findByText(/尚未配置 MCP 服务器/);
     expect(empty.className).not.toContain("border-dashed");
     expect(empty.className).toContain("bg-surface-muted");
   });

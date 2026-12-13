@@ -91,12 +91,14 @@ try {
     );
     return browsers()[index];
   }
+  await window.getByTestId("mcp-manage").click();
   await card.getByTestId("mcp-oauth-login").click();
   await fetch(await nextBrowser(0));
   await card
     .getByTestId("mcp-status-mixed")
     .getByText("已连接", { exact: true })
     .waitFor({ timeout: 30000 });
+  await window.getByTestId("mcp-manage-close").click();
   await window.getByTestId("settings-back").click();
   peer.expire();
   await prepareDraft(window, { approvalMode: "full-access" });

@@ -98,6 +98,7 @@ for (const era of ["modern", "legacy"]) {
       return browsers()[index];
     }
     let index = browsers().length;
+    await window.getByTestId("mcp-manage").click();
     await card.getByTestId("mcp-oauth-login").click();
     if (era !== "modern" || process.env.MCP_OAUTH_REAL_BROWSER !== "1")
       await fetch(await nextBrowser(index));
@@ -195,6 +196,7 @@ for (const era of ["modern", "legacy"]) {
       "OAuth identity is encrypted separately"
     );
 
+    await window.getByTestId("mcp-manage-close").click();
     await window.getByTestId("settings-back").click();
     async function start(text) {
       await prepareDraft(window, { approvalMode: "full-access" });
@@ -247,6 +249,7 @@ for (const era of ["modern", "legacy"]) {
       await window.getByTestId("settings-open").click();
       await window.getByTestId("settings-category-integrations").click();
       index = browsers().length;
+      await window.getByTestId("mcp-manage").click();
       await card.getByTestId("mcp-oauth-login").click();
       await fetch(await nextBrowser(index));
       await card.getByTestId("mcp-oauth-cancel").waitFor({ state: "hidden" });
@@ -254,6 +257,7 @@ for (const era of ["modern", "legacy"]) {
         .getByTestId("mcp-status-remote")
         .getByText("已连接", { exact: true })
         .waitFor();
+      await window.getByTestId("mcp-manage-close").click();
       await window.getByTestId("settings-back").click();
     }
 
@@ -323,6 +327,7 @@ for (const era of ["modern", "legacy"]) {
     await window.getByTestId("settings-open").click();
     await window.getByTestId("settings-category-integrations").click();
     index = browsers().length;
+    await window.getByTestId("mcp-manage").click();
     await card.getByTestId("mcp-oauth-login").click();
     await fetch(await nextBrowser(index));
     await card.getByTestId("mcp-oauth-cancel").waitFor({ state: "hidden" });
@@ -330,6 +335,7 @@ for (const era of ["modern", "legacy"]) {
       .getByTestId("mcp-status-remote")
       .getByText("已连接", { exact: true })
       .waitFor();
+    await window.getByTestId("mcp-manage-close").click();
     await window.getByTestId("settings-back").click();
     peer.expire();
     const browserCount = browsers().length;
@@ -390,6 +396,7 @@ for (const era of ["modern", "legacy"]) {
       browsers().length === browserCount && peer.calls() === beforePending + 1,
       "Restart restores credentials without opening a browser or replaying the interrupted call"
     );
+    await window.getByTestId("mcp-manage").click();
     await restoredCard.getByTestId("mcp-oauth-logout").click();
     await window.getByText("已退出「remote」", { exact: true }).waitFor();
     await restoredCard

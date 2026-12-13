@@ -156,7 +156,7 @@ const categoryOfSection = {
   终端执行: "执行环境",
   子代理: "执行环境",
   搜索源: "工具与集成",
-  "MCP servers": "工具与集成",
+  "MCP 服务器": "工具与集成",
 } as const;
 
 function openSection(name: keyof typeof categoryOfSection) {
@@ -189,7 +189,7 @@ afterEach(() => {
 });
 
 async function expectNoSaveUntilLoaded<T>(
-  name: "执行" | "终端执行" | "子代理" | "MCP servers" | "搜索源",
+  name: "执行" | "终端执行" | "子代理" | "MCP 服务器" | "搜索源",
   retryId: string,
   inputId: string,
   saveId: string,
@@ -282,7 +282,7 @@ describe("SettingsPage 初始读取失败与重试", () => {
     const api = setup();
     api.mcp.overview.mockRejectedValueOnce(new Error("MCP 列表读取失败"));
     render(<SettingsPage />);
-    const region = openSection("MCP servers");
+    const region = openSection("MCP 服务器");
     expect(await region.findByText(/MCP 列表读取失败/)).toBeTruthy();
     expect(
       (region.getByTestId("mcp-add-server") as HTMLButtonElement).disabled
@@ -322,7 +322,7 @@ describe("SettingsPage 初始读取失败与重试", () => {
       .mockResolvedValueOnce(agentSettings)
       .mockRejectedValueOnce(new Error("MCP 超时读取失败"));
     await expectNoSaveUntilLoaded(
-      "MCP servers",
+      "MCP 服务器",
       "mcp-timeout-settings-retry",
       "mcp-call-timeout-input",
       "mcp-timeout-settings-save",
@@ -402,7 +402,7 @@ describe("设置分类与搜索", () => {
     fireEvent.change(timeout, { target: { value: "39" } });
     expect(screen.getByRole("heading", { name: "工具与集成" })).toBeTruthy();
     openSection("执行");
-    openSection("MCP servers");
+    openSection("MCP 服务器");
     expect((timeout as HTMLInputElement).value).toBe("39");
 
     fireEvent.change(search, { target: { value: "没有这项设置" } });

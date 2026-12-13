@@ -53,6 +53,7 @@ try {
   await window.getByTestId("settings-back").click();
   await prepareDraft(window);
   await window.getByTestId("composer-input").fill("KEEP DRAFT");
+  await window.getByTestId("mcp-resources-open").click();
   await window.getByTestId("mcp-prompts-open").click();
   assert(
     (await window
@@ -76,10 +77,17 @@ try {
   await window.getByTestId("settings-category-integrations").click();
   await window.getByTestId("mcp-workspace-accept").click();
   await window.getByTestId("settings-back").click();
+  await window.getByTestId("mcp-resources-open").click();
   await window.getByTestId("mcp-prompts-open").click();
   await window
     .getByTestId("mcp-prompt-server")
     .selectOption({ label: "prompts · 工作区" });
+  await window.getByTestId("mcp-prompt-select").first().waitFor();
+  const picker = window.getByTestId("mcp-resource-picker");
+  const search = picker.getByRole("searchbox", { name: "搜索当前页" });
+  await search.fill("no-such-prompt-in-fixture");
+  await picker.getByText("当前页没有匹配项", { exact: true }).waitFor();
+  await search.clear();
   await window.getByTestId("mcp-prompt-select").first().waitFor();
   assert(
     !peer.requests.some((r) => r.rpc?.method === "prompts/get"),
@@ -144,6 +152,7 @@ try {
     provider.seenBodies.length === 0,
     "cancel in initial draft starts no model request"
   );
+  await window.getByTestId("mcp-resources-open").click();
   await window.getByTestId("mcp-prompts-open").click();
   await window
     .getByTestId("mcp-prompt-server")
@@ -177,6 +186,7 @@ try {
   );
   const modelCalls = provider.seenBodies.length;
   await window.getByTestId("composer-input").fill("KEEP EXISTING");
+  await window.getByTestId("mcp-resources-open").click();
   await window.getByTestId("mcp-prompts-open").click();
   await window
     .getByTestId("mcp-prompt-server")
@@ -203,8 +213,11 @@ try {
   );
   await window.getByTestId("settings-open").click();
   await window.getByTestId("settings-category-integrations").click();
+  await window.getByTestId("mcp-manage").click();
   await window.getByTestId("mcp-prompts-toggle").uncheck();
+  await window.getByTestId("mcp-manage-close").click();
   await window.getByTestId("settings-back").click();
+  await window.getByTestId("mcp-resources-open").click();
   await window.getByTestId("mcp-prompts-open").click();
   await window
     .getByTestId("mcp-prompt-server")

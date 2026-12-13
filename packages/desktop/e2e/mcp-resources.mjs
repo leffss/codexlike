@@ -266,7 +266,9 @@ try {
   );
   await window.getByTestId("settings-open").click();
   await window.getByTestId("settings-category-integrations").click();
+  await window.getByTestId("mcp-manage").click();
   await window.getByTestId("mcp-resources-toggle").uncheck();
+  await window.getByTestId("mcp-manage-close").click();
   await window.getByTestId("settings-back").click();
   const denied = await window.evaluate(async (id) => {
     const task = (await window.codexlike.tasks.list())[0];
