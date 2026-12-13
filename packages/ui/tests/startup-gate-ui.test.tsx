@@ -327,8 +327,8 @@ describe("入口文档 index.html 首帧静态启动加载页与同步主题注�
     expect(html).not.toContain("window-close");
 
     // 双主题底色、整页拖动、减少动态效果偏好
-    expect(html).toContain("#ffffff");
-    expect(html).toContain("#1f1e1c");
+    expect(html).toContain("#f7f8ff");
+    expect(html).toContain("#151524");
     expect(html).toContain("-webkit-app-region: drag");
     expect(html).toContain("prefers-reduced-motion: reduce");
   });

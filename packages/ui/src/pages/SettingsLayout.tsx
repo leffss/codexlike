@@ -3,24 +3,28 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 const categories = [
   {
     id: "app",
+    icon: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     title: "应用偏好",
     description: "调整界面外观、开机启动与托盘行为。",
     sections: ["appearance", "startup", "notifications"],
   },
   {
     id: "models",
+    icon: "M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5M12 12v10",
     title: "模型",
     description: "管理提供商接入配置、远端模型发现与连通性测试。",
     sections: ["models"],
   },
   {
     id: "execution",
+    icon: "M3 4h18v16H3zM7 9l3 3-3 3M12 15h5",
     title: "执行环境",
     description: "管理子代理模型与并发、任务执行上限、终端 Shell 与命令超时。",
     sections: ["subagents", "execution", "terminal"],
   },
   {
     id: "integrations",
+    icon: "M8 7v-5M16 7v-5M5 8h14v3a7 7 0 0 1-14 0zM12 18v4",
     title: "工具与集成",
     description: "配置网页搜索、MCP 服务器与调用超时。",
     sections: ["search", "mcp"],
@@ -119,7 +123,8 @@ function searchSettings(query: string): SearchHit[] {
   );
 }
 
-const surface = "h-full min-h-0 rounded-xl bg-canvas text-fg";
+const surface =
+  "h-full min-h-0 rounded-2xl border border-line bg-canvas text-fg";
 const focus =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -137,7 +142,7 @@ function CategorySections({
           key={id}
           data-settings-section={id}
           tabIndex={-1}
-          className="min-w-0 rounded-xl border border-line p-4 sm:p-5"
+          className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6"
         >
           {sections[id]}
         </div>
@@ -184,7 +189,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
       data-testid="settings-page"
       className={`${surface} grid grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:grid-cols-[248px_minmax(0,1fr)] sm:grid-rows-1`}
     >
-      <aside className="bg-surface-muted p-3 sm:p-5">
+      <aside className="border-line bg-surface p-3 sm:border-r sm:p-5">
         <h1 className="mb-2 px-2 text-lg font-semibold sm:mb-5 sm:text-xl">
           设置
         </h1>
@@ -202,7 +207,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
             aria-label="搜索设置"
             placeholder="搜索设置"
             value={query}
-            className={`${focus} w-full rounded-lg bg-surface py-2 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
+            className={`${focus} w-full rounded-xl bg-surface-muted py-2.5 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
             onChange={(event) => {
               setQuery(event.target.value);
               if (pane.current) pane.current.scrollTop = 0;
@@ -240,15 +245,28 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
               aria-current={
                 !searching && selected === category ? "true" : undefined
               }
-              className={`${focus} flex shrink-0 justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-fg" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
+              className={`${focus} flex shrink-0 items-center gap-3 rounded-xl px-3 py-3 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
               onClick={() => {
                 setQuery("");
                 setSelected(category);
                 if (pane.current) pane.current.scrollTop = 0;
               }}
             >
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                fill="none"
+              >
+                <path d={category.icon} />
+              </svg>
               {category.title}
-              <span aria-hidden="true" className="hidden sm:inline">
+              <span aria-hidden="true" className="ml-auto hidden sm:inline">
                 ›
               </span>
             </button>
@@ -259,7 +277,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
         <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-10 sm:pt-10">
           {searching ? (
             <>
-              <h2 className="text-2xl font-semibold tracking-tight">
+              <h2 className="text-3xl font-semibold tracking-tight">
                 搜索结果
               </h2>
               <p role="status" className="mt-2 mb-7 text-sm text-fg-muted">
@@ -298,7 +316,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
             </>
           ) : (
             <>
-              <h2 className="text-2xl font-semibold tracking-tight">
+              <h2 className="text-3xl font-semibold tracking-tight">
                 {selected.title}
               </h2>
               <p className="mt-2 mb-7 text-sm text-fg-muted">

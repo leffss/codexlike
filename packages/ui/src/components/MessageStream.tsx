@@ -1489,8 +1489,8 @@ function MessageBubble(props: {
         data-testid="message-user"
         // 限宽右对齐气泡（spec 用户故事 33）：相对限宽 85% 保护窄容器，
         // 绝对上限 36rem 防止内容列放宽后单段文本行长失控；
-        // D 设计语言：暖灰圆角块（10px、内距 10/14、行高 1.7）
-        className="ml-auto max-w-[min(85%,36rem)] rounded-[10px] bg-surface-muted px-3.5 py-2.5 text-sm leading-[1.7] whitespace-pre-wrap text-fg"
+
+        className="ml-auto max-w-[min(85%,36rem)] rounded-2xl rounded-br-sm bg-selected px-4 py-3 text-sm leading-[1.7] whitespace-pre-wrap text-fg"
       >
         {segment.content}
         {segment.mcpResources?.map((resource) => (

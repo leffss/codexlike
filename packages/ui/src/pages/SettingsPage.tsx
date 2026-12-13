@@ -82,38 +82,27 @@ function ThemeSettingsSection() {
         </p>
       </div>
 
-      <div
-        data-testid="theme-settings"
-        className="flex flex-col gap-3 rounded-lg bg-surface-muted px-4 py-3"
-      >
-        <div className="flex items-center gap-2">
+      <div data-testid="theme-settings" className="grid grid-cols-2 gap-4">
+        {(["light", "dark"] as const).map((name) => (
           <button
+            key={name}
             type="button"
-            data-testid="theme-option-light"
-            className={`rounded-md px-3 py-1.5 text-sm ${
-              theme === "light"
-                ? "bg-accent text-on-accent"
-                : "text-fg-muted hover:bg-hover hover:text-fg"
-            }`}
-            onClick={() => setTheme("light")}
+            data-testid={`theme-option-${name}`}
+            aria-pressed={theme === name}
+            onClick={() => setTheme(name)}
+            className={`rounded-xl p-2 text-sm ${theme === name ? "bg-accent text-on-accent" : "bg-surface-muted text-fg-muted hover:bg-hover hover:text-fg"}`}
           >
-            浅色{theme === "light" ? "（当前）" : ""}
+            <span
+              aria-hidden="true"
+              className={`theme-preview theme-preview-${name}`}
+            >
+              <span />
+            </span>
+            {name === "light" ? "浅色" : "深色"}
+            {theme === name ? "（当前）" : ""}
           </button>
-          <button
-            type="button"
-            data-testid="theme-option-dark"
-            className={`rounded-md px-3 py-1.5 text-sm ${
-              theme === "dark"
-                ? "bg-accent text-on-accent"
-                : "text-fg-muted hover:bg-hover hover:text-fg"
-            }`}
-            onClick={() => setTheme("dark")}
-          >
-            深色{theme === "dark" ? "（当前）" : ""}
-          </button>
-        </div>
+        ))}
       </div>
-
       <div
         data-testid="final-text-only-settings"
         className="flex flex-col gap-2 rounded-lg bg-surface-muted px-4 py-3"

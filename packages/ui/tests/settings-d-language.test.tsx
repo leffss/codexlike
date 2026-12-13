@@ -125,11 +125,10 @@ afterEach(() => {
 });
 
 describe("D 语言：SettingsPage 七分区", () => {
-  it("分区卡去边框换暖灰块（外观/托盘/执行/终端/子代理）", async () => {
+  it("分区卡使用次级表面（托盘/执行/终端/子代理）", async () => {
     setup();
     render(<SettingsPage />);
     for (const id of [
-      "theme-settings",
       "tray-settings",
       "execution-settings",
       "terminal-settings",
@@ -153,13 +152,17 @@ describe("D 语言：SettingsPage 七分区", () => {
     expectMutedCard(row!);
   });
 
-  it("主题选择：激活黑主张，未激活去边框 hover 暖灰", async () => {
+  it("星云主题预览：当前选项高亮且可识别", async () => {
     setup();
     render(<SettingsPage />);
     const light = await screen.findByTestId("theme-option-light");
+    expect(light.getAttribute("aria-pressed")).toBe("true");
+    expect(light.querySelector(".theme-preview-light")).not.toBeNull();
     expect(light.className).toContain("bg-accent");
     expect(light.className).toContain("text-on-accent");
     const dark = screen.getByTestId("theme-option-dark");
+    expect(dark.getAttribute("aria-pressed")).toBe("false");
+    expect(dark.querySelector(".theme-preview-dark")).not.toBeNull();
     expect(dark.className).not.toContain("border");
     expect(dark.className).toContain("hover:bg-hover");
   });

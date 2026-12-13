@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { TASKS } from "../src/dev/fixtures";
 // 新建任务居中起点页（票 01 骨架转正，ADR 0026 变体 A「决策台」）：
 // 草稿态主列整体替换为居中起点组件——工作区单独成卡、审批/模型/思考
 // 一级呈现、专属输入卡壳（圆形上箭头、空输入禁用）、无 Profile 引导卡。
@@ -446,4 +447,37 @@ describe("NewTaskStart 居中起点页", () => {
     expect(screen.getByTestId("composer-skill-tdd")).toBeTruthy();
     expect(props.onOpenSkills).toHaveBeenCalled();
   });
+});
+
+it("星云快捷提示只填入空草稿，不发送或覆盖已输入内容", () => {
+  const props = baseProps();
+  const { rerender } = render(<NewTaskStart {...props} />);
+  fireEvent.click(screen.getByText("审查代码"));
+  expect(props.onEditDraft).toHaveBeenCalledWith({
+    text: "请审查当前工作区的改动，重点关注",
+  });
+  expect(props.onSend).not.toHaveBeenCalled();
+  rerender(<NewTaskStart {...props} draft={baseDraft({ text: "正在输入" })} />);
+  expect(screen.queryByText("审查代码")).toBeNull();
+});
+it("最近任务限定当前项目，过滤已归档任务并打开选中的记录", () => {
+  const onOpenTask = vi.fn();
+  const tasks = TASKS.map((task, i) => ({
+    ...task,
+    projectId: i < 2 ? "p1" : "p2",
+    archivedAt: i === 1 ? task.createdAt : null,
+  }));
+  render(
+    <NewTaskStart
+      {...baseProps({
+        tasks,
+        onOpenTask,
+        draft: baseDraft({ projectId: "p1" }),
+      })}
+    />
+  );
+  expect(screen.queryByText("修复 e2e 剪贴板断言")).toBeNull();
+  expect(screen.queryByText("编写数据库迁移脚本")).toBeNull();
+  fireEvent.click(screen.getByText("重构主窗口布局"));
+  expect(onOpenTask).toHaveBeenCalledWith(TASKS[0]?.id);
 });

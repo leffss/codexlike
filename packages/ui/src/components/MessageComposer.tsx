@@ -263,7 +263,7 @@ export function MessageComposer(props: {
           px-4 仍以正文列为基准，队列条等内容列元素不外扩 */}
       <form
         data-testid="composer-card"
-        className="-mx-3 rounded-[10px] bg-surface-muted transition-shadow duration-150 ease-out focus-within:composer-focus-ring"
+        className="nebula-composer -mx-3 transition-shadow duration-150 ease-out focus-within:composer-focus-ring"
         onSubmit={(event) => {
           event.preventDefault();
           submit();

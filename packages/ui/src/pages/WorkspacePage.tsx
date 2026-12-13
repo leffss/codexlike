@@ -2596,13 +2596,13 @@ export function WorkspacePage(props: {
               卡片间距只由本行 gap 决定（4px） */}
           <div className="flex min-h-0 flex-1 gap-1">
             {/* 中列卡片：消息流 + 输入区同一张卡（右栏打开时与右栏卡并排） */}
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-line bg-canvas shadow-floating">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas">
               {/* 消息卡首行：任务标题 + 目录（左），打开目录 / 右栏开关 /
                   主题 / 设置 / 窗口按钮（右）。标题栏退役后这一行兼任窗口
                   拖动区；交互控件各自免拖。 */}
               <div
                 data-testid="workspace-topbar"
-                className="window-titlebar-drag flex h-10 shrink-0 items-center gap-2 border-b border-line px-3"
+                className="window-titlebar-drag flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4"
               >
                 {/* 任务标题（14px）与目录（12px mono）按基线对齐：
                       盒居中（items-center）会让 mono 小字抬眼 1.5px，
@@ -2651,6 +2651,8 @@ export function WorkspacePage(props: {
               </div>
               {draft ? (
                 <NewTaskStart
+                  tasks={tasks}
+                  onOpenTask={(id) => void openTask(id)}
                   resourcePicker={
                     <McpResourcePicker
                       key={draft.requestId}
@@ -2674,7 +2676,8 @@ export function WorkspacePage(props: {
                       disabled={draft.busy}
                     />
                   }
-                  draft={draft}
+                  // 切换项目时，等目标草稿载入后再允许输入，避免写入上一个项目。
+                  draft={loading ? { ...draft, busy: true } : draft}
                   project={draftProject}
                   projects={projects}
                   profiles={profiles}

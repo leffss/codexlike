@@ -1,3 +1,4 @@
+import type { TaskListItem } from "@codexlike/desktop/ipc";
 import { ComposerModeChip } from "./ComposerModeChip";
 import { type KeyboardEvent } from "react";
 import {
@@ -19,10 +20,10 @@ import { VoiceInputButton } from "./VoiceInputButton";
 
 /**
  * 新建任务居中起点页（ADR 0026 变体 A「决策台」，票 01 骨架转正）：
- * 草稿态主列整体替换为居中起点式布局——800px 居中列、垂直居中、纯起点
- * 留白；标题行右侧为项目归属选择器（票 02：可选某项目或不选，切换即
+ * 草稿态主列采用星云布局，居中展示输入卡与最近任务。
+ * 标题行右侧为项目归属选择器（票 02：可选某项目或不选，切换即
  * 切换入口，由上层走 startCreateTask 同语义恢复对应入口的持久草稿）；
- * 工作区单独成卡（项目任务：路径 + 本地/Worktree 切换；独立任务：专用
+ * 工作区位于输入卡顶部（项目任务：路径 + 本地/Worktree 切换；独立任务：专用
  * 目录文案 + 选择已有目录/回退）；审批/模型/思考一级呈现（技能不入一级：
  * 输入框 `$` 直调，placeholder 承载发现性）；专属输入卡壳（更大输入区、
  * 圆形上箭头发送按钮、空输入禁用）。
@@ -35,6 +36,8 @@ import { VoiceInputButton } from "./VoiceInputButton";
  * 替换为配置引导卡（spec 用户故事 10）。
  */
 export interface NewTaskStartProps {
+  tasks?: readonly TaskListItem[];
+  onOpenTask?: (id: string) => void;
   resourcePicker?: import("react").ReactNode;
   draft: NewTaskDraft;
   /** 当前归属解析结果（WorkspacePage 上提计算）：draft.projectId 命中的项目，独立任务为 null */
@@ -65,6 +68,101 @@ export interface NewTaskStartProps {
 /** 归属选择器中「不选项目（独立任务）」的值（ComposerSelect 值域为 string） */
 const STANDALONE_PROJECT_VALUE = "standalone";
 
+/** 静态曲线置于内容下方，不参与滚动和命中测试。 */
+const sky = (
+  <svg
+    aria-hidden="true"
+    className="nebula-sky"
+    viewBox="0 0 1200 460"
+    preserveAspectRatio="none"
+  >
+    <defs>
+      <linearGradient id="nebula-silk">
+        <stop stopColor="#5e6fff" />
+        <stop offset=".34" stopColor="#b197ff" />
+        <stop offset=".51" stopColor="#ffffff" stopOpacity=".2" />
+        <stop offset=".78" stopColor="#be65fc" />
+        <stop offset="1" stopColor="#ff93b1" />
+      </linearGradient>
+    </defs>
+    <g
+      fill="none"
+      stroke="url(#nebula-silk)"
+      strokeWidth="1.7"
+      strokeOpacity=".5"
+    >
+      {Array.from({ length: 80 }, (_, i) => (
+        <path
+          key={i}
+          d={`M-10 ${96 + i * 2.5}C220 ${380 - i * 4.3} 295 ${110 + i * 3.4} 540 302 S900 ${360 - i * 5.2} 1210 ${85 + i * 3}`}
+        />
+      ))}
+    </g>
+  </svg>
+);
+const prompts = [
+  [
+    "审查代码",
+    "请审查当前工作区的改动，重点关注",
+    "M7 6l-6 6 6 6M17 6l6 6-6 6M14 3l-4 18",
+  ],
+  [
+    "修复错误",
+    "请定位并修复以下错误：",
+    "M8 4h8v4H8zM6 8h12v7a6 6 0 0 1-12 0zM3 6l3 4m12 0 3-4M2 14h4m12 0h4M3 21l4-3m10 0 4 3",
+  ],
+  ["编写测试", "请为以下功能补充测试：", "M5 2h10l4 4v16H5zM8 13l3 3 5-6"],
+] as const;
+
+function RecentTasks({ tasks = [], onOpenTask, draft }: NewTaskStartProps) {
+  const recent = tasks
+    .filter(
+      (t) =>
+        t.archivedAt === null &&
+        (!draft.projectId || t.projectId === draft.projectId)
+    )
+    .sort((a, b) =>
+      (b.lastUsedAt ?? b.createdAt).localeCompare(a.lastUsedAt ?? a.createdAt)
+    )
+    .slice(0, 3);
+  if (!recent.length || !onOpenTask) return null;
+  return (
+    <section className="mt-8">
+      <h2 className="mb-2 text-sm font-semibold">最近任务</h2>
+      {recent.map((t) => (
+        <button
+          key={t.id}
+          type="button"
+          disabled={draft.busy}
+          onClick={() => onOpenTask(t.id)}
+          className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-hover"
+        >
+          <svg
+            aria-hidden="true"
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            className="text-accent"
+            stroke="currentColor"
+            strokeWidth="1.7"
+            fill="none"
+          >
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 6v6l4 2" />
+          </svg>
+          <span className="min-w-0 flex-1 truncate">{t.title}</span>
+          <time
+            className="text-xs text-fg-muted"
+            dateTime={t.lastUsedAt ?? t.createdAt}
+          >
+            {new Date(t.lastUsedAt ?? t.createdAt).toLocaleDateString("zh-CN")}
+          </time>
+          <span aria-hidden="true">›</span>
+        </button>
+      ))}
+    </section>
+  );
+}
 export function NewTaskStart(props: NewTaskStartProps) {
   const { draft, projects, project } = props;
   const isStandalone = draft.projectId === null;
@@ -75,8 +173,9 @@ export function NewTaskStart(props: NewTaskStartProps) {
     return (
       <div
         data-testid="new-task-start"
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+        className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
       >
+        {sky}
         <div className="mx-auto flex min-h-full w-full max-w-md flex-1 items-center justify-center px-6 py-12">
           <div
             data-testid="draft-empty-start"
@@ -107,107 +206,138 @@ export function NewTaskStart(props: NewTaskStartProps) {
   return (
     <div
       data-testid="new-task-start"
-      className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+      className="relative isolate flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
     >
-      <div className="mx-auto flex min-h-full w-full max-w-[800px] flex-1 items-center justify-center px-6 py-12">
+      {sky}
+      <div className="m-auto w-full max-w-[800px] px-2 py-8">
         <div className="w-full">
-          {/* 标题行：左「新建任务」，右侧项目归属选择器（票 02：切换归属 =
-              切换入口——选择即回调 onSwitchProject，由上层恢复对应入口的
-              持久草稿；busy（首条发送中）不可切） */}
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <h1 className="text-lg font-semibold text-fg">新建任务</h1>
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="shrink-0 text-xs text-fg-subtle">项目</span>
-              <ComposerSelect
-                testId="draft-project-select"
-                label="项目"
-                value={draft.projectId ?? STANDALONE_PROJECT_VALUE}
-                disabled={draft.busy}
-                options={[
-                  {
-                    value: STANDALONE_PROJECT_VALUE,
-                    label: "不选项目（独立任务）",
-                    title: "不选项目，作为独立任务创建",
-                  },
-                  ...projects.map((item) => ({
-                    value: item.id,
-                    label: item.name,
-                    title: item.workspacePath,
-                  })),
-                ]}
-                onSelect={(value) =>
-                  props.onSwitchProject(
-                    value === STANDALONE_PROJECT_VALUE ? null : value
-                  )
-                }
-                className="max-w-[320px]"
-              />
-            </div>
+          <div className="mb-6 text-center">
+            <svg
+              className="mx-auto mb-2 text-accent"
+              aria-hidden="true"
+              width="38"
+              height="38"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              viewBox="0 0 24 24"
+            >
+              <path d="M10 3Q9 12 1 13q8 1 9 9 1-8 9-9-8-1-9-10M19 1v7M15.5 4.5h7" />
+            </svg>
+            <h1 className="text-[clamp(24px,3vw,38px)] font-bold tracking-tight">
+              今天想构建什么？
+            </h1>
           </div>
-
-          {/* 工作区卡（最重决策项，单独成卡）：D 语言暖灰 callout 块（ADR 0028） */}
-          <div
-            data-testid="draft-workspace-info"
-            className="mb-3 rounded-[10px] bg-surface-muted p-3.5"
-          >
-            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-fg-muted">
-              <span aria-hidden="true">📁</span> 工作区
-              {!isStandalone &&
-                (draft.workspaceMode ?? "local") === "worktree" && (
-                  <span className="text-fg-subtle">
-                    来源目录，发送后使用隔离工作区
-                  </span>
-                )}
-            </div>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <span
-                data-testid="workspace-path"
-                title={workspacePath ?? undefined}
-                className="min-w-0 break-all font-mono text-xs text-fg"
-              >
-                {workspacePath ?? "应用专用持久目录（发送第一条消息后分配）"}
+          <div className="nebula-composer p-[15px]">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-accent">
+                新建任务
               </span>
-              {!isStandalone && (
-                <WorkspaceModeSelector
-                  mode={draft.workspaceMode ?? "local"}
-                  busy={draft.busy}
-                  onModeChange={(workspaceMode) => {
-                    if (!draft.busy)
-                      props.onEditDraft({ workspaceMode, error: null });
-                  }}
-                />
-              )}
-              {/* 独立任务：专用持久目录为默认，可选择已有目录并回退（无 Worktree） */}
-              {isStandalone && !draft.workspacePath && (
-                <button
-                  type="button"
-                  data-testid="draft-select-workspace"
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-xs text-fg-subtle">项目</span>
+                <ComposerSelect
+                  testId="draft-project-select"
+                  label="项目"
+                  value={draft.projectId ?? STANDALONE_PROJECT_VALUE}
                   disabled={draft.busy}
-                  onClick={props.onSelectWorkspace}
-                  className="shrink-0 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  选择已有目录
-                </button>
-              )}
-              {isStandalone && draft.workspacePath && (
-                <button
-                  type="button"
-                  data-testid="draft-managed-workspace"
-                  disabled={draft.busy}
-                  onClick={() =>
-                    props.onEditDraft({ workspacePath: undefined })
+                  options={[
+                    {
+                      value: STANDALONE_PROJECT_VALUE,
+                      label: "不选项目（独立任务）",
+                      title: "不选项目，作为独立任务创建",
+                    },
+                    ...projects.map((item) => ({
+                      value: item.id,
+                      label: item.name,
+                      title: item.workspacePath,
+                    })),
+                  ]}
+                  onSelect={(value) =>
+                    props.onSwitchProject(
+                      value === STANDALONE_PROJECT_VALUE ? null : value
+                    )
                   }
-                  className="shrink-0 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  使用专用目录
-                </button>
-              )}
+                  className="max-w-[320px]"
+                />
+              </div>
             </div>
-          </div>
 
-          {/* 专属输入卡壳：更大输入区 + 圆形上箭头发送按钮（composer 同款）；
+            <div
+              data-testid="draft-workspace-info"
+              className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line pb-3"
+            >
+              <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+                <svg
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  fill="none"
+                >
+                  <path d="M2 5h8l3 3h9v12H2z" />
+                </svg>{" "}
+                工作区
+                {!isStandalone &&
+                  (draft.workspaceMode ?? "local") === "worktree" && (
+                    <span className="text-fg-subtle">
+                      来源目录，发送后使用隔离工作区
+                    </span>
+                  )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <span
+                  data-testid="workspace-path"
+                  title={workspacePath ?? undefined}
+                  className="min-w-0 break-all font-mono text-xs text-fg"
+                >
+                  {workspacePath ?? "应用专用持久目录（发送第一条消息后分配）"}
+                </span>
+                {!isStandalone && (
+                  <WorkspaceModeSelector
+                    mode={draft.workspaceMode ?? "local"}
+                    busy={draft.busy}
+                    onModeChange={(workspaceMode) => {
+                      if (!draft.busy)
+                        props.onEditDraft({ workspaceMode, error: null });
+                    }}
+                  />
+                )}
+                {/* 独立任务：专用持久目录为默认，可选择已有目录并回退（无 Worktree） */}
+                {isStandalone && !draft.workspacePath && (
+                  <button
+                    type="button"
+                    data-testid="draft-select-workspace"
+                    disabled={draft.busy}
+                    onClick={props.onSelectWorkspace}
+                    className="shrink-0 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    选择已有目录
+                  </button>
+                )}
+                {isStandalone && draft.workspacePath && (
+                  <button
+                    type="button"
+                    data-testid="draft-managed-workspace"
+                    disabled={draft.busy}
+                    onClick={() =>
+                      props.onEditDraft({ workspacePath: undefined })
+                    }
+                    className="shrink-0 rounded-md px-2 py-1 text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    使用专用目录
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* 专属输入卡壳：更大输入区 + 圆形上箭头发送按钮（composer 同款）；
               `/`·`@`·`$` 菜单复用 composer 系子件与 lib */}
-          <StartComposer {...props} />
+            <StartComposer {...props} />
+          </div>
+          <RecentTasks {...props} />
         </div>
       </div>
     </div>
@@ -275,7 +405,7 @@ function StartComposer(props: NewTaskStartProps) {
   const composer = (
     <form
       data-testid="new-task-composer"
-      className="rounded-xl bg-surface-muted px-4 pt-3.5 pb-4 transition-shadow duration-150 ease-out focus-within:composer-focus-ring"
+      className="rounded-xl"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -308,8 +438,8 @@ function StartComposer(props: NewTaskStartProps) {
           }}
           onKeyDown={onKeyDown}
           placeholder="描述这个任务要做什么…（/ 命令 · @ 文件 · $ 技能）"
-          rows={5}
-          className="min-h-[110px] w-full resize-y bg-transparent px-1 text-sm leading-[1.7] text-fg placeholder:text-fg-subtle focus:outline-none"
+          rows={4}
+          className="min-h-[84px] w-full resize-y bg-transparent px-1 text-sm leading-[1.7] text-fg placeholder:text-fg-subtle focus:outline-none"
         />
       </div>
       {draft.error && (
@@ -322,7 +452,62 @@ function StartComposer(props: NewTaskStartProps) {
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
-        <span className="text-xs text-fg-subtle">发送第一条消息后创建任务</span>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="inline-flex min-w-0 items-center gap-2">
+            {props.resourcePicker}
+            <ComposerShortcuts
+              disabled={draft.busy}
+              computerUseAvailable={computerUseAvailable}
+              onPlan={
+                mode === "goal"
+                  ? undefined
+                  : () => props.onEditDraft({ collaborationMode: "plan" })
+              }
+              onInsert={insertShortcut}
+            />
+            <ComposerSelect
+              testId="approval-mode-select"
+              className="min-w-0 shrink"
+              label="审批模式"
+              value={draft.approvalMode}
+              disabled={draft.busy}
+              options={APPROVAL_MODE_OPTIONS}
+              onSelect={props.onSelectApprovalMode}
+              renderIcon={(mode) => (
+                <ApprovalModeIcon
+                  mode={mode}
+                  className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
+                />
+              )}
+            />
+            {mode && (
+              <ComposerModeChip
+                mode={mode}
+                disabled={draft.busy}
+                onClose={
+                  mode === "plan"
+                    ? () => props.onEditDraft({ collaborationMode: "default" })
+                    : clearGoalDraft
+                }
+              />
+            )}
+          </div>
+          <ModelThinkingSelect
+            className="min-w-0 max-w-56 shrink"
+            profiles={props.profiles}
+            selectedProfileId={draft.providerProfileId}
+            selectedModel={draft.model}
+            thinkingEffort={draft.thinkingEffort}
+            disabled={draft.busy}
+            onSelectModel={(providerProfileId, model) =>
+              props.onEditDraft({ providerProfileId, model })
+            }
+            onSelectThinkingEffort={(thinkingEffort) =>
+              props.onEditDraft({ thinkingEffort })
+            }
+          />
+        </div>
+
         <div className="flex items-center gap-2">
           <VoiceInputButton
             disabled={draft.busy}
@@ -347,66 +532,38 @@ function StartComposer(props: NewTaskStartProps) {
 
   return (
     <>
-      {/* 决策行：审批 + 模型与思考统一选择器（ADR 0024 呈现修订）一级呈现
-              （技能不入一级——输入框 `$` 直调，placeholder 承载发现性）。
-              min-w-0：允许长模型名随容器收缩不横向撑出（任务态 composer 同款） */}
-      <div className="mb-5 flex min-w-0 flex-wrap items-center gap-2">
-        <div className="inline-flex min-w-0 items-center gap-2">
-          {props.resourcePicker}
-          <ComposerShortcuts
-            disabled={draft.busy}
-            computerUseAvailable={computerUseAvailable}
-            onPlan={
-              mode === "goal"
-                ? undefined
-                : () => props.onEditDraft({ collaborationMode: "plan" })
-            }
-            onInsert={insertShortcut}
-          />
-          <ComposerSelect
-            testId="approval-mode-select"
-            className="min-w-0 shrink"
-            label="审批模式"
-            value={draft.approvalMode}
-            disabled={draft.busy}
-            options={APPROVAL_MODE_OPTIONS}
-            onSelect={props.onSelectApprovalMode}
-            renderIcon={(mode) => (
-              <ApprovalModeIcon
-                mode={mode}
-                className={`h-3 w-3 ${mode === "full-access" ? "text-warn-fg" : ""}`}
-              />
-            )}
-          />
-          {mode && (
-            <ComposerModeChip
-              mode={mode}
-              disabled={draft.busy}
-              onClose={
-                mode === "plan"
-                  ? () => props.onEditDraft({ collaborationMode: "default" })
-                  : clearGoalDraft
-              }
-            />
-          )}
-        </div>
-        <ModelThinkingSelect
-          className="min-w-0 max-w-56 shrink"
-          profiles={props.profiles}
-          selectedProfileId={draft.providerProfileId}
-          selectedModel={draft.model}
-          thinkingEffort={draft.thinkingEffort}
-          disabled={draft.busy}
-          onSelectModel={(providerProfileId, model) =>
-            props.onEditDraft({ providerProfileId, model })
-          }
-          onSelectThinkingEffort={(thinkingEffort) =>
-            props.onEditDraft({ thinkingEffort })
-          }
-        />
-      </div>
-
       {composer}
+      {!value && !draft.text && !draft.busy && (
+        <div className="mt-3 flex flex-wrap justify-center gap-2 border-t border-line pt-3">
+          {prompts.map(([label, text, path]) => (
+            <button
+              type="button"
+              key={label}
+              className="flex items-center gap-2 rounded-xl bg-surface-muted px-3 py-2 text-xs text-fg-muted hover:bg-selected hover:text-accent"
+              onClick={() => {
+                commitText(text, text.length);
+                textareaRef.current?.focus();
+              }}
+            >
+              <svg
+                width="16"
+                height="16"
+                className="text-accent"
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d={path} />
+              </svg>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </>
   );
 }

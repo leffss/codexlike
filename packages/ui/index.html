@@ -60,15 +60,15 @@
     <style>
       /* 首帧静态启动加载页内联样式（ADR 0046）：脚本与 styles.css 到达前即可完整绘制 */
       [data-theme="light"] {
-        --startup-bg: #ffffff;
-        --startup-fg: #37352f;
+        --startup-bg: #f7f8ff;
+        --startup-fg: #202039;
         --startup-track: rgba(55, 53, 47, 0.1);
         --startup-bar: rgba(55, 53, 47, 0.55);
       }
 
       [data-theme="dark"] {
-        --startup-bg: #1f1e1c;
-        --startup-fg: #e6e4df;
+        --startup-bg: #151524;
+        --startup-fg: #eeeeff;
         --startup-track: rgba(230, 228, 223, 0.12);
         --startup-bar: rgba(230, 228, 223, 0.65);
       }
@@ -81,8 +81,8 @@
       }
 
       body {
-        background-color: var(--startup-bg, #ffffff);
-        color: var(--startup-fg, #37352f);
+        background-color: var(--startup-bg, #f7f8ff);
+        color: var(--startup-fg, #202039);
         font-family:
           "Segoe UI",
           "Microsoft YaHei",
@@ -99,8 +99,8 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        background-color: var(--startup-bg, #ffffff);
-        color: var(--startup-fg, #37352f);
+        background-color: var(--startup-bg, #f7f8ff);
+        color: var(--startup-fg, #202039);
         -webkit-app-region: drag;
         user-select: none;
         opacity: 1;

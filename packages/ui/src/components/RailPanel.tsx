@@ -231,7 +231,7 @@ export function RailPanel(props: {
             onClick={() => selectTab("changes")}
             className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
               tab === "changes"
-                ? "bg-surface-muted font-semibold text-fg"
+                ? "bg-selected font-semibold text-accent"
                 : "text-fg-muted hover:bg-hover hover:text-fg"
             }`}
           >
@@ -271,7 +271,7 @@ export function RailPanel(props: {
             onClick={() => selectTab("subagents")}
             className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
               tab === "subagents"
-                ? "bg-surface-muted font-semibold text-fg"
+                ? "bg-selected font-semibold text-accent"
                 : "text-fg-muted hover:bg-hover hover:text-fg"
             }`}
           >
@@ -308,7 +308,7 @@ export function RailPanel(props: {
             onClick={() => selectTab("terminals")}
             className={`window-no-drag shrink-0 rounded-md px-2.5 py-[5px] text-xs ${
               tab === "terminals"
-                ? "bg-surface-muted font-semibold text-fg"
+                ? "bg-selected font-semibold text-accent"
                 : "text-fg-muted hover:bg-hover hover:text-fg"
             }`}
           >
@@ -365,7 +365,7 @@ export function RailPanel(props: {
         aria-label="检视右栏"
         data-testid="rail-panel"
         style={{ width: railWidth }}
-        className="flex shrink-0 flex-col rounded-xl border border-line bg-canvas text-sm shadow-floating"
+        className="flex shrink-0 flex-col rounded-2xl border border-line bg-surface text-sm"
       >
         {/* tab 行：去描边按钮，激活 = 暖灰底 + 字重 600（D 语言，非描边
             胶囊）。与消息卡首行同高（h-10）同内距（px-3）：右栏开合时窗口
@@ -425,7 +425,7 @@ export function RailPanel(props: {
                     }}
                     className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs ${
                       tab === item.key
-                        ? "bg-surface-muted font-semibold text-fg"
+                        ? "bg-selected font-semibold text-accent"
                         : "text-fg-muted hover:bg-hover hover:text-fg"
                     }`}
                   >

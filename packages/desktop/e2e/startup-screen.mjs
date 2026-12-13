@@ -3,7 +3,7 @@
 // ② 慢主进程装配（复用 fake-mcp-server.mjs 的 hold/release 确定性门控）：MCP 连接阻塞期间主窗口已可见并停留在极简启动加载页（仅 CodexLike 字标 + 图标 + 动效，无窗口控制按钮、无阶段文案、整页可拖动），放行后自动淡出进入工作台且 MCP 工具立即可用
 // ③ 加载期中途关闭：慢启动未就绪时关闭窗口直接退出进程（code=0），不隐藏驻留托盘，且回收在途 MCP 子进程
 // ④ 开机静默启动（--hidden）：窗口全程保持隐藏、不触发延迟最大化，后台装配完成后静默卸载加载层
-// ⑤ 深色主题空缓存首帧：清空 electron-user-data 后仅凭 theme-settings.json 启动，加载页首帧与原生窗口底色均为深色暖灰 #1f1e1c，无浅色闪白
+// ⑤ 深色主题空缓存首帧：清空 electron-user-data 后仅凭 theme-settings.json 启动，加载页首帧与原生窗口底色均为靛灰 #151524，无浅色闪白
 // ⑥ 致命初始化失败：预置同名目录阻塞 SQLite 打开，加载页原地切为错误态展示可读原因与不可拖动的「关闭应用」按钮，点击后进程干净退出
 // 运行：pnpm --filter @codexlike/desktop run test:e2e:startup-screen（需先全仓 build）。
 import {
@@ -245,8 +245,8 @@ async function testNormalColdStart() {
     assert(snap.visible, "正常冷启动应立即显示主窗口");
     assertBoundsNear(snap.bounds, savedBounds, "正常冷启动窗口尺寸与位置");
     assert(
-      normalizeHexRgb(snap.backgroundColor) === "#ffffff",
-      `浅色默认窗口底色应为 #ffffff，实际 ${snap.backgroundColor}`
+      normalizeHexRgb(snap.backgroundColor) === "#f7f8ff",
+      `浅色默认窗口底色应为 #f7f8ff，实际 ${snap.backgroundColor}`
     );
 
     // 启动加载页自动淡出卸载，不残留遮罩或 inert
@@ -484,8 +484,8 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
 
     const darkSnap = await mainWindowSnapshot(app);
     assert(
-      normalizeHexRgb(darkSnap.backgroundColor) === "#1f1e1c",
-      `深色主题原生窗口底色应为 #1f1e1c，实际 ${darkSnap.backgroundColor}`
+      normalizeHexRgb(darkSnap.backgroundColor) === "#151524",
+      `深色主题原生窗口底色应为 #151524，实际 ${darkSnap.backgroundColor}`
     );
     assert(
       darkSnap.themeSource === "dark",
@@ -506,10 +506,10 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     assert(
       darkVisual.initialTheme === "dark" &&
         darkVisual.datasetTheme === "dark" &&
-        darkVisual.bodyBg === "rgb(31, 30, 28)" &&
-        darkVisual.overlayBg === "rgb(31, 30, 28)" &&
-        darkVisual.wordmarkColor === "rgb(230, 228, 223)",
-      `空缓存深色启动首帧应全程暖深灰（无浅色闪白），实际 ${JSON.stringify(darkVisual)}`
+        darkVisual.bodyBg === "rgb(21, 21, 36)" &&
+        darkVisual.overlayBg === "rgb(21, 21, 36)" &&
+        darkVisual.wordmarkColor === "rgb(238, 238, 255)",
+      `空缓存深色启动首帧应全程靛灰（无浅色闪白），实际 ${JSON.stringify(darkVisual)}`
     );
 
     writeFileSync(join(lifecycleDir, "release"), "release");
@@ -530,7 +530,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     await closeApp(app);
     app = null;
     console.log(
-      "[e2e] 启动加载页 ⑤ 深色主题空缓存首帧（原生底色 + 渲染首帧暖深灰无闪白）：OK"
+      "[e2e] 启动加载页 ⑤ 深色主题空缓存首帧（原生底色 + 渲染首帧靛灰无闪白）：OK"
     );
   } finally {
     await closeApp(app).catch(() => {});

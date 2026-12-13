@@ -397,8 +397,7 @@ export function TaskSidebar(props: {
         data-task-id={task.id}
         className={`group/task relative mt-0.5 flex items-center rounded-md ${
           task.id === props.currentId
-            ? /* 当前任务 = 暖灰底 + 字重（非彩色胶囊，D 语言选中语汇） */
-              "bg-selected font-medium text-fg"
+            ? "bg-selected font-medium text-accent"
             : "text-fg-muted hover:bg-hover hover:text-fg"
         }`}
         onContextMenu={(event) => {
@@ -736,7 +735,7 @@ export function TaskSidebar(props: {
       ref={layoutRef}
       aria-label="任务列表"
       style={{ width: sidebarWidth }}
-      className="relative flex shrink-0 flex-col"
+      className="relative flex shrink-0 flex-col rounded-2xl border border-line bg-surface"
     >
       {menu && menuTask && (
         <TaskContextMenu
@@ -807,9 +806,9 @@ export function TaskSidebar(props: {
             alt=""
             aria-hidden="true"
             data-testid="app-mark"
-            className="h-5 w-5 shrink-0 rounded-[5px]"
+            className="h-7 w-7 shrink-0 rounded-lg"
           />
-          <span className="truncate text-sm font-semibold tracking-wide text-fg">
+          <span className="truncate text-base font-bold tracking-tight text-fg">
             CodexLike
           </span>
         </div>
@@ -830,28 +829,28 @@ export function TaskSidebar(props: {
           >
             <FolderPlusIcon />
           </button>
-          {/* 单一「新建任务」按钮：直达新建任务页（独立入口语境，
-              归属在页面内选——ADR 0026 顶栏菜单退役，单击不再弹菜单） */}
-          <button
-            type="button"
-            data-testid="new-task"
-            disabled={props.creating}
-            title="新建任务"
-            aria-label="新建任务"
-            className="flex h-7 w-7 items-center justify-center rounded-md bg-accent text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
-            onClick={() => props.onCreate()}
-          >
-            <PlusIcon />
-          </button>
         </div>
       </div>
+      {/* 单一「新建任务」按钮：直达新建任务页（独立入口语境，
+              归属在页面内选——ADR 0026 顶栏菜单退役，单击不再弹菜单） */}
+      <button
+        type="button"
+        data-testid="new-task"
+        disabled={props.creating}
+        title="新建任务"
+        aria-label="新建任务"
+        className="mx-3 mt-2 mb-4 flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-accent text-sm font-medium shadow-[0_5px_16px_var(--selected)] text-on-accent hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+        onClick={() => props.onCreate()}
+      >
+        <PlusIcon /> 新建任务
+      </button>
 
       {groups.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-4">
           <p className="text-center text-xs text-fg-subtle">
             暂无任务
             <br />
-            点右上角 + 新建任务，首次发送才建立工作区
+            点击上方「新建任务」，首次发送才建立工作区
           </p>
         </div>
       ) : (
