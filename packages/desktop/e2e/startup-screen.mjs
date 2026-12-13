@@ -372,7 +372,7 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
     app = slow.app;
     let window = slow.window;
 
-    const mcpPid = await waitForMcpListingPid(lifecycleDir);
+    await waitForMcpListingPid(lifecycleDir);
     const snapDuringBoot = await mainWindowSnapshot(app);
     assert(snapDuringBoot.visible, "慢启动期间主窗口应已提前可见");
     assertBoundsNear(snapDuringBoot.bounds, savedBounds, "慢启动提前显窗尺寸");
@@ -413,10 +413,17 @@ async function testSlowBootEarlyCloseAndDarkFirstFrame() {
       .first();
     await echoCard.waitFor({ timeout: 10_000 });
     await echoCard.getByTestId("tool-call-toggle").click();
-    await echoCard
+    const executionPidText = await echoCard
       .getByTestId("tool-call-output")
-      .getByText(`pid: ${mcpPid}`)
-      .waitFor({ timeout: 10_000 });
+      .getByText(/pid: \d+/)
+      .innerText({ timeout: 10_000 });
+    // Legacy calls use an executor-owned session, separate from discovery.
+    const executionPid = Number(/pid: (\d+)/.exec(executionPidText)?.[1]);
+    assert(isPidAlive(executionPid), "工具应由仍存活的真实 MCP 进程执行");
+    assert(
+      readdirSync(lifecycleDir).includes(`${executionPid}.started`),
+      "执行进程必须来自同一 MCP 夹具"
+    );
 
     await closeApp(app);
     app = null;
