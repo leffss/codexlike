@@ -1,3 +1,4 @@
+import { restoreHostViewIdentity } from "./host-view-identity";
 import { watch, type FSWatcher } from "node:fs";
 import {
   createMcpResourceService,
@@ -262,41 +263,7 @@ export function createMcpService(options: {
   // Restore only host-authored identities after content redaction.
   function redactView<T>(value: T): T {
     const redacted = redactContent(value);
-    const restore = (original: unknown, target: unknown) => {
-      if (
-        !original ||
-        !target ||
-        typeof original !== "object" ||
-        typeof target !== "object"
-      )
-        return;
-      const source = original as Record<string, unknown>,
-        result = target as Record<string, unknown>;
-      for (const key of ["workspacePath", "digest"])
-        if (key in source) result[key] = source[key];
-      if (source.config && result.config) {
-        const config = source.config as Record<string, unknown>,
-          display = result.config as Record<string, unknown>;
-        for (const key of ["id", "name", "cwd"])
-          if (key in config) display[key] = config[key];
-      }
-      for (const key of ["servers", "tools"]) {
-        if (Array.isArray(source[key]) && Array.isArray(result[key])) {
-          (source[key] as Record<string, unknown>[]).forEach((item, index) => {
-            const displayed = (result[key] as Record<string, unknown>[])[
-              index
-            ]!;
-            for (const field of key === "servers"
-              ? ["id", "name"]
-              : ["serverId", "serverName", "originalName", "name"])
-              if (field in item) displayed[field] = item[field];
-            restore(item, displayed);
-          });
-        }
-      }
-      if (source.workspace) restore(source.workspace, result.workspace);
-    };
-    restore(value, redacted);
+    restoreHostViewIdentity(value, redacted);
     return redacted;
   }
   function safeSchemaKeys(value: unknown, path?: string): boolean {
@@ -367,10 +334,10 @@ export function createMcpService(options: {
   }
 
   const unsubscribeOAuthIdentity = options.oauth?.onIdentityReplaced(
-    (scope, config) => {
+    (scope, config, continuationOwner) => {
       const selected =
         scope === "global" ? manager : workspaces.get(scope)?.manager;
-      if (selected) void selected.retire(config.id);
+      if (selected) void selected.retire(config.id, continuationOwner);
       notify();
     }
   );

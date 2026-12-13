@@ -164,3 +164,18 @@
   "limitations": "Only anonymous modern HTTP tool discovery and one read-only search per service. Real OAuth, legacy, resources/prompts operations, subscriptions, binary and form/url elicitation are unverified; local fixtures cover them separately."
 }
 ```
+
+## 独立审查修复后的最终应用复验
+
+原06:41:17验收与原JSON保留。2026-12-13 **07:40:13 Asia/Shanghai**（`2026-12-12T23:40:13.590Z`），产品修复基线 `1f97f75f800bbeddc5cec7de4a8ff78ff37beb2b`，正常完整hook41165与字面全仓build3842均exit0。用同一现有脚本在最终生产Electron bundle再执行一次，两服务各重新发现当场schemas并各做一次只读search；进程50429实际exit0。后续仅E2E夹具/文档提交，不改变被验收的产品源码。
+
+最终 `main.cjs` SHA-256：`35a05d0443bf9446e266355da5ed68e48d66a587d6a1c04a35dd6bcad09323a2`。
+
+| 服务                     | 实际协议/认证                                      | 一次只读工具请求                                                      | 模型收到的结果              | 结果SHA-256                                                        |
+| ------------------------ | -------------------------------------------------- | --------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------ |
+| Cloudflare Documentation | modern 2026-07-28；匿名，无Headers/账号/注册/OAuth | `search_cloudflare_documentation`，`Cloudflare Workers fetch handler` | 5187 bytes，成功，含文档URL | `c457322ba67dc577b01f41d186ab2a1ea8932a177be39771e1ce83ddbac672ab` |
+| Microsoft Learn          | modern 2026-07-28；匿名，无Headers/账号/注册/OAuth | `microsoft_docs_search`，`Azure Functions HTTP trigger`               | 5651 bytes，成功，含文档URL | `3b9a6c39750b862d96e23fe1822cc525473ccb10357c4d862af2cdfc59f84d5e` |
+
+当场声明能力：Cloudflare tools/listChanged 与 prompts/listChanged；Microsoft tools/resources/prompts。两者 ttlMs=0、cacheScope=private。只有工具发现与上述search实际执行，声明能力不等于操作覆盖。完整当前 schemas/请求/结果摘要及哈希捕获文件：`C:/Users/leffss/.codex/remote-mcp-review-fixes-e2e/real-service-final.json`。
+
+**限制继续保留**：没有真实SaaS OAuth、legacy、Resources/Prompts操作、subscription、binary、form/url验收；它们由真实本地协议/OAuth fixture及Electron分别覆盖。未使用个人账号/token，不注册、不付费；模型provider仍是本地脚本化fixture，MCP端点、发现、工具调用与结果进入实际任务路径均为产品代码。

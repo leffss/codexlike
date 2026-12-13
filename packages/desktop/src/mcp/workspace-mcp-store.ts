@@ -1,3 +1,4 @@
+import { restoreHostViewIdentity } from "./host-view-identity";
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -299,49 +300,7 @@ export function createWorkspaceMcpStore(options: {
       ) as T;
       if (preserveIdentity) {
         // Restore only identities authored by this host, never arbitrary peer metadata/schema fields.
-        const restore = (original: unknown, target: unknown) => {
-          if (
-            !original ||
-            !target ||
-            typeof original !== "object" ||
-            typeof target !== "object"
-          )
-            return;
-          const source = original as Record<string, unknown>,
-            result = target as Record<string, unknown>;
-          for (const key of ["workspacePath", "digest"])
-            if (key in source) result[key] = source[key];
-          if (source.config && result.config) {
-            const config = source.config as Record<string, unknown>,
-              display = result.config as Record<string, unknown>;
-            for (const key of ["id", "name", "cwd"])
-              if (key in config) display[key] = config[key];
-          }
-          if (Array.isArray(source.servers) && Array.isArray(result.servers))
-            source.servers.forEach((server, index) => {
-              const displayed = (result.servers as Record<string, unknown>[])[
-                index
-              ]!;
-              for (const key of ["id", "name"])
-                if (key in server) displayed[key] = server[key];
-              restore(server, displayed);
-            });
-          if (Array.isArray(source.tools) && Array.isArray(result.tools))
-            source.tools.forEach((tool, index) => {
-              const displayed = (result.tools as Record<string, unknown>[])[
-                index
-              ]!;
-              for (const key of [
-                "serverId",
-                "serverName",
-                "originalName",
-                "name",
-              ])
-                if (key in tool) displayed[key] = tool[key];
-            });
-          if (source.workspace) restore(source.workspace, result.workspace);
-        };
-        restore(value, redacted);
+        restoreHostViewIdentity(value, redacted);
       }
       return redacted;
     },

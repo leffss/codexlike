@@ -199,3 +199,85 @@ it("late external page completion after owner stop cannot resume its OAuth-bound
   expect(peer.calls()).toBe(calls);
   expect(counts()).toEqual({ logins: 1, opened: 1, inspected: 1 });
 });
+it.each(["original", "lookalike", "revoked"])(
+  "legacy initialize 401 permits only the verified original owner (%s)",
+  async (variant) => {
+    const peer = await startOAuthFixture({ era: "legacy" });
+    cleanup.push(peer.close);
+    const values = new Map<string, unknown>();
+    const oauth = createMcpOAuth({
+      allowLoopbackHttp: true,
+      storage: {
+        read: async (key) => values.get(key),
+        write: async (key, value, guard) => {
+          guard?.();
+          values.set(key, value);
+        },
+      },
+      openBrowser: async (url) => {
+        await fetch(url);
+      },
+    });
+    const config = {
+      id: "legacy",
+      name: "Legacy",
+      type: "http" as const,
+      authMode: "oauth" as const,
+      url: peer.url,
+      command: "",
+      args: [],
+      env: {},
+    };
+    await oauth.login("workspace", config);
+    let observedOwner: unknown;
+    const manager = createMcpManager({
+      servers: () => [config],
+      httpFetch: (server, operation) => {
+        if (operation.owner) observedOwner = operation.owner;
+        return oauth.httpFetch("workspace", server, operation);
+      },
+    });
+    cleanup.push(() => manager.close());
+    // The callback is the public authentication-to-manager integration boundary.
+    oauth.onIdentityReplaced((_scope, server, owner) => {
+      expect(owner).toBe(observedOwner);
+      void manager.retire(
+        server.id,
+        variant === "lookalike" ? { ...owner! } : owner
+      );
+    });
+    await manager.connect(config.id);
+    peer.expire();
+    const result = await manager.tools()[0]!.execute(
+      {},
+      {
+        ...context,
+        toolCallId: "initializing",
+        requestMcpElicitation: async () => {
+          if (variant === "revoked") await manager.retire(config.id);
+          return { action: "accept", content: { allow: true } };
+        },
+      }
+    );
+    const initializations = peer.requests
+      .filter(
+        (entry: {
+          rpc?: { method?: string };
+          headers: { authorization?: string };
+        }) => entry.rpc?.method === "initialize"
+      )
+      .map(
+        (entry: { headers: { authorization: string } }) =>
+          entry.headers.authorization
+      );
+    expect(initializations).toContain("Bearer oauth-2");
+    if (variant === "original") {
+      expect(result).toMatchObject({ isError: false, output: "account-2" });
+      expect(peer.calls()).toBe(1);
+    } else {
+      expect(result.isError).toBe(true);
+      expect(result.output).not.toContain("结果未知");
+      expect(peer.calls()).toBe(0);
+    }
+  }
+);

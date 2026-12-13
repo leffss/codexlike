@@ -63,6 +63,8 @@ export interface ToolExecutionContext {
   /** Host tools may request explicit, single-use approval from the main task. */
   requestManualApproval?: (description: string) => Promise<boolean>;
   /** Host-only human interaction; never supplied by model arguments. */
+  /** MCP executor lifetime; normal message completion does not end the main task session. */
+  mcpSessionSignal?: AbortSignal;
   requestMcpElicitation?: (
     input: import("../interaction/mcp-elicitation").McpElicitationInput,
     signal?: AbortSignal

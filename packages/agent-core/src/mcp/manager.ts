@@ -76,7 +76,10 @@ export interface McpManager {
   /** 主动断开指定 server（设置页删除/重连前调用）；未知 id 忽略 */
   disconnect(serverId: string): Promise<void>;
   /** Stop accepting operations synchronously; close the old connection after logical operations drain. */
-  retire(serverId: string): Promise<void>;
+  retire(
+    serverId: string,
+    continuationOwner?: McpOperationOptions["owner"]
+  ): Promise<void>;
   /** 全部已配置 server 的状态快照（从未连接过的为 disconnected） */
   states(): McpServerState[];
   /** Host-only token for a server configuration lifetime; capture across bounded read recovery. */
@@ -134,6 +137,9 @@ interface Entry {
   closing: Promise<void> | null;
   generation: number;
   enabled: boolean;
+  dispatchAbort: AbortController;
+  retiredOwner?: McpOperationOptions["owner"];
+  retiredGeneration?: number;
   /** 最后一次成功发现到的工具（断线后保留，支撑惰性重连） */
   tools: McpDiscoveredTool[];
   protocol?: McpProtocolInfo;
@@ -218,6 +224,7 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
         generation: generations.get(serverId) ?? 0,
         active: 0,
         enabled: false,
+        dispatchAbort: new AbortController(),
         tools: [],
         status: "disconnected",
         error: null,
@@ -406,6 +413,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
   function disconnectEntry(entry: Entry): Promise<void> {
     entry.generation += 1;
     entry.enabled = false;
+    entry.retiredOwner = undefined;
+    entry.dispatchAbort.abort();
     const previous = entry.connection;
     const pending = entry.pending;
     const closing = entry.closing;
@@ -451,12 +460,20 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
     generation(serverId) {
       return entryOf(serverId).generation;
     },
-    retire(serverId) {
+    retire(serverId, continuationOwner) {
       const entry = entries.get(serverId);
+      // Also revoke exceptions on older draining entries when no current entry exists.
+      const generation =
+        Math.max(generations.get(serverId) ?? 0, entry?.generation ?? 0) + 1;
+      generations.set(serverId, generation);
       if (!entry) return Promise.resolve();
       entries.delete(serverId);
-      generations.set(serverId, entry.generation + 1);
+      // Only a verified first authentication challenge may authorize this exact
+      // host owner object. A later source retirement revokes it by generation.
+      entry.retiredOwner = continuationOwner;
+      entry.retiredGeneration = generation;
       entry.enabled = false;
+      entry.dispatchAbort.abort();
       entry.abort?.abort();
       const drained =
         entry.active === 0
@@ -477,6 +494,8 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       }
       const entry = entryOf(serverId);
       entry.enabled = true;
+      if (entry.dispatchAbort.signal.aborted)
+        entry.dispatchAbort = new AbortController();
       await ensureConnection(config, entry, true).catch(() => undefined);
       return {
         serverId,
@@ -552,8 +571,10 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
       const budget =
         requestOptions.budget ??
         new McpOperationBudget(requestOptions.timeout, requestOptions.signal);
-      const operation = {
+      const operation: McpOperationOptions = {
         ...requestOptions,
+        executorSignal: requestOptions.executorSignal ?? requestOptions.signal,
+        dispatchSignal: entry.dispatchAbort.signal,
         budget,
         signal: budget.signal,
         redact: options.redact,
@@ -563,6 +584,13 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
           ? { ...requestOptions.owner, generation: entry.generation }
           : undefined,
       };
+      operation.canDispatch = () =>
+        !entry.dispatchAbort.signal.aborted ||
+        !!(
+          operation.owner &&
+          entry.retiredOwner === operation.owner &&
+          entry.retiredGeneration === generations.get(serverId)
+        );
       let held: Awaited<ReturnType<typeof lease>> | undefined;
       try {
         held = await lease(config, entry, operation);
@@ -620,6 +648,9 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
             timeout: callTimeoutMs,
             budget,
             signal: budget.signal,
+            executorSignal:
+              context.mcpSessionSignal ?? context.signal ?? undefined,
+            dispatchSignal: entry.dispatchAbort.signal,
             elicit: context.requestMcpElicitation,
             redact: options.redact,
             openUrl: options.openUrl,
@@ -633,6 +664,13 @@ export function createMcpManager(options: McpManagerOptions): McpManager {
                 }
               : undefined,
           };
+          operation.canDispatch = () =>
+            !entry.dispatchAbort.signal.aborted ||
+            !!(
+              operation.owner &&
+              entry.retiredOwner === operation.owner &&
+              entry.retiredGeneration === generations.get(config.id)
+            );
           held = await lease(currentConfig, entry, operation);
           sent = true;
           const result = await held.connection.client.request(

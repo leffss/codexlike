@@ -938,6 +938,7 @@ export function createMcpResourceService(options: {
     const op = (context: ToolExecutionContext): McpOperationOptions => ({
       timeout: 30_000,
       signal: context.signal,
+      executorSignal: context.mcpSessionSignal ?? context.signal,
       elicit: context.requestMcpElicitation,
       owner: {
         taskId: context.taskId,

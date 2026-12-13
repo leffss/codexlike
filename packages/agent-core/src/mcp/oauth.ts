@@ -78,7 +78,11 @@ export function createMcpOAuth(options: {
     (scope: string, config: McpServerConfig) => void
   >();
   const identityListeners = new Set<
-    (scope: string, config: McpServerConfig) => void
+    (
+      scope: string,
+      config: McpServerConfig,
+      continuationOwner?: McpOperationOptions["owner"]
+    ) => void
   >();
   function remember(identity: Identity) {
     for (const value of [
@@ -191,9 +195,14 @@ export function createMcpOAuth(options: {
     blocked.add(key);
   }
   /** Explicit account replacement propagates to manager leases/listeners; config invalidation stays one-way. */
-  function replaceIdentity(scope: string, config: McpServerConfig) {
+  function replaceIdentity(
+    scope: string,
+    config: McpServerConfig,
+    continuationOwner?: McpOperationOptions["owner"]
+  ) {
     invalidate(scope, config);
-    for (const listener of identityListeners) listener(scope, config);
+    for (const listener of identityListeners)
+      listener(scope, config, continuationOwner);
   }
   async function waitFor<T>(
     result: Promise<T>,
@@ -902,7 +911,8 @@ export function createMcpOAuth(options: {
       }
     },
     invalidate,
-    replaceIdentity,
+    replaceIdentity: (scope: string, config: McpServerConfig) =>
+      replaceIdentity(scope, config),
     onAuthorizationReady(
       listener: (scope: string, config: McpServerConfig) => void
     ) {
@@ -912,7 +922,11 @@ export function createMcpOAuth(options: {
       };
     },
     onIdentityReplaced(
-      listener: (scope: string, config: McpServerConfig) => void
+      listener: (
+        scope: string,
+        config: McpServerConfig,
+        continuationOwner?: McpOperationOptions["owner"]
+      ) => void
     ) {
       identityListeners.add(listener);
       return () => {
@@ -1094,7 +1108,7 @@ export function createMcpOAuth(options: {
         if (pending.get(identityKey)?.size)
           throw new OAuthLoginError("OAuth 登录已在等待中，请完成原登录");
         if (priorIdentity?.tokens) {
-          replaceIdentity(scope, config);
+          replaceIdentity(scope, config, operation.owner);
           sendingGeneration = generations.get(identityKey) ?? 0;
           // This owner has no executed state. It may accept state created only by
           // this authenticated retry; every other owner remains pinned to its epoch.

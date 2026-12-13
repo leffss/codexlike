@@ -724,3 +724,64 @@ describe("AgentTask 的 MCP 工具链路（工单 12）", () => {
     expect(second.at(-1)?.type).toBe("assistant-done");
   });
 });
+it("AgentTask retains legacy stdio state across separate model tool rounds", async () => {
+  const workspace = mkdtempSync(join(tmpdir(), "codexlike-stateful-task-"));
+  const manager = createMcpManager({
+    servers: () => [
+      {
+        id: "stateful",
+        name: "stateful",
+        command: process.execPath,
+        args: [join(__dirname, "fixtures", "stateful-server.mjs")],
+        env: {},
+      },
+    ],
+  });
+  managers.push(manager);
+  expect((await manager.connect("stateful")).status).toBe("connected");
+  const steps: ScriptedStep[] = [
+    {
+      kind: "tool",
+      calls: [
+        {
+          toolCallId: "create",
+          toolName: "mcp_stateful_create_session",
+          input: {},
+        },
+      ],
+    },
+    { kind: "text", deltas: ["created"] },
+  ];
+  const { task, persistence } = makeTask(scriptedModel(steps), workspace, () =>
+    manager.tools()
+  );
+  try {
+    const created = (
+      await collect(task.sendMessage({ text: "create state", profile }))
+    ).find((event) => event.type === "tool-result");
+    if (created?.type !== "tool-result")
+      throw new Error("missing create result");
+    expect(created.call.isError).toBe(false);
+    steps.push(
+      {
+        kind: "tool",
+        calls: [
+          {
+            toolCallId: "use",
+            toolName: "mcp_stateful_use_session",
+            input: { session: created.call.output },
+          },
+        ],
+      },
+      { kind: "text", deltas: ["used"] }
+    );
+    const used = (
+      await collect(task.sendMessage({ text: "use state", profile }))
+    ).find((event) => event.type === "tool-result");
+    if (used?.type !== "tool-result") throw new Error("missing use result");
+    expect(used.call.isError).toBe(false);
+    expect(used.call.output).toBe("session retained");
+  } finally {
+    persistence.close();
+  }
+});
