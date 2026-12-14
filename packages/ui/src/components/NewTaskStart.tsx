@@ -127,39 +127,46 @@ function RecentTasks({ tasks = [], onOpenTask, draft }: NewTaskStartProps) {
     .slice(0, 3);
   if (!recent.length || !onOpenTask) return null;
   return (
-    <section className="mt-8">
+    <section className="mt-[clamp(0.5rem,4cqh,2rem)] flex min-h-[72px] flex-col">
       <h2 className="mb-2 text-sm font-semibold">最近任务</h2>
-      {recent.map((t) => (
-        <button
-          key={t.id}
-          type="button"
-          disabled={draft.busy}
-          onClick={() => onOpenTask(t.id)}
-          className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-hover"
-        >
-          <svg
-            aria-hidden="true"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            className="text-accent"
-            stroke="currentColor"
-            strokeWidth="1.7"
-            fill="none"
+      <div
+        className="overflow-y-auto overscroll-contain"
+        data-testid="recent-task-list"
+      >
+        {recent.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            disabled={draft.busy}
+            onClick={() => onOpenTask(t.id)}
+            className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-sm hover:bg-hover"
           >
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 6v6l4 2" />
-          </svg>
-          <span className="min-w-0 flex-1 truncate">{t.title}</span>
-          <time
-            className="text-xs text-fg-muted"
-            dateTime={t.lastUsedAt ?? t.createdAt}
-          >
-            {new Date(t.lastUsedAt ?? t.createdAt).toLocaleDateString("zh-CN")}
-          </time>
-          <span aria-hidden="true">›</span>
-        </button>
-      ))}
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              className="text-accent"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              fill="none"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 6v6l4 2" />
+            </svg>
+            <span className="min-w-0 flex-1 truncate">{t.title}</span>
+            <time
+              className="text-xs text-fg-muted"
+              dateTime={t.lastUsedAt ?? t.createdAt}
+            >
+              {new Date(t.lastUsedAt ?? t.createdAt).toLocaleDateString(
+                "zh-CN"
+              )}
+            </time>
+            <span aria-hidden="true">›</span>
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -217,11 +224,11 @@ export function NewTaskStart(props: NewTaskStartProps) {
 
   return (
     <StartLayout>
-      <div className="mx-auto w-full max-w-[800px] shrink-0 px-2 pb-8 pt-[max(2rem,calc(50cqh_-_17rem))]">
-        <div className="w-full">
-          <div className="mb-6 text-center">
+      <div className="mx-auto flex min-h-0 w-full max-w-[800px] flex-auto flex-col px-2 pb-2 pt-[max(0.5rem,calc(50cqh_-_17rem))]">
+        <div className="flex min-h-0 flex-auto flex-col [&>div]:shrink-0">
+          <div className="mb-6 text-center [@container(max-height:640px)]:mb-2">
             <svg
-              className="mx-auto mb-2 text-accent"
+              className="mx-auto mb-2 text-accent [@container(max-height:640px)]:hidden"
               aria-hidden="true"
               width="38"
               height="38"

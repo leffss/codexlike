@@ -262,6 +262,33 @@ async function main() {
     // 任务态（无归属选择器），先经顶栏「+」回草稿态再切换。
     await window.getByTestId("new-task").click();
     await untilDraft(window, "", "发送消费后独立草稿为空");
+    const scrollState = await window
+      .getByTestId("recent-task-list")
+      .evaluate((list) => {
+        const page = list.closest(
+          "[data-testid=new-task-start]"
+        ).lastElementChild;
+        const input = page.querySelector("[data-testid=composer-input]");
+        const original = page.style.maxHeight;
+        try {
+          page.style.maxHeight = "520px";
+          const top = input.getBoundingClientRect().top;
+          list.scrollTop = list.scrollHeight;
+          return {
+            pageOverflow: page.scrollHeight - page.clientHeight,
+            scrolled: list.scrollTop,
+            moved: input.getBoundingClientRect().top - top,
+          };
+        } finally {
+          page.style.maxHeight = original;
+        }
+      });
+    assert(
+      scrollState.pageOverflow <= 1 &&
+        scrollState.scrolled > 0 &&
+        scrollState.moved === 0,
+      "小窗口仅最近任务列表滚动 " + JSON.stringify(scrollState)
+    );
     await selectComposerOption(window, "draft-project-select", projectId);
     await window.getByTestId("composer-input").fill("项目新建草稿");
     await closeApp(app);
