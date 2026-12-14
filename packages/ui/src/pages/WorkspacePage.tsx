@@ -175,8 +175,7 @@ export function WorkspacePage(props: {
     import("@codexlike/desktop/ipc").NotificationNavigation | null;
   onNotificationOpened?(id: string): void;
   /**
-   * 消息卡首行右侧的动作组（App 装配）：settingsButton / themeToggle 分开成
-   * 槽（右栏开关夹在两者之间——用户指定「设置 ↔ 右栏开关」对调）；
+   * 设置入口放在任务列表底部，主题切换保留在消息卡首行。
    * windowControls = 最小化 / 最大化 / 关闭（按右栏开合落在消息卡首行或
    * 右栏首行）。
    */
@@ -2473,6 +2472,7 @@ export function WorkspacePage(props: {
         />
       )}
       <TaskSidebar
+        settingsButton={props.chrome.settingsButton}
         projects={projects}
         searchRecordsRevision={recordsRevision}
         onRemoveProject={(id) =>
@@ -2641,10 +2641,7 @@ export function WorkspacePage(props: {
                     opener={titlebarContext.opener}
                     compact
                   />
-                  {/* 右侧动作从左到右：主题、设置、右栏开关、窗口按钮
-                        （2026-11-26 用户对调设置与主题后的顺序） */}
                   {props.chrome.themeToggle}
-                  {props.chrome.settingsButton}
                   <TitlebarRailToggle panels={titlebarContext.panels} />
                   {railOpen ? null : props.chrome.windowControls}
                 </div>

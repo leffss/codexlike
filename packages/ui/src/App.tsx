@@ -93,7 +93,7 @@ function WindowControlsSlot() {
 }
 
 /**
- * 设置图标按钮（工作台消息卡首行：标题栏退役后由图标按钮承担）。
+ * 工作台任务列表底部的设置入口。
  */
 function SettingsIconButton(props: { onClick: () => void }) {
   return (
@@ -124,18 +124,10 @@ function SettingsIconButton(props: { onClick: () => void }) {
   );
 }
 
-function SettingsActions(props: { onBack: () => void }) {
+function SettingsActions() {
   return (
     <nav className="window-no-drag flex shrink-0 items-center gap-1 whitespace-nowrap">
       <ThemeToggleButton />
-      <button
-        type="button"
-        className="rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-hover hover:text-fg"
-        data-testid="settings-back"
-        onClick={props.onBack}
-      >
-        返回工作台
-      </button>
       <WindowControlsSlot />
     </nav>
   );
@@ -229,7 +221,7 @@ function AppShell(props: {
   );
 
   // 桌面双卡（A）定稿：工作台无标题栏，消息卡首行右侧的动作为
-  // 设置图标 + 主题 + 窗口按钮，落点由 WorkspacePage 决定（消息卡首行；
+  // 设置入口在任务列表底部，主题和窗口按钮在消息卡首行（
   // 右栏打开时窗口按钮移到右栏首行）。
   const chrome = {
     settingsButton: (
@@ -260,11 +252,8 @@ function AppShell(props: {
   );
   const settingsPage = (
     <SettingsPage
-      actions={
-        <SettingsActions
-          onBack={() => switchViewWithReport("workspace", setView)}
-        />
-      }
+      actions={<SettingsActions />}
+      onBack={() => switchViewWithReport("workspace", setView)}
       onInitialReady={signalInitialReady}
       workspacePath={mcpWorkspacePath ?? undefined}
     />

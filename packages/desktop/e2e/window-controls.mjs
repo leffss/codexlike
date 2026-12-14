@@ -389,9 +389,23 @@ async function main() {
       "测试恢复窗口后应可继续操作"
     );
 
+    async function checkSidebarButton(id) {
+      const aligned = await window.getByTestId(id).evaluate((button) => {
+        const sidebar = button.closest("aside")?.getBoundingClientRect();
+        const rect = button.getBoundingClientRect();
+        return (
+          sidebar &&
+          Math.abs(sidebar.right - rect.right) <= 12 &&
+          Math.abs(sidebar.bottom - rect.bottom) <= 12
+        );
+      });
+      assert(aligned, `${id} 应位于左栏右下角`);
+    }
     const workspace = await controlBounds();
+    await checkSidebarButton("settings-open");
     await window.getByTestId("settings-open").click();
     await window.getByTestId("settings-back").waitFor();
+    await checkSidebarButton("settings-back");
     await checkTitlebar(window);
     const settings = await controlBounds();
     assert(

@@ -34,6 +34,7 @@ import { SettingsLayout } from "./SettingsLayout";
 export function SettingsPage(
   props: {
     actions?: ReactNode;
+    onBack?: () => void;
     onInitialReady?: () => void;
     workspacePath?: string;
   } = {}
@@ -47,6 +48,7 @@ export function SettingsPage(
   return (
     <SettingsLayout
       actions={props.actions}
+      onBack={props.onBack}
       sections={{
         appearance: <ThemeSettingsSection />,
         startup: <TraySettingsSection />,

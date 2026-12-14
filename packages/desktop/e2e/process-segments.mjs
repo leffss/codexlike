@@ -604,6 +604,50 @@ async function main() {
         return { available: false, observed: String(error) };
       }
     });
+    const body = interruptedTurn.getByTestId("assistant-content");
+    await body.scrollIntoViewIfNeeded();
+    const fragment = await body.evaluate((element) => {
+      const node = document
+        .createTreeWalker(element, NodeFilter.SHOW_TEXT)
+        .nextNode();
+      const range = document.createRange();
+      range.setStart(node, 0);
+      range.setEnd(node, Math.min(3, node.length));
+      const selection = document.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const rect = range.getBoundingClientRect();
+      return {
+        text: selection.toString(),
+        x: rect.x + 2,
+        y: rect.y + rect.height / 2,
+      };
+    });
+    assert(fragment.text && fragment.text !== partialContent, "应选中部分正文");
+    // Playwright 无法点击系统菜单，拦截一次弹出并执行对应的原生复制命令。
+    await app.evaluate(({ Menu }) => {
+      const popup = Menu.prototype.popup;
+      Menu.prototype.popup = function (options) {
+        Menu.prototype.popup = popup;
+        const item = this.items.find(
+          (i) => i.label === "复制" && i.role === "copy"
+        );
+        if (item) options.window.webContents.copy();
+        globalThis.copyMenuFound = Boolean(item);
+      };
+    });
+    await window.mouse.click(fragment.x, fragment.y, { button: "right" });
+    await window.waitForTimeout(200);
+    assert(
+      await app.evaluate(() => globalThis.copyMenuFound),
+      "正文右键应提供复制"
+    );
+    if (clipboardProbe.available) {
+      const copied = await app.evaluate(({ clipboard }) =>
+        clipboard.readText()
+      );
+      assert(copied === fragment.text, "右键复制应只包含选中正文");
+    }
     await interruptedTurn.getByTestId("assistant-copy").click();
     await interruptedTurn
       .getByTestId("assistant-copy-feedback")

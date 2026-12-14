@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type KeyboardEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
@@ -151,6 +152,7 @@ function PlusIcon() {
  * ContextMenu / Shift+F10 等效），菜单项仍走确认弹窗后才移除。
  */
 export function TaskSidebar(props: {
+  settingsButton?: ReactNode;
   tasks: TaskListItem[];
   projects: ProjectRecord[];
   onAddProject: () => void;
@@ -868,6 +870,11 @@ export function TaskSidebar(props: {
         >
           {groups.map((group) => renderGroup(group))}
         </ul>
+      )}
+      {props.settingsButton && (
+        <div className="flex shrink-0 justify-end p-2">
+          {props.settingsButton}
+        </div>
       )}
       {/* 拖拽分隔条（右栏 rail-separator 同款交互：拖拽/双击复位/←→微调）。
           骑缝 absolute 定位（-right-1.5 压在正文列上）：不占 flex 布局——

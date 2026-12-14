@@ -251,6 +251,13 @@ function createMainWindow(
     );
   }
   const win = new BrowserWindow(options);
+  win.webContents.on("context-menu", (_event, params) => {
+    if (params.isEditable || !params.selectionText || !params.editFlags.canCopy)
+      return;
+    Menu.buildFromTemplate([{ label: "复制", role: "copy" }]).popup({
+      window: win,
+    });
+  });
   win.webContents.session.setPermissionRequestHandler(
     (contents, permission, callback, details) => {
       callback(

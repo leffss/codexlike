@@ -152,9 +152,11 @@ function CategorySections({
 export function SettingsLayout({
   sections,
   actions,
+  onBack,
 }: {
   sections: Sections;
   actions?: ReactNode;
+  onBack?: () => void;
 }) {
   // 保留从工作台进入设置时直接配置模型的入口。
   const [selected, setSelected] = useState<Category>(categories[1]);
@@ -193,86 +195,100 @@ export function SettingsLayout({
       data-testid="settings-page"
       className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 overflow-hidden text-fg sm:grid-cols-[min(320px,26vw)_minmax(0,1fr)] sm:grid-rows-1"
     >
-      <aside className="overflow-auto rounded-2xl border border-line bg-surface px-2.5 pb-3">
-        <h1 className="window-titlebar-drag -mx-2.5 mb-3 flex h-12 items-center border-b border-line px-4 text-sm font-semibold">
-          设置
-        </h1>
-        <form
-          role="search"
-          className="relative mb-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (results[0]) openResult(results[0]);
-          }}
-        >
-          <input
-            ref={input}
-            type="search"
-            aria-label="搜索设置"
-            placeholder="搜索设置"
-            value={query}
-            className={`${focus} w-full rounded-lg bg-surface-muted py-2 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              if (pane.current) pane.current.scrollTop = 0;
+      <aside className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-line bg-surface">
+        <div className="min-h-0 flex-1 overflow-auto px-2.5 pb-3">
+          <h1 className="window-titlebar-drag -mx-2.5 mb-3 flex h-12 items-center border-b border-line px-4 text-sm font-semibold">
+            设置
+          </h1>
+          <form
+            role="search"
+            className="relative mb-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (results[0]) openResult(results[0]);
             }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && query) {
-                event.preventDefault();
-                setQuery("");
-              }
-            }}
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="清除搜索"
-              className={`${focus} absolute inset-y-1 right-1 w-6 rounded-md text-fg-muted hover:bg-hover hover:text-fg`}
-              onClick={() => {
-                setQuery("");
-                input.current?.focus();
-              }}
-            >
-              ×
-            </button>
-          )}
-        </form>
-        <nav
-          aria-label="设置分类"
-          className="flex gap-1 overflow-x-auto sm:block sm:space-y-1"
-        >
-          {categories.map((category) => (
-            <button
-              key={category.id}
-              type="button"
-              data-testid={`settings-category-${category.id}`}
-              aria-current={
-                !searching && selected === category ? "true" : undefined
-              }
-              className={`${focus} flex shrink-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
-              onClick={() => {
-                setQuery("");
-                setSelected(category);
+          >
+            <input
+              ref={input}
+              type="search"
+              aria-label="搜索设置"
+              placeholder="搜索设置"
+              value={query}
+              className={`${focus} w-full rounded-lg bg-surface-muted py-2 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
+              onChange={(event) => {
+                setQuery(event.target.value);
                 if (pane.current) pane.current.scrollTop = 0;
               }}
-            >
-              <svg
-                aria-hidden="true"
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                strokeWidth="1.7"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                fill="none"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query) {
+                  event.preventDefault();
+                  setQuery("");
+                }
+              }}
+            />
+            {query && (
+              <button
+                type="button"
+                aria-label="清除搜索"
+                className={`${focus} absolute inset-y-1 right-1 w-6 rounded-md text-fg-muted hover:bg-hover hover:text-fg`}
+                onClick={() => {
+                  setQuery("");
+                  input.current?.focus();
+                }}
               >
-                <path d={category.icon} />
-              </svg>
-              {category.title}
+                ×
+              </button>
+            )}
+          </form>
+          <nav
+            aria-label="设置分类"
+            className="flex gap-1 overflow-x-auto sm:block sm:space-y-1"
+          >
+            {categories.map((category) => (
+              <button
+                key={category.id}
+                type="button"
+                data-testid={`settings-category-${category.id}`}
+                aria-current={
+                  !searching && selected === category ? "true" : undefined
+                }
+                className={`${focus} flex shrink-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
+                onClick={() => {
+                  setQuery("");
+                  setSelected(category);
+                  if (pane.current) pane.current.scrollTop = 0;
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth="1.7"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  fill="none"
+                >
+                  <path d={category.icon} />
+                </svg>
+                {category.title}
+              </button>
+            ))}
+          </nav>
+        </div>
+        {onBack && (
+          <div className="flex shrink-0 justify-end p-2">
+            <button
+              type="button"
+              className="rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-hover hover:text-fg"
+              data-testid="settings-back"
+              onClick={onBack}
+            >
+              返回工作台
             </button>
-          ))}
-        </nav>
+          </div>
+        )}
       </aside>
       <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas">
         <header
