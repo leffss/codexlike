@@ -20,7 +20,7 @@ import { VoiceInputButton } from "./VoiceInputButton";
 
 /**
  * 新建任务居中起点页（ADR 0026 变体 A「决策台」，票 01 骨架转正）：
- * 草稿态主列采用星云布局，居中展示输入卡与最近任务。
+ * 草稿态主列采用星云布局，按可视高度定位输入卡，最近任务条数不影响输入框位置。
  * 标题行右侧为项目归属选择器（票 02：可选某项目或不选，切换即
  * 切换入口，由上层走 startCreateTask 同语义恢复对应入口的持久草稿）；
  * 工作区位于输入卡顶部（项目任务：路径 + 本地/Worktree 切换；独立任务：专用
@@ -172,7 +172,7 @@ function StartLayout({ children }: { children: import("react").ReactNode }) {
     >
       {/* 背景铺到透明滚动槽下方，只有内容参与滚动。 */}
       {sky}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto [container-type:size] [scrollbar-gutter:stable_both-edges]">
         {children}
       </div>
     </div>
@@ -217,7 +217,7 @@ export function NewTaskStart(props: NewTaskStartProps) {
 
   return (
     <StartLayout>
-      <div className="m-auto w-full max-w-[800px] px-2 py-8">
+      <div className="mx-auto w-full max-w-[800px] shrink-0 px-2 pb-8 pt-[max(2rem,calc(50cqh_-_17rem))]">
         <div className="w-full">
           <div className="mb-6 text-center">
             <svg
@@ -238,8 +238,8 @@ export function NewTaskStart(props: NewTaskStartProps) {
             </h1>
           </div>
           <div className="nebula-composer p-[15px]">
-            <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-              <span className="text-sm font-semibold text-accent">
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="shrink-0 text-sm font-semibold text-accent">
                 新建任务
               </span>
               <div className="flex min-w-0 items-center gap-2">
@@ -266,16 +266,16 @@ export function NewTaskStart(props: NewTaskStartProps) {
                       value === STANDALONE_PROJECT_VALUE ? null : value
                     )
                   }
-                  className="max-w-[320px]"
+                  className="min-w-0 max-w-[320px]"
                 />
               </div>
             </div>
 
             <div
               data-testid="draft-workspace-info"
-              className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line pb-3"
+              className="mb-3 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-1 border-b border-line pb-3"
             >
-              <div className="flex flex-wrap items-center gap-2 text-xs text-fg-muted">
+              <div className="flex items-center gap-2 text-xs text-fg-muted">
                 <svg
                   width="16"
                   height="16"
@@ -290,19 +290,19 @@ export function NewTaskStart(props: NewTaskStartProps) {
                 工作区
                 {!isStandalone &&
                   (draft.workspaceMode ?? "local") === "worktree" && (
-                    <span className="text-fg-subtle">
+                    <span className="hidden text-fg-subtle @[560px]:inline">
                       来源目录，发送后使用隔离工作区
                     </span>
                   )}
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                <span
-                  data-testid="workspace-path"
-                  title={workspacePath ?? undefined}
-                  className="min-w-0 break-all font-mono text-xs text-fg"
-                >
-                  {workspacePath ?? "应用专用持久目录（发送第一条消息后分配）"}
-                </span>
+              <span
+                data-testid="workspace-path"
+                title={workspacePath ?? undefined}
+                className="min-w-0 truncate font-mono text-xs text-fg"
+              >
+                {workspacePath ?? "应用专用持久目录（发送第一条消息后分配）"}
+              </span>
+              <div className="col-span-2 flex h-8 items-center overflow-x-auto whitespace-nowrap [&>label]:flex-nowrap">
                 {!isStandalone && (
                   <WorkspaceModeSelector
                     mode={draft.workspaceMode ?? "local"}

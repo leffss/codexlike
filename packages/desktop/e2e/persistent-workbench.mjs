@@ -179,14 +179,28 @@ async function main() {
       const [project] = await window.codexlike.projects.list();
       return [project.id, project.workspacePath];
     });
+    const inputPosition = () =>
+      window.getByTestId("composer-input").evaluate((el) => {
+        const { x, y } = el.getBoundingClientRect();
+        return JSON.stringify([x, y]);
+      });
+    const standalonePosition = await inputPosition();
     await selectComposerOption(window, "draft-project-select", projectId);
     await untilDraft(window, "项目新建草稿", "切到项目应恢复项目入口草稿");
+    assert(
+      (await inputPosition()) === standalonePosition,
+      "切到项目后输入框位置保持不变"
+    );
     assert(
       (await composerOptionValue(window, "thinking-effort-select")) !== "high",
       "项目入口草稿不串用独立的思考档位"
     );
     await selectComposerOption(window, "draft-project-select", "standalone");
     await untilDraft(window, "独立草稿切换段", "切回独立应恢复独立入口草稿");
+    assert(
+      (await inputPosition()) === standalonePosition,
+      "切回独立任务后输入框位置保持不变"
+    );
     assert(
       (await composerOptionValue(window, "thinking-effort-select")) === "high",
       "独立入口思考档位随切换恢复"
