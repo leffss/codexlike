@@ -2593,8 +2593,8 @@ export function WorkspacePage(props: {
               不受右栏开合影响（三档分档行为保持稳定）。票02：原消息流上方
               的五类常驻横条已迁为右下角 toast，不再占行。 */}
           {/* 桌面双卡：右栏拖拽条改为绝对定位骑缝、不占布局宽，
-              卡片间距只由本行 gap 决定（4px） */}
-          <div className="flex min-h-0 flex-1 gap-1">
+              卡片间距与左侧任务栏一致。 */}
+          <div className="flex min-h-0 flex-1 gap-2">
             {/* 中列卡片：消息流 + 输入区同一张卡（右栏打开时与右栏卡并排） */}
             <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-line bg-canvas">
               {/* 消息卡首行：任务标题 + 目录（左），打开目录 / 右栏开关 /

@@ -191,7 +191,7 @@ export function SettingsLayout({
   return (
     <div
       data-testid="settings-page"
-      className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1 overflow-hidden text-fg sm:grid-cols-[min(320px,26vw)_minmax(0,1fr)] sm:grid-rows-1"
+      className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 overflow-hidden text-fg sm:grid-cols-[min(320px,26vw)_minmax(0,1fr)] sm:grid-rows-1"
     >
       <aside className="overflow-auto rounded-2xl border border-line bg-surface px-2.5 pb-3">
         <h1 className="window-titlebar-drag -mx-2.5 mb-3 flex h-12 items-center border-b border-line px-4 text-sm font-semibold">
