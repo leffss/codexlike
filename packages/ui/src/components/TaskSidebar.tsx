@@ -177,10 +177,9 @@ export function TaskSidebar(props: {
   const [expandedArchived, setExpandedArchived] = useState<ReadonlySet<string>>(
     () => new Set()
   );
-  // 「更多」展开的组（按 group.key 记忆，会话内 state，同 expandedArchived）
-  const [expandedActive, setExpandedActive] = useState<ReadonlySet<string>>(
-    () => new Set()
-  );
+  const [activeLimits, setActiveLimits] = useState<
+    ReadonlyMap<string, { limit: number; currentId: typeof props.currentId }>
+  >(() => new Map());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [menu, setMenu] = useState<{
@@ -545,18 +544,25 @@ export function TaskSidebar(props: {
       expandedArchived.has(group.key) ||
       (containsCurrent &&
         group.archived.some((task) => task.id === props.currentId));
-    // 组内活跃任务超过预览限额时默认截断，「更多」展开；当前任务被
-    // 截断时自动展开（与归档子折叠同口径：折叠不隐藏当前查看）。
-    const currentActiveIndex =
-      props.currentId === null
-        ? -1
-        : group.active.findIndex((task) => task.id === props.currentId);
-    const activeOpen =
-      expandedActive.has(group.key) ||
-      currentActiveIndex >= ACTIVE_PREVIEW_LIMIT;
-    const visibleActive = activeOpen
-      ? group.active
-      : group.active.slice(0, ACTIVE_PREVIEW_LIMIT);
+    // 切换任务时确保它可见，手动收起后允许隐藏当前任务。
+    const saved = activeLimits.get(group.key);
+    const currentIndex = group.active.findIndex(
+      (task) => task.id === props.currentId
+    );
+    const limit = Math.max(
+      saved?.limit ?? ACTIVE_PREVIEW_LIMIT,
+      saved && saved.currentId === props.currentId
+        ? 0
+        : Math.ceil((currentIndex + 1) / ACTIVE_PREVIEW_LIMIT) *
+            ACTIVE_PREVIEW_LIMIT
+    );
+    const visibleActive = group.active.slice(0, limit);
+    const remaining = group.active.length - visibleActive.length;
+    function setLimit(limit: number) {
+      setActiveLimits((prev) =>
+        new Map(prev).set(group.key, { limit, currentId: props.currentId })
+      );
+    }
 
     return (
       <li key={group.key} className="mt-4 first:mt-2">
@@ -606,11 +612,11 @@ export function TaskSidebar(props: {
             title={group.path}
             aria-expanded={expanded}
             className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-2 py-[7px] text-left text-sm font-semibold"
-            onClick={() =>
-              group.projectId === null
-                ? setStandaloneCollapsed((prev) => !prev)
-                : props.onCollapseProject(group.projectId, expanded)
-            }
+            onClick={() => {
+              if (expanded) setLimit(ACTIVE_PREVIEW_LIMIT);
+              if (group.projectId === null) setStandaloneCollapsed(expanded);
+              else props.onCollapseProject(group.projectId, expanded);
+            }}
           >
             {group.projectId === null ? (
               <StandaloneIcon />
@@ -692,14 +698,16 @@ export function TaskSidebar(props: {
               <button
                 type="button"
                 data-testid="toggle-more-tasks"
-                className="w-full rounded px-2 py-1 text-left text-[11px] text-fg-subtle hover:text-fg-muted"
+                className="w-full rounded pl-6 pr-2 py-1 text-left text-[11px] text-fg-subtle hover:text-fg-muted"
                 onClick={() =>
-                  setExpandedActive((prev) => toggleKey(prev, group.key))
+                  setLimit(
+                    remaining
+                      ? limit + ACTIVE_PREVIEW_LIMIT
+                      : ACTIVE_PREVIEW_LIMIT
+                  )
                 }
               >
-                {activeOpen
-                  ? "收起"
-                  : `更多（${group.active.length - ACTIVE_PREVIEW_LIMIT}）`}
+                {remaining === 0 ? "收起" : `更多（${remaining}）`}
               </button>
             )}
             {group.archived.length > 0 && (

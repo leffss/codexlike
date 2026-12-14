@@ -1,5 +1,5 @@
 // 组内活跃任务预览限额：每组默认直显 5 条，超出折叠为「更多（N）」，
-// 点击展开全量、「收起」回到前 5；展开态是会话内 state，重启回默认。
+// 每次展开 5 条、「收起」回到前 5；展开态是会话内 state，重启回默认。
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -47,27 +47,40 @@ async function main() {
     assert((await rowCount()) === 5, "默认仅直显前 5 条");
     assert((await countText()) === "更多（2）", "更多按钮带被折叠计数");
     // 新建任务 lastUsedAt 最新排最前，落在前 5 内直接可见（不被折叠挡住）
-    await create("任务8");
+    for (const n of [8, 9, 10, 11, 12]) await create(`任务${n}`);
     assert((await rowCount()) === 5, "新建后仍直显 5 条");
-    assert(await item("任务8").isVisible(), "新建任务排最前直接可见");
-    assert((await countText()) === "更多（3）", "折叠计数随总数更新");
+    assert(await item("任务12").isVisible(), "新建任务排最前直接可见");
+    assert((await countText()) === "更多（7）", "折叠计数随总数更新");
     await more().click();
-    assert((await rowCount()) === 8, "展开显示全部活跃任务");
+    assert((await rowCount()) === 10, "每次增加 5 条");
+    assert((await countText()) === "更多（2）", "显示剩余条数");
+    const group = window
+      .getByTestId("project-group")
+      .or(window.getByTestId("standalone-group"))
+      .first();
+    await group.click();
+    await more().waitFor({ state: "hidden" });
+    await group.click();
+    await more().waitFor();
+    assert((await rowCount()) === 5, "重新打开回到前 5 条");
+    await more().click();
+    await more().click();
+    assert((await rowCount()) === 12, "展开显示全部活跃任务");
     assert((await countText()) === "收起", "展开后按钮变收起");
-    assert(await item("任务8").isVisible(), "展开后尾部任务可见");
+    assert(await item("任务12").isVisible(), "展开后尾部任务可见");
     await more().click();
     assert((await rowCount()) === 5, "收起回到前 5 条");
-    assert((await countText()) === "更多（3）", "收起恢复折叠计数");
+    assert((await countText()) === "更多（7）", "收起恢复折叠计数");
 
     // 展开态是会话内 state：重启回到默认 5 条（折叠口径不持久化）
     await more().click();
-    assert((await rowCount()) === 8, "重启前先展开全量");
+    assert((await rowCount()) === 10, "重启前先展开一页");
     await closeApp(app);
     app = null;
     ({ app, window } = await launchApp({ homeDir, workspaceDir }));
-    await item("任务8").waitFor();
+    await item("任务12").waitFor();
     assert((await rowCount()) === 5, "重启回到默认直显 5 条");
-    assert((await countText()) === "更多（3）", "重启恢复折叠计数");
+    assert((await countText()) === "更多（7）", "重启恢复折叠计数");
     // 重启恢复的当前任务（最新）排序在前 5 内：无需自动展开即可选中查看
     assert(
       (await window
