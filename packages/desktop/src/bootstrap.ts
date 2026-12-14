@@ -862,6 +862,17 @@ void app.whenReady().then(async () => {
     // 真实启动依赖在此装配（explorer 走 shell.openPath，编辑器 detach spawn，
     // 终端 wt/-d 或 shell/cwd 继承——见 opener-launcher 启动风格注释）
     registerOpenerHandlers({
+      async readIcon({ id, exePath }) {
+        const path =
+          id === "explorer" &&
+          process.platform === "win32" &&
+          process.env.SystemRoot
+            ? join(process.env.SystemRoot, "explorer.exe")
+            : exePath;
+        if (!path) return;
+        const icon = await app.getFileIcon(path, { size: "normal" });
+        return icon.isEmpty() ? undefined : icon.toDataURL();
+      },
       store: createOpenerSettingsStore({ dir: dataDir() }),
       // 无 wt 时终端退化链起点用生效 shell 偏好（与 run_terminal_command 同源，
       // 设置页保存后对下一次展开/打开即时生效——见上方 terminalSettings 缓存）

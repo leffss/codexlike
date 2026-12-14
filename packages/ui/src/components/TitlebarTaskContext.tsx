@@ -315,7 +315,21 @@ const OPENER_ICONS: Record<string, ReactNode> = {
   ),
 };
 
-function openerIcon(id: string) {
+function OpenerIcon({ id, src }: { id: string; src?: string | undefined }) {
+  const [failed, setFailed] = useState<string>();
+  if (src && src !== failed) {
+    return (
+      <img
+        data-testid={`workspace-opener-icon-${id}`}
+        src={src}
+        width={14}
+        height={14}
+        alt=""
+        draggable={false}
+        onError={() => setFailed(src)}
+      />
+    );
+  }
   return OPENER_ICONS[id] ?? OPENER_ICONS.explorer;
 }
 
@@ -425,7 +439,10 @@ export function WorkspaceOpenerButton(props: {
         } text-xs text-fg-muted hover:bg-hover hover:text-fg disabled:opacity-50`}
       >
         {/* 主按钮图标跟随当前默认（用户定稿）；未拉到列表前回退资源管理器 */}
-        {openerIcon(defaultId ?? "explorer")}
+        <OpenerIcon
+          id={defaultId ?? "explorer"}
+          src={items?.find((item) => item.id === defaultId)?.iconDataUrl}
+        />
       </button>
       <button
         type="button"
@@ -473,7 +490,7 @@ export function WorkspaceOpenerButton(props: {
               onClick={() => void pick(item.id)}
               className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-fg-muted hover:bg-hover hover:text-fg"
             >
-              {openerIcon(item.id)}
+              <OpenerIcon id={item.id} src={item.iconDataUrl} />
               <span className="flex-1">{item.label}</span>
               {item.id === defaultId && (
                 <span

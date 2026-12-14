@@ -67,6 +67,7 @@ export interface OpenerSettingsStore {
 export interface OpenerView {
   id: OpenerId;
   label: string;
+  iconDataUrl?: string;
 }
 
 export interface OpenerListResult {

@@ -81,6 +81,26 @@ function mainIcon(id: string): Element | null {
 afterEach(() => cleanup());
 
 describe("WorkspaceOpenerButton 分裂按钮", () => {
+  it("主按钮和菜单优先使用程序图标，图片加载失败回退手绘图标", async () => {
+    const iconDataUrl = "data:image/png;base64,AAAA";
+    const ctx = context({
+      listOpeners: async () =>
+        openerList({
+          defaultId: "vscode",
+          openers: [{ id: "vscode", label: "VS Code", iconDataUrl }],
+        }),
+    });
+    render(createElement(TitlebarTaskContext, { context: ctx }));
+    await waitFor(() =>
+      expect(mainIcon("vscode")?.getAttribute("src")).toBe(iconDataUrl)
+    );
+    fireEvent.click(screen.getByTestId("workspace-opener-toggle"));
+    const option = await screen.findByTestId("workspace-opener-option-vscode");
+    expect(option.querySelector("img")?.getAttribute("src")).toBe(iconDataUrl);
+    fireEvent.error(mainIcon("vscode")!);
+    expect(mainIcon("vscode")?.tagName).toBe("svg");
+  });
+
   it("挂载预取默认：主按钮图标跟随；点选后图标随新默认切换", async () => {
     const ctx = context();
     render(createElement(TitlebarTaskContext, { context: ctx }));

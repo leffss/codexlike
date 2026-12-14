@@ -52,6 +52,7 @@ export function parseOpenInput(input: unknown): OpenerOpenInput {
 
 export function registerOpenerHandlers(options: {
   store: OpenerSettingsStore;
+  readIcon?: (opener: ResolvedOpener) => Promise<string | undefined>;
   /** 探测环境（生产默认 createNodeProbeEnv；测试注入） */
   probeEnv?: OpenerProbeEnv;
   /**
@@ -85,7 +86,20 @@ export function registerOpenerHandlers(options: {
     const ids = resolved.map((opener) => opener.id);
     const settings = await store.get();
     return {
-      openers: resolved.map(({ id }) => ({ id, label: OPENER_LABELS[id] })),
+      openers: await Promise.all(
+        resolved.map(async (opener) => {
+          const { id } = opener;
+          const view = { id, label: OPENER_LABELS[id] };
+          if (testLogPath !== null || !options.readIcon) return view;
+          try {
+            const iconDataUrl = await options.readIcon(opener);
+            if (iconDataUrl) return { ...view, iconDataUrl };
+          } catch {
+            // 单个图标读取失败时由界面绘制，不影响其他候选。
+          }
+          return view;
+        })
+      ),
       defaultId: resolveDefaultOpener(settings.defaultId, ids),
     } satisfies OpenerListResult;
   });
