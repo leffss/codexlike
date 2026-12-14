@@ -1,6 +1,6 @@
 // 自绘标题栏：真实窗口状态、菜单移除、公共顶栏及空闲关闭保存。
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,6 +12,9 @@ import {
   launchApp,
   nativeHitTest,
   NARROW_WIDTH,
+  openRailPanel,
+  prepareDraft,
+  closeRailPanel,
   untilDraft,
 } from "./helpers.mjs";
 
@@ -191,6 +194,30 @@ async function main() {
     );
     assert(initial.resizable, "无边框窗口仍可调整大小");
     await checkTitlebar(window);
+    mkdirSync(join(homeDir, "workspace"), { recursive: true });
+    await prepareDraft(window);
+    const controlBounds = () =>
+      Promise.all(
+        ["window-minimize", "window-maximize", "window-close"].map((id) =>
+          window.getByTestId(id).boundingBox()
+        )
+      );
+    const before = await controlBounds();
+    await openRailPanel(window, "changes");
+    const after = await controlBounds();
+    assert(
+      before.every(Boolean) && JSON.stringify(before) === JSON.stringify(after),
+      `右栏开合时窗口按钮位置和尺寸应一致 ${JSON.stringify({ before, after })}`
+    );
+    const closeButton = window.getByTestId("window-close");
+    await closeButton.hover();
+    assert(
+      await closeButton.evaluate(
+        (el) => getComputedStyle(el).backgroundColor === "rgb(232, 17, 35)"
+      ),
+      "悬停关闭按钮时背景应为红色"
+    );
+    await closeRailPanel(window);
 
     await window.getByTestId("window-maximize").click();
     await until(

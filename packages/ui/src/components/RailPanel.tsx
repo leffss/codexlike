@@ -368,11 +368,11 @@ export function RailPanel(props: {
         className="flex shrink-0 flex-col rounded-2xl border border-line bg-surface text-sm"
       >
         {/* tab 行：去描边按钮，激活 = 暖灰底 + 字重 600（D 语言，非描边
-            胶囊）。与消息卡首行同高（h-10）同内距（px-3）：右栏开合时窗口
+            胶囊）。与消息卡首行同高（h-12）同内距（px-4）：右栏开合时窗口
             按钮在两行之间平移，垂直中心与左右内距完全一致，不发生跳动。
             行内不换行——tab 区自己横向滚动，窗口按钮 shrink-0 钉在最右，
             右栏再窄也留在第一行。 */}
-        <div className="window-titlebar-drag relative flex h-10 shrink-0 items-center border-b border-line px-3">
+        <div className="window-titlebar-drag relative flex h-12 shrink-0 items-center border-b border-line px-4">
           {/* 「改动」之前的 tab 下拉入口：窄右栏下 tab 行横向滚动，
               从这里可直接切到被遮挡的 tab。弹层锚在整行下方（top-full），
               不覆盖 tab 行本身；切换后由下方 effect 把激活 tab 滚进可视区。 */}

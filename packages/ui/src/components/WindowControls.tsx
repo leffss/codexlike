@@ -13,7 +13,8 @@ export function WindowControls(props: {
   if (!api) return null;
   const buttonClass = `window-no-drag flex ${
     props.compact ? "h-7 w-8" : "h-8 w-9"
-  } shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-accent`;
+  } shrink-0 items-center justify-center rounded-md text-fg-muted focus-visible:outline-2 focus-visible:outline-accent`;
+  const standardButtonClass = `${buttonClass} hover:bg-hover hover:text-fg`;
   // 窗口可能已销毁；失败不猜测本地状态，关闭流程仍由主进程负责。
   async function request(action: () => Promise<void>) {
     try {
@@ -31,7 +32,7 @@ export function WindowControls(props: {
         aria-label="最小化"
         title="最小化"
         onClick={() => request(() => api.minimize())}
-        className={buttonClass}
+        className={standardButtonClass}
       >
         <svg
           width="12"
@@ -51,7 +52,7 @@ export function WindowControls(props: {
         aria-label={props.state.maximized ? "还原" : "最大化"}
         title={props.state.maximized ? "还原" : "最大化"}
         onClick={() => request(() => api.toggleMaximize())}
-        className={buttonClass}
+        className={standardButtonClass}
       >
         <svg
           width="12"
@@ -75,7 +76,7 @@ export function WindowControls(props: {
         aria-label="关闭"
         title="关闭"
         onClick={() => request(() => api.close())}
-        className={buttonClass}
+        className={`${buttonClass} hover:bg-[#e81123] hover:text-white`}
       >
         <svg
           width="12"
