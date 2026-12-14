@@ -12,6 +12,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
   closeApp,
+  createMockProfile,
   launchApp,
   openRailPanel,
   openSubagentDetail,
@@ -227,19 +228,12 @@ async function main() {
       BrowserWindow.getAllWindows()[0].setContentSize(w, h);
     }, WINDOW_SIZE);
 
-    // 建 Profile（同 live-tasks 场景的表单路径）
-    await window.getByTestId("settings-open").click();
-    await window.getByTestId("profile-create").click();
-    const form = window.locator("form");
-    await form.getByLabel("名称", { exact: true }).fill("GLM");
-    await form
-      .getByLabel("baseURL", { exact: true })
-      .fill(`http://127.0.0.1:${model.port}/v1`);
-    await form.getByLabel("API Key", { exact: true }).fill("sk-demo");
-    await form.getByLabel("模型 1", { exact: true }).fill("glm-4.7");
-    await form.getByRole("button", { name: /保存|创建/ }).click();
-    await window.getByText("GLM", { exact: true }).first().waitFor();
-    await window.getByTestId("settings-back").click();
+    await createMockProfile(window, {
+      name: "GLM",
+      port: model.port,
+      model: "glm-4.7",
+      apiKey: "sk-demo",
+    });
 
     // —— 项目 + 任务A（消息流 / 工具卡） ——
     await window.getByTestId("add-project").click();
@@ -252,7 +246,8 @@ async function main() {
       .getByTestId("message-assistant")
       .filter({ hasText: "项目结构" })
       .waitFor();
-    await window.getByTestId("tool-call-group-toggle").first().click();
+    const group = window.getByTestId("tool-call-group-toggle").first();
+    if (await group.isVisible()) await group.click();
     await delay(300);
     await shot(window, "02-message-stream");
 
