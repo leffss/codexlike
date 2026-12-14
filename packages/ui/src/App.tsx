@@ -124,38 +124,20 @@ function SettingsIconButton(props: { onClick: () => void }) {
   );
 }
 
-/**
- * 设置视图顶栏（工作台视图已无标题栏——任务标题/目录与操作并入消息卡首行）。
- * 透明直接落在窗口桌面上；「返回工作台」回工作区。拖动区按控件归属划分：
- * 根节点整体 window-titlebar-drag，交互控件各自 window-no-drag。
- */
-function SettingsHeader(props: { onBack: () => void }) {
+function SettingsActions(props: { onBack: () => void }) {
   return (
-    <header
-      data-testid="window-titlebar"
-      className={`${typeof window !== "undefined" && window.codexlike?.windowControls ? "window-titlebar-drag" : ""} flex h-12 shrink-0 items-center justify-between gap-2 border-b border-transparent bg-transparent px-4`}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-        <span className="shrink-0 text-sm font-semibold tracking-wide text-fg">
-          CodexLike
-        </span>
-        <span className="hidden truncate text-xs text-fg-subtle sm:block">
-          本地 AI coding agent 工作台
-        </span>
-      </div>
-      <nav className="window-no-drag flex shrink-0 items-center gap-1 whitespace-nowrap">
-        <ThemeToggleButton />
-        <button
-          type="button"
-          className="rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-hover hover:text-fg"
-          data-testid="settings-back"
-          onClick={props.onBack}
-        >
-          返回工作台
-        </button>
-        <WindowControlsSlot />
-      </nav>
-    </header>
+    <nav className="window-no-drag flex shrink-0 items-center gap-1 whitespace-nowrap">
+      <ThemeToggleButton />
+      <button
+        type="button"
+        className="rounded-md px-3 py-1.5 text-sm text-fg-muted hover:bg-hover hover:text-fg"
+        data-testid="settings-back"
+        onClick={props.onBack}
+      >
+        返回工作台
+      </button>
+      <WindowControlsSlot />
+    </nav>
   );
 }
 
@@ -278,6 +260,11 @@ function AppShell(props: {
   );
   const settingsPage = (
     <SettingsPage
+      actions={
+        <SettingsActions
+          onBack={() => switchViewWithReport("workspace", setView)}
+        />
+      }
       onInitialReady={signalInitialReady}
       workspacePath={mcpWorkspacePath ?? undefined}
     />
@@ -291,14 +278,7 @@ function AppShell(props: {
         {view === "workspace" ? (
           <main className="min-h-0 flex-1">{workspacePage}</main>
         ) : (
-          <>
-            <div className="shrink-0 border-x border-t border-transparent">
-              <SettingsHeader
-                onBack={() => switchViewWithReport("workspace", setView)}
-              />
-            </div>
-            <main className="min-h-0 flex-1">{settingsPage}</main>
-          </>
+          <main className="min-h-0 flex-1">{settingsPage}</main>
         )}
       </ApplicationExit>
     </div>

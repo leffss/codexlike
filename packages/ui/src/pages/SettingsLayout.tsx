@@ -123,8 +123,6 @@ function searchSettings(query: string): SearchHit[] {
   );
 }
 
-const surface =
-  "h-full min-h-0 rounded-2xl border border-line bg-canvas text-fg";
 const focus =
   "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
@@ -136,13 +134,13 @@ function CategorySections({
   sections: Sections;
 }) {
   return (
-    <div className="grid gap-6">
+    <div className="grid gap-3.5">
       {category.sections.map((id) => (
         <div
           key={id}
           data-settings-section={id}
           tabIndex={-1}
-          className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6"
+          className="min-w-0 rounded-xl border border-line bg-surface p-4 sm:p-5"
         >
           {sections[id]}
         </div>
@@ -151,7 +149,13 @@ function CategorySections({
   );
 }
 
-export function SettingsLayout({ sections }: { sections: Sections }) {
+export function SettingsLayout({
+  sections,
+  actions,
+}: {
+  sections: Sections;
+  actions?: ReactNode;
+}) {
   // 保留从工作台进入设置时直接配置模型的入口。
   const [selected, setSelected] = useState<Category>(categories[1]);
   const [query, setQuery] = useState("");
@@ -187,10 +191,10 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
   return (
     <div
       data-testid="settings-page"
-      className={`${surface} grid grid-rows-[auto_minmax(0,1fr)] overflow-hidden sm:grid-cols-[248px_minmax(0,1fr)] sm:grid-rows-1`}
+      className="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-1 overflow-hidden text-fg sm:grid-cols-[min(320px,26vw)_minmax(0,1fr)] sm:grid-rows-1"
     >
-      <aside className="border-line bg-surface p-3 sm:border-r sm:p-5">
-        <h1 className="mb-2 px-2 text-lg font-semibold sm:mb-5 sm:text-xl">
+      <aside className="overflow-auto rounded-2xl border border-line bg-surface px-2.5 pb-3">
+        <h1 className="window-titlebar-drag -mx-2.5 mb-3 flex h-12 items-center border-b border-line px-4 text-sm font-semibold">
           设置
         </h1>
         <form
@@ -207,7 +211,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
             aria-label="搜索设置"
             placeholder="搜索设置"
             value={query}
-            className={`${focus} w-full rounded-xl bg-surface-muted py-2.5 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
+            className={`${focus} w-full rounded-lg bg-surface-muted py-2 pr-8 pl-3 text-sm text-fg placeholder:text-fg-muted [&::-webkit-search-cancel-button]:hidden`}
             onChange={(event) => {
               setQuery(event.target.value);
               if (pane.current) pane.current.scrollTop = 0;
@@ -245,7 +249,7 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
               aria-current={
                 !searching && selected === category ? "true" : undefined
               }
-              className={`${focus} flex shrink-0 items-center gap-3 rounded-xl px-3 py-3 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
+              className={`${focus} flex shrink-0 items-center gap-3 rounded-lg px-2.5 py-2 text-left text-sm sm:w-full ${!searching && selected === category ? "bg-selected font-semibold text-accent" : "text-fg-muted hover:bg-hover hover:text-fg"}`}
               onClick={() => {
                 setQuery("");
                 setSelected(category);
@@ -266,69 +270,78 @@ export function SettingsLayout({ sections }: { sections: Sections }) {
                 <path d={category.icon} />
               </svg>
               {category.title}
-              <span aria-hidden="true" className="ml-auto hidden sm:inline">
-                ›
-              </span>
             </button>
           ))}
         </nav>
       </aside>
-      <div ref={pane} className="min-h-0 overflow-y-auto pb-8 scrollbar-live">
-        <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-10 sm:pt-10">
-          {searching ? (
-            <>
-              <h2 className="text-3xl font-semibold tracking-tight">
-                搜索结果
-              </h2>
-              <p role="status" className="mt-2 mb-7 text-sm text-fg-muted">
-                {results.length
-                  ? `找到 ${results.length} 项设置`
-                  : "没有匹配的设置"}
-              </p>
-              {results.length > 0 && (
-                <ul
-                  aria-label="匹配的设置"
-                  className="divide-y divide-line rounded-xl border border-line"
-                >
-                  {results.map((result) => (
-                    <li key={result.title}>
-                      <button
-                        type="button"
-                        className={`${focus} flex w-full items-center justify-between gap-3 rounded-md px-4 py-3 text-left hover:bg-hover sm:px-5`}
-                        onClick={() => openResult(result)}
-                      >
-                        <span>
-                          <span className="block text-sm font-medium">
-                            {result.title}
+      <div className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-canvas">
+        <header
+          data-testid="window-titlebar"
+          className="window-titlebar-drag flex h-12 shrink-0 items-center gap-2 border-b border-line bg-surface px-4"
+        >
+          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">
+            <span aria-hidden="true">设置 / </span>
+            {searching ? "搜索结果" : selected.title}
+          </h2>
+          {actions}
+        </header>
+        <div
+          ref={pane}
+          className="min-h-0 flex-1 overflow-y-auto pb-8 scrollbar-live"
+        >
+          <div className="mx-auto max-w-5xl px-4 pt-6 sm:px-10">
+            {searching ? (
+              <>
+                <p role="status" className="mb-4 text-[13px] text-fg-muted">
+                  {results.length
+                    ? `找到 ${results.length} 项设置`
+                    : "没有匹配的设置"}
+                </p>
+                {results.length > 0 && (
+                  <ul
+                    aria-label="匹配的设置"
+                    className="divide-y divide-line rounded-xl border border-line"
+                  >
+                    {results.map((result) => (
+                      <li key={result.title}>
+                        <button
+                          type="button"
+                          className={`${focus} flex w-full items-center justify-between gap-3 rounded-md px-4 py-3 text-left hover:bg-hover sm:px-5`}
+                          onClick={() => openResult(result)}
+                        >
+                          <span>
+                            <span className="block text-sm font-medium">
+                              {result.title}
+                            </span>
+                            <span className="mt-1 block text-xs text-fg-muted">
+                              {result.category.title}
+                            </span>
                           </span>
-                          <span className="mt-1 block text-xs text-fg-muted">
-                            {result.category.title}
+                          <span aria-hidden="true" className="text-fg-muted">
+                            ›
                           </span>
-                        </span>
-                        <span aria-hidden="true" className="text-fg-muted">
-                          ›
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          ) : (
-            <>
-              <h2 className="text-3xl font-semibold tracking-tight">
-                {selected.title}
-              </h2>
-              <p className="mt-2 mb-7 text-sm text-fg-muted">
-                {selected.description}
-              </p>
-            </>
-          )}
-          {categories.map((category) => (
-            <div key={category.id} hidden={searching || selected !== category}>
-              <CategorySections category={category} sections={sections} />
-            </div>
-          ))}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            ) : (
+              <>
+                <p className="mb-4 text-[13px] text-fg-muted">
+                  {selected.description}
+                </p>
+              </>
+            )}
+            {categories.map((category) => (
+              <div
+                key={category.id}
+                hidden={searching || selected !== category}
+              >
+                <CategorySections category={category} sections={sections} />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </div>

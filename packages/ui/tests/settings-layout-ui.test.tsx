@@ -20,8 +20,10 @@ afterEach(() => {
 });
 
 function contentContainer() {
-  const container = screen.getByRole("heading", { level: 2 }).parentElement;
-  expect(container).not.toBeNull();
+  const header = screen.getByTestId("window-titlebar");
+  expect(header.contains(screen.getByRole("heading", { level: 2 }))).toBe(true);
+  const container = header.nextElementSibling?.firstElementChild;
+  expect(container).toBeTruthy();
   return container!;
 }
 
