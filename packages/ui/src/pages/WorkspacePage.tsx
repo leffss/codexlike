@@ -63,6 +63,7 @@ import {
   type WorkbenchTarget,
 } from "@codexlike/agent-core";
 
+import type { Direction } from "../lib/workbench-history";
 import type { ComposerContextUsage } from "../components/ContextUsageIndicator";
 
 import { RailPanel } from "../components/RailPanel";
@@ -814,8 +815,16 @@ export function WorkspacePage(props: {
      */
     async (
       id: string,
-      options?: { countAsViewed?: boolean; notificationActive?: () => boolean }
+      options?: {
+        countAsViewed?: boolean;
+        notificationActive?: () => boolean;
+        direction?: Direction;
+      }
     ) => {
+      workspaceState.history.visit(
+        { kind: "task", taskId: id },
+        options?.direction
+      );
       reportWorkbenchTarget({ kind: "task", taskId: id });
       setDraftProjectId(undefined);
       workspaceState.activeDraftProjectId = undefined;
@@ -858,6 +867,7 @@ export function WorkspacePage(props: {
             kind: "info",
             content: "任务已删除",
           });
+          workspaceState.history.remove([id]);
           setTasks((list) => list.filter((task) => task.id !== id));
           setCurrentId(null);
           currentIdRef.current = null;
@@ -1220,12 +1230,19 @@ export function WorkspacePage(props: {
     [restoreQueueEditDraft]
   );
 
+  function navigateHistory(direction: Direction) {
+    const target = workspaceState.history[direction];
+    if (target?.kind === "task") void openTask(target.taskId, { direction });
+    else if (target) void startCreateTask(target.projectId, direction);
+  }
+
   /**
    * 入口只恢复该项目/独立入口草稿，不调用创建 IPC。恢复失败或被更新的
    * 打开请求取代时停留在错误提示/最新请求的现场，不做后续动作。
    */
   async function startCreateTask(
-    projectId: string | null = null
+    projectId: string | null = null,
+    direction?: Direction
   ): Promise<void> {
     const request = ++taskRequestRef.current;
     restoreQueueEditDraft();
@@ -1249,6 +1266,7 @@ export function WorkspacePage(props: {
     }
     if (taskRequestRef.current !== request) return;
     // 进入新建草稿也更新启动现场（票03）：重开回到同一草稿状态（含项目关联）
+    workspaceState.history.visit({ kind: "new", projectId }, direction);
     reportWorkbenchTarget({ kind: "new", projectId });
     workspaceState.activeDraftProjectId = projectId;
     workspaceState.activeTaskId = null;
@@ -1684,6 +1702,7 @@ export function WorkspacePage(props: {
       result.taskIds.includes(currentIdRef.current ?? "") ||
       workspaceState.activeDraftProjectId === result.projectId;
     workspaceState.removeProject(result.projectId, result.taskIds);
+    workspaceState.history.remove(result.taskIds, result.projectId);
     setProjects((previous) =>
       previous.filter((item) => item.id !== result.projectId)
     );
@@ -1731,6 +1750,7 @@ export function WorkspacePage(props: {
   async function taskDeleted(taskId: string) {
     const affected = currentIdRef.current === taskId;
     workspaceState.removeTask(taskId);
+    workspaceState.history.remove([taskId]);
     forgetCommitSelection(taskId);
     forgetCommitDraft(taskId);
     setTasks((previous) => previous.filter((item) => item.id !== taskId));
@@ -2475,6 +2495,16 @@ export function WorkspacePage(props: {
         settingsButton={props.chrome.settingsButton}
         projects={projects}
         searchRecordsRevision={recordsRevision}
+        onBack={
+          workspaceState.history.back
+            ? () => navigateHistory("back")
+            : undefined
+        }
+        onForward={
+          workspaceState.history.forward
+            ? () => navigateHistory("forward")
+            : undefined
+        }
         onRemoveProject={(id) =>
           setRemovingProject(projects.find((item) => item.id === id) ?? null)
         }

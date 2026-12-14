@@ -1,3 +1,4 @@
+import { createWorkbenchHistory } from "./workbench-history";
 import type {
   InteractionRecord,
   InteractionResponse,
@@ -238,6 +239,7 @@ export function createWorkspaceState(port?: WorkbenchPort) {
         readingPosition: position,
       }));
     },
+    history: createWorkbenchHistory(),
     activeTaskId: null as string | null,
     activeDraftProjectId: undefined as string | null | undefined,
     newDraft,

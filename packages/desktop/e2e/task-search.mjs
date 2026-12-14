@@ -105,6 +105,11 @@ async function main() {
     await window.getByTestId("add-project").click();
     await window.getByTestId("project-group").waitFor();
     await window.getByTestId("settings-open").click();
+    await window.getByTestId("settings-back").waitFor();
+    assert(
+      (await window.getByTestId("history-back").count()) === 0,
+      "设置页隐藏历史导航"
+    );
     await createProfileInSettings(window, {
       name: "Search Mock",
       baseURL: `http://127.0.0.1:${model.port}/v1`,
@@ -141,6 +146,32 @@ async function main() {
     }
     await create("项目任务", true);
     await create("同目录独立任务");
+    const back = window.getByTestId("history-back");
+    const forward = window.getByTestId("history-forward");
+    const boxes = await Promise.all(
+      [
+        window.getByText("CodexLike", { exact: true }),
+        back,
+        forward,
+        window.getByTestId("task-search-toggle"),
+      ].map((locator) => locator.boundingBox())
+    );
+    assert(
+      boxes.every(
+        (box, i) => box && (!i || boxes[i - 1].x + boxes[i - 1].width <= box.x)
+      ),
+      "程序名、返回、前进、搜索依次排列"
+    );
+    await back.click();
+    await window.getByTestId("new-task-start").waitFor();
+    await window.getByTestId("settings-open").click();
+    await window.getByTestId("settings-back").click();
+    await forward.click();
+    await window
+      .getByTestId("task-title")
+      .filter({ hasText: "同目录独立任务" })
+      .waitFor();
+    assert(await forward.isDisabled(), "历史末尾禁用前进");
     await create("待归档任务");
     const projectId = await item("项目任务").getAttribute("data-task-id");
     const standaloneId =

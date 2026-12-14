@@ -159,6 +159,8 @@ export function TaskSidebar(props: {
   onCreateInProject: (projectId: string) => void;
   currentId: string | null;
   onSelect: (id: string) => void;
+  onBack?: () => void;
+  onForward?: () => void;
   onCreate: () => void;
   creating: boolean;
   onMembership: (id: string) => void;
@@ -823,6 +825,38 @@ export function TaskSidebar(props: {
           </span>
         </div>
         <div className="window-no-drag flex items-center gap-1">
+          {(["back", "forward"] as const).map((direction) => {
+            const back = direction === "back";
+            const label = back ? "返回" : "前进";
+            const action = back ? props.onBack : props.onForward;
+            return (
+              <button
+                key={direction}
+                type="button"
+                title={label}
+                aria-label={label}
+                data-testid={`history-${direction}`}
+                disabled={!action}
+                onClick={action}
+                className="flex h-7 w-6 items-center justify-center rounded-md text-fg-muted enabled:hover:bg-hover enabled:hover:text-fg disabled:opacity-35"
+              >
+                <svg
+                  aria-hidden="true"
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={back ? undefined : "rotate-180"}
+                >
+                  <path d="M20 12H4m7-7-7 7 7 7" />
+                </svg>
+              </button>
+            );
+          })}
           {/* 任务搜索（ADR 0018 迁入，原标题栏入口）：添加项目之前；
               弹层 fixed 贴视口，从侧栏头部下方展开 */}
           <TaskSearch
