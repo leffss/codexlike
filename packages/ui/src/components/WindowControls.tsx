@@ -3,17 +3,10 @@ import type { CodexLikeApi, WindowState } from "@codexlike/desktop/ipc";
 export function WindowControls(props: {
   api: CodexLikeApi["windowControls"] | undefined;
   state: WindowState;
-  /**
-   * 紧凑档：窗口按钮落进消息卡首行 / 右栏首行（行高更矮），与 26px 图标
-   * 按钮对齐；设置顶栏用默认档。
-   */
-  compact?: boolean;
 }) {
   const api = props.api;
   if (!api) return null;
-  const buttonClass = `window-no-drag flex ${
-    props.compact ? "h-7 w-8" : "h-8 w-9"
-  } shrink-0 items-center justify-center rounded-md text-fg-muted focus-visible:outline-2 focus-visible:outline-accent`;
+  const buttonClass = `window-no-drag flex h-7 w-8 shrink-0 items-center justify-center rounded-md text-fg-muted focus-visible:outline-2 focus-visible:outline-accent`;
   const standardButtonClass = `${buttonClass} hover:bg-hover hover:text-fg`;
   // 窗口可能已销毁；失败不猜测本地状态，关闭流程仍由主进程负责。
   async function request(action: () => Promise<void>) {

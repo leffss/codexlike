@@ -389,9 +389,15 @@ async function main() {
       "测试恢复窗口后应可继续操作"
     );
 
+    const workspace = await controlBounds();
     await window.getByTestId("settings-open").click();
     await window.getByTestId("settings-back").waitFor();
     await checkTitlebar(window);
+    const settings = await controlBounds();
+    assert(
+      JSON.stringify(workspace) === JSON.stringify(settings),
+      `设置页与主页窗口按钮位置和尺寸应一致 ${JSON.stringify({ workspace, settings })}`
+    );
     // 窄窗基线（1100）的理由与取值归 helpers.mjs 的 NARROW_WIDTH 单点说明
     await app.evaluate(
       ({ BrowserWindow }, width) =>

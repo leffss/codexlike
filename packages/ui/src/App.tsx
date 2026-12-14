@@ -78,7 +78,7 @@ function ThemeToggleButton() {
  * 窗口控制按钮槽（最小化/最大化/关闭）：自己订阅主进程窗口状态，
  * 放在哪一行由调用方决定。
  */
-function WindowControlsSlot(props: { compact?: boolean }) {
+function WindowControlsSlot() {
   const api =
     typeof window === "undefined"
       ? undefined
@@ -89,9 +89,7 @@ function WindowControlsSlot(props: { compact?: boolean }) {
   useEffect(() => {
     if (api) return subscribeWindowState(api, setWindowState);
   }, [api]);
-  return (
-    <WindowControls api={api} state={windowState} compact={props.compact} />
-  );
+  return <WindowControls api={api} state={windowState} />;
 }
 
 /**
@@ -135,7 +133,7 @@ function SettingsHeader(props: { onBack: () => void }) {
   return (
     <header
       data-testid="window-titlebar"
-      className={`${typeof window !== "undefined" && window.codexlike?.windowControls ? "window-titlebar-drag" : ""} flex shrink-0 items-center justify-between gap-2 bg-transparent px-4 py-2`}
+      className={`${typeof window !== "undefined" && window.codexlike?.windowControls ? "window-titlebar-drag" : ""} flex h-12 shrink-0 items-center justify-between gap-2 border-b border-transparent bg-transparent px-4`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <span className="shrink-0 text-sm font-semibold tracking-wide text-fg">
@@ -258,7 +256,7 @@ function AppShell(props: {
       />
     ),
     themeToggle: <ThemeToggleButton />,
-    windowControls: <WindowControlsSlot compact />,
+    windowControls: <WindowControlsSlot />,
   };
 
   const workspacePage = (
@@ -294,9 +292,11 @@ function AppShell(props: {
           <main className="min-h-0 flex-1">{workspacePage}</main>
         ) : (
           <>
-            <SettingsHeader
-              onBack={() => switchViewWithReport("workspace", setView)}
-            />
+            <div className="shrink-0 border-x border-t border-transparent">
+              <SettingsHeader
+                onBack={() => switchViewWithReport("workspace", setView)}
+              />
+            </div>
             <main className="min-h-0 flex-1">{settingsPage}</main>
           </>
         )}
